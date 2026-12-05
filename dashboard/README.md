@@ -17,6 +17,37 @@ python3 server.py            # listens on 0.0.0.0:8080
 
 Then open `http://<pi-ip>:8080/` for the live status page.
 
+## Setup on a server (Debian / Proxmox LXC)
+
+[`deploy/install.sh`](deploy/install.sh) sets everything up on a fresh Debian
+host: a `fermenter` system user, the code in `/opt/FermentiMcFermentiFace`, a
+venv and a `fermenter` systemd service. Run as root:
+
+```bash
+apt-get update && apt-get install -y curl
+curl -fsSL https://raw.githubusercontent.com/hobblefuzz/FermentiMcFermentiFace/main/dashboard/deploy/install.sh | sh
+```
+
+**Updating** = running the same command again (pull, refresh venv, restart).
+
+The service user has no sudo rights, so the dashboard's power buttons do nothing
+there — on a shared server you power the container from Proxmox instead.
+
+### Moving from a Pi to the server
+
+Everything stateful is in `data/` (log DB, profiles, running-profile state,
+settings, tracker config). The ESP32 keeps running its profile on its own
+meanwhile; only the readings during the switch are missing from the log.
+
+1. Set the container up with a **temporary IP** and run the installer; check the
+   (empty) dashboard opens. The Pi keeps running untouched.
+2. Stop the Pi's service (`sudo systemctl stop fermenter`) so the database is
+   closed, and copy `data/` over (e.g. `scp -r` or `tar` via your Mac).
+3. Shut the Pi down, give the container the **Pi's old IP** (the ESP32 and the
+   tracker have it in their `secrets.py` — this way nothing needs reflashing),
+   `chown -R fermenter: data/`, start the service.
+4. Rollback = stop the container, power the Pi back on. Its data is untouched.
+
 ## ESP32 side
 
 Copy `../firmware/secrets_example.py` to `../firmware/secrets.py`, set `WIFI_SSID`, `WIFI_PASS`,
