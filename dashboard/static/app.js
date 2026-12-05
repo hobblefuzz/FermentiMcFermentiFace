@@ -497,6 +497,13 @@ async function pollMoromi() {
       const overdue = now > next + Math.max(60, iv * 0.1);
       h += tile("Approx. next reading", "~" + fmtWhen(next), overdue ? "alarm" : "",
                 overdue ? "overdue" : "every " + fmtInterval(iv));
+    } else if (m && m.seen) {
+      // Heartbeat but no reading since the server (re)started — the node is
+      // alive, its next reading is just not due yet. "Measure now" fetches one.
+      const age = now - m.seen;
+      h += tile("Signal", fmtAgo(age), age > TRACKER_STALE_S ? "alarm" : "run",
+                age > TRACKER_STALE_S ? "node not reachable" : "online · USB");
+      h += tile("Last reading", "–", "", "none since server start — try Measure now");
     } else {
       h += tile("Status", "no data");
     }

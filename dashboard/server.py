@@ -77,6 +77,7 @@ except Exception:
 last_telemetry = {}
 last_tracker = {}   # device_id -> {"ts", "temp", "raw", "batt", "interval_s", "power"}
 tracker_seen = {}   # device_id -> time of the last contact (reading or heartbeat)
+tracker_power = {}  # device_id -> "usb" / "batt", as last reported (heartbeats too)
 tracker_measure = set()   # device ids with a pending "measure now" request
 
 # Per-tracker settings, edited in the dashboard and handed to the node in the
@@ -401,8 +402,9 @@ def track_ping():
     t = request.get_json(force=True, silent=True) or {}
     dev = str(t.get("id") or "tracker")
     tracker_seen[dev] = time.time()
+    tracker_power[dev] = t.get("power", tracker_power.get(dev))
     if dev in last_tracker:
-        last_tracker[dev]["power"] = t.get("power", last_tracker[dev].get("power"))
+        last_tracker[dev]["power"] = tracker_power[dev]
     return jsonify(_node_reply(dev))
 
 
@@ -459,6 +461,7 @@ def track_latest():
     for dev in set(last_tracker) | set(tracker_seen):
         e = dict(last_tracker.get(dev, {}))
         e["seen"] = tracker_seen.get(dev)
+        e.setdefault("power", tracker_power.get(dev))
         e["config"] = _tcfg(dev)
         out[dev] = e
     return jsonify(out)
