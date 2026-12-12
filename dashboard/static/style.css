@@ -230,3 +230,29 @@ table.mtable tr.noterow td { color:var(--dim); }
 .lgi.dash i { border-top-style:dashed; }
 h3.subhead { font-size:.78rem; text-transform:uppercase; letter-spacing:.04em; color:var(--accent);
   font-weight:600; margin:1.1rem 0 .5rem; }
+
+/* rice lots, additions */
+[hidden] { display:none !important; }
+.wstages { display:flex; flex-direction:column; gap:.6rem; margin-top:.8rem; }
+.wrow { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem .9rem; background:#11161b;
+  border:1px solid var(--line); border-radius:10px; padding:.55rem .7rem; }
+.wlbl { min-width:130px; font-weight:600; font-size:.85rem; }
+.wrow label.gross { display:flex; align-items:center; gap:.4rem; font-size:.8rem; color:var(--dim); }
+.wrow input[type=number] { background:#0f1216; border:1px solid var(--line); color:var(--fg);
+  border-radius:6px; padding:.3rem; width:80px; }
+.tares { display:flex; flex-wrap:wrap; gap:.3rem .7rem; }
+.tare { display:inline-flex; align-items:center; gap:.3rem; font-size:.8rem; color:var(--dim); }
+.tare input[type=number] { width:64px !important; }
+.wout { font-size:.85rem; color:var(--dim); margin-left:auto; }
+.wout b { color:#fff; }
+.exrow { display:flex; gap:.3rem; align-items:center; margin-bottom:.35rem; }
+.exrow input.txt { min-width:0; padding:.3rem .4rem; font-size:.8rem; }
+.exrow input.nm { width:130px; } .exrow input.un { width:34px; }
+.exrow input[type=number] { width:64px; background:#0f1216; border:1px solid var(--line); color:var(--fg);
+  border-radius:6px; padding:.3rem; }
+.mgroup input.txt { background:#0f1216; min-width:0; }
+.yodan { margin-top:.9rem; font-size:.85rem; color:var(--dim); display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; }
+.yodan b { color:var(--fg); }
+.yodan input { width:64px; background:#0c0f13; border:1px solid var(--line); color:var(--fg); border-radius:6px; padding:.25rem; }
+table.mtable tfoot th { color:var(--fg); }
+button.x.log { color:var(--accent); }

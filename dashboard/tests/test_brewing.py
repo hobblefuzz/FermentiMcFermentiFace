@@ -132,6 +132,83 @@ class BatchAnalysis(unittest.TestCase):
                          {"tracker": "moromi", "brix_offset": 5.0, "abv_offset": 0.0})
 
 
+def koji_lot(id_=101):
+    return {"id": id_, "ts": START - 2 * DAY, "kind": "rice", "note": "", "excluded": False,
+            "data": {"kind": "koji", "name": "Koji 1", "input_g": 500, "weights": {
+                "soaked": {"gross_g": 724, "tares": [{"name": "Cloth", "g": 58}]},
+                "steamed": {"gross_g": 2321, "tares": [{"name": "Steamer", "g": 1628}]},
+                "dekoji": {"gross_g": 2195, "tares": [{"name": "Steamer", "g": 1628}]}}}}
+
+
+def plan_additions(amounts, lot_id=None):
+    """The plan logged exactly: one addition per stage on its planned day."""
+    out = []
+    for i, st in enumerate(amounts["stages"]):
+        d = {"stage": st["name"], "water_ml": st["water_ml"], "kakemai_g": st["kakemai_g"],
+             "koji_g": st["koji_g"], "extras": []}
+        if st["name"] == "Moto":
+            d["extras"] = [{"name": x["name"], "amount": x["amount"], "unit": "g"} for x in amounts["additions"]]
+        if lot_id and st["name"] == "Tomezoe":
+            d["koji_lot"], d["koji_g"] = lot_id, st["koji_g"] * 567 / 500   # weighed as koji
+        out.append({"id": 200 + i, "ts": START + st["day"] * DAY, "kind": "addition",
+                    "note": "", "excluded": False, "data": B.clean_data("addition", d)})
+    return out
+
+
+class RiceAndAdditions(unittest.TestCase):
+    def test_lot_report_matches_the_rice_sheet(self):
+        x = B.lot(koji_lot(), B.rice_targets(P.normalize(None)))
+        self.assertEqual(x["report"]["soaked"], {"weight_g": 666, "gain_pct": 33.2, "diff_pct": 3.2})
+        self.assertEqual(x["report"]["dekoji"]["diff_pct"], -6.6)
+        self.assertEqual(x["latest_stage"], "dekoji")
+        self.assertAlmostEqual(x["dry_per_g"] * 567, 500)
+
+    def test_logging_the_plan_reproduces_the_spreadsheet(self):
+        b = batch_261107()
+        ev = events_261107() + [koji_lot()] + plan_additions(b["amounts"], lot_id=101)
+        a = B.analyze(b, ev)
+        self.assertFalse(a["settings"]["tomezoe_planned"])
+        for r, e in zip(a["rows"], EXPECTED):
+            self.assertAlmostEqual(r["dissolution"], e[9], places=9)
+            self.assertFalse(r["diluted"])
+        pva = a["plan_vs_actual"]
+        self.assertTrue(pva["done"])
+        tome = pva["stages"][3]
+        self.assertAlmostEqual(tome["actual"]["koji_g"], 350)      # koji weighed, counted as dry rice
+        self.assertAlmostEqual(tome["diff"]["water_ml"], 0)
+        self.assertAlmostEqual(a["lots"][0]["used_g"], 350 * 567 / 500)
+        epsom = [m for m in a["minerals"] if m["name"].startswith("Epsom")][0]
+        self.assertAlmostEqual(epsom["actual_per_l"], 0.075)
+        self.assertEqual(a["yodan"]["abv_now"], 16.4)
+        self.assertEqual(a["yodan"]["water_l"], 0.0)                # below the target ABV
+
+    def test_actual_tomezoe_and_dilution(self):
+        b = batch_261107()
+        adds = plan_additions(b["amounts"])
+        adds[3]["ts"] += 0.5 * DAY                                   # Tomezoe half a day late
+        yodan = {"id": 300, "ts": ts(2026, 11, 30), "kind": "addition", "note": "", "excluded": False,
+                 "data": {"stage": "Yodan", "water_ml": 500, "extras": []}}
+        a = B.analyze(b, events_261107() + adds + [yodan])
+        self.assertEqual(a["settings"]["tomezoe_ts"], START + 11.5 * DAY)
+        self.assertAlmostEqual(a["rows"][0]["moromi_day"], 2.5)
+        self.assertEqual([r["diluted"] for r in a["rows"]], [False, False, False, False, True, False])
+        self.assertGreater(a["rows"][4]["dissolution"], EXPECTED[4][9])   # more water counted
+        self.assertEqual(a["plan_vs_actual"]["other"][0]["water_ml"], 500)
+        self.assertAlmostEqual(a["plan_vs_actual"]["actual"]["water_ml"], 5050)
+
+    def test_yodan_water(self):
+        self.assertAlmostEqual(B.water_for(9.275, 18, 16), 9.275 * 18 / 16 - 9.275)
+        self.assertEqual(B.water_for(9.275, 15, 16), 0.0)
+        self.assertIsNone(B.water_for(9.275, None, 16))
+
+    def test_event_checks(self):
+        self.assertEqual(B.check_event("rice", B.clean_data("rice", {"name": "x"}), ""), "enter the dry input weight")
+        self.assertIsNotNone(B.check_event("addition", B.clean_data("addition", {"stage": "Moto"}), ""))
+        d = B.clean_data("rice", {"kind": "kakemai", "name": "Tome", "input_g": 1260,
+                                  "weights": {"dried": {"gross_g": 1}, "soaked": {"gross_g": "2245"}}})
+        self.assertEqual(list(d["weights"]), ["soaked"])             # kakemai is not dried
+
+
 @unittest.skipIf(flask is None, "Flask not installed")
 class Api(unittest.TestCase):
     def setUp(self):
@@ -234,12 +311,28 @@ class Api(unittest.TestCase):
         self.assertIsNone(a["temp_source"])
         self.assertAlmostEqual(a["rows"][-1]["abv"], EXPECTED[5][4] + 0.4, places=9)
 
+    def test_rice_lots_before_the_start(self):
+        bid = self.c.post("/api/batches", json={}).get_json()["id"]
+        lot = koji_lot()
+        r = self.c.post(f"/api/batches/{bid}/events", json={k: lot[k] for k in ("ts", "kind", "data")})
+        self.assertEqual(r.status_code, 200)
+        lots = self.c.get(f"/api/batches/{bid}/lots").get_json()
+        self.assertEqual(lots[0]["report"]["steamed"]["gain_pct"], 38.6)
+        r = self.c.post(f"/api/batches/{bid}/events", json={"kind": "addition", "data": {"water_ml": 1}})
+        self.assertEqual(r.status_code, 409)
+        p = self.c.post("/api/sake/rice", json={"data": lot["data"]}).get_json()
+        self.assertEqual(p["weights"]["soaked"]["net_g"], 666)
+        y = self.c.post("/api/sake/yodan", json={"volume_l": 8, "abv_now": 18, "abv_target": 16}).get_json()
+        self.assertAlmostEqual(y["water_l"], 1.0)
+
     def test_instruments(self):
         i = self.c.get("/api/brewing/instruments").get_json()
-        self.assertEqual(i, {"brix_offset": 0.0, "abv_offset": 0.0, "flasks": []})
+        self.assertEqual(i, {"brix_offset": 0.0, "abv_offset": 0.0, "flasks": [], "tares": []})
         i = self.c.put("/api/brewing/instruments", json={
             "abv_offset": "0.4", "flasks": [{"name": "Pyk 10 ml", "empty_g": 16.845, "water_g": "27.15"},
-                                            {"name": ""}, {"name": "Pyk 10 ml"}]}).get_json()
+                                            {"name": ""}, {"name": "Pyk 10 ml"}],
+            "tares": [{"name": "Cloth", "g": "58"}]}).get_json()
+        self.assertEqual(i["tares"], [{"name": "Cloth", "g": 58.0}])
         self.assertEqual(i["flasks"], [{"name": "Pyk 10 ml", "empty_g": 16.845, "water_g": 27.15}])
         b = self.c.post("/api/batches", json={}).get_json()
         self.assertEqual(b["settings"]["abv_offset"], 0.4)           # default for new batches

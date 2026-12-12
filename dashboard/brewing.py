@@ -6,8 +6,8 @@ Stored in data/brewing.db (SQLite), separate from the high-volume telemetry.
   batches    a plan that is edited, then started: starting freezes the plan
              and its computed amounts (g / ml); status planned → running →
              finished
-  batch_events  timeline of a started batch: measurements and notes
-             (additions follow)
+  batch_events  timeline of a batch: rice lots (also before the start),
+             additions, measurements, notes
   meta       schema version, seeding flag, instrument settings
 
 Endpoints (JSON):
@@ -26,7 +26,10 @@ Endpoints (JSON):
   PUT/DELETE /api/batches/<id>/events/<eid>
   GET  /api/batches/<id>/analysis     rows, forecast, temperatures (sake/batch.py)
   POST /api/batches/<id>/preview      draft measurement -> its analysis row
-  GET/PUT /api/brewing/instruments    calibration defaults + pycnometer flasks
+  GET  /api/batches/<id>/lots         rice lots with net weights and gains
+  POST /api/sake/rice                 draft rice lot -> net weights and gains
+  POST /api/sake/yodan                {volume_l, abv_now, abv_target} -> water_l
+  GET/PUT /api/brewing/instruments    calibration defaults, flasks, tares
 
 PUT /api/batches/<id> also takes {settings: {tracker, brix_offset,
 abv_offset}}, editable in every state.
@@ -137,7 +140,8 @@ def _ts(v, default):
 
 # ----------------------------------------------------------- instruments
 def _clean_instruments(d) -> dict:
-    """Calibration defaults for new batches + the pycnometer flask library."""
+    """Calibration defaults for new batches, pycnometer flasks and the tares
+    (cloth, bowl, baskets, ...) used when weighing rice."""
     d = d if isinstance(d, dict) else {}
     flasks = []
     for f in d.get("flasks") or []:
@@ -147,8 +151,15 @@ def _clean_instruments(d) -> dict:
         if name and name not in [x["name"] for x in flasks]:
             flasks.append({"name": name, "empty_g": B.num(f.get("empty_g")),
                            "water_g": B.num(f.get("water_g"))})
+    tares = []
+    for t in d.get("tares") or []:
+        if not isinstance(t, dict):
+            continue
+        name = str(t.get("name") or "").strip()[:40]
+        if name and name not in [x["name"] for x in tares]:
+            tares.append({"name": name, "g": B.num(t.get("g"))})
     return {"brix_offset": B.offset(d.get("brix_offset")),
-            "abv_offset": B.offset(d.get("abv_offset")), "flasks": flasks}
+            "abv_offset": B.offset(d.get("abv_offset")), "flasks": flasks, "tares": tares}
 
 
 def _instruments(c) -> dict:
@@ -183,11 +194,25 @@ def calc():
     return jsonify({"plan": plan, "amounts": P.compute(plan)})
 
 
+@bp.route("/api/sake/rice", methods=["POST"])
+def rice_preview():
+    b = _body()
+    data = B.clean_data("rice", b.get("data"))
+    return jsonify(B.lot({"ts": 0, "data": data}, B.rice_targets(P.normalize(b.get("plan")))))
+
+
+@bp.route("/api/sake/yodan", methods=["POST"])
+def yodan_calc():
+    b = _body()
+    return jsonify({"water_l": B.water_for(B.num(b.get("volume_l")), B.num(b.get("abv_now")),
+                                           B.num(b.get("abv_target")))})
+
+
 # ------------------------------------------------------------- templates
 def _template(row, full=True):
     t = {"id": row["id"], "name": row["name"], "created": row["created"], "updated": row["updated"]}
     if full:
-        t["plan"] = json.loads(row["plan"])
+        t["plan"] = P.normalize(json.loads(row["plan"]))
         t["amounts"] = P.compute(t["plan"])
     return t
 
@@ -240,7 +265,7 @@ def _batch(row, full=True):
                              "started", "finished")}
     b["settings"] = B.clean_settings(json.loads(row["settings"] or "{}"))
     if full:
-        b["plan"] = json.loads(row["plan"])
+        b["plan"] = P.normalize(json.loads(row["plan"]))     # fills keys added later
         # A started batch shows the amounts frozen at its start.
         b["amounts"] = json.loads(row["frozen"]) if row["frozen"] else P.compute(b["plan"])
     return b
@@ -372,11 +397,8 @@ def _event_in(b: dict, old: dict | None = None):
     data = B.clean_data(kind, b["data"] if "data" in b else old.get("data"))
     note = str(b["note"] if "note" in b else old.get("note") or "")[:2000]
     excluded = bool(b["excluded"] if "excluded" in b else old.get("excluded"))
-    if kind == "measurement" and not data:
-        return "enter at least one reading"
-    if kind == "note" and not note.strip():
-        return "the note is empty"
-    return ts, kind, data, note, excluded
+    problem = B.check_event(kind, data, note)
+    return problem or (ts, kind, data, note, excluded)
 
 
 def _started(c, bid):
@@ -396,13 +418,15 @@ def events(bid):
             if not _get_batch(c, bid):
                 return _err("no such batch", 404)
             return jsonify(_events(c, bid))
-        _, err = _started(c, bid)
-        if err:
-            return err
+        row = _get_batch(c, bid)
+        if not row:
+            return _err("no such batch", 404)
         e = _event_in(_body())
         if isinstance(e, str):
             return _err(e)
         ts, kind, data, note, excluded = e
+        if row["status"] == "planned" and kind not in B.EVENT_KINDS_BEFORE_START:
+            return _err("start the batch first", 409)
         cur = c.execute("INSERT INTO batch_events (batch_id, ts, kind, data, note, excluded, created) "
                         "VALUES (?,?,?,?,?,?,?)",
                         (bid, ts, kind, json.dumps(data), note, int(excluded), time.time()))
@@ -461,3 +485,13 @@ def preview(bid):
              "data": B.clean_data("measurement", b.get("data")), "note": "",
              "excluded": bool(b.get("excluded"))}
     return jsonify(B.preview(batch, evs, draft))
+
+
+@bp.route("/api/batches/<int:bid>/lots")
+def batch_lots(bid):
+    with _conn() as c:
+        row = _get_batch(c, bid)
+        if not row:
+            return _err("no such batch", 404)
+        evs = _events(c, bid)
+    return jsonify(B.lots(_batch(row), evs))

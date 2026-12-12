@@ -59,8 +59,8 @@ the setpoints.
 
 - `data/telemetry.db` — SQLite log of every poll (ts, core, chamber, rh, heater, fan1/2)
 - `data/profile.json` — the saved profile points
-- `data/brewing.db` — recipe templates, sake batches, their measurements and notes,
-  instrument settings
+- `data/brewing.db` — recipe templates, sake batches, their rice lots, additions,
+  measurements and notes, instrument settings
 
 ## API quick reference
 
@@ -77,10 +77,12 @@ the setpoints.
 | GET/POST | `/api/templates` · `/api/templates/<id>` | recipe templates |
 | GET/POST | `/api/batches` · `/api/batches/<id>` | batches; `…/start`, `…/finish`, `…/template` |
 | POST | `/api/sake/calc` | plan → amounts in g / ml |
-| GET/POST | `/api/batches/<id>/events` · `…/events/<eid>` | measurements and notes of a started batch |
-| GET | `/api/batches/<id>/analysis` | evaluated measurements, forecast, temperatures |
+| GET/POST | `/api/batches/<id>/events` · `…/events/<eid>` | rice lots (any time), additions, measurements, notes (started batch) |
+| GET | `/api/batches/<id>/analysis` | evaluated measurements, forecast, temperatures, plan vs. actual additions, Yodan |
 | POST | `/api/batches/<id>/preview` | draft measurement → computed values |
-| GET/PUT | `/api/brewing/instruments` | calibration defaults, pycnometer flasks |
+| GET | `/api/batches/<id>/lots` | rice lots with net weights and gains |
+| POST | `/api/sake/rice` · `/api/sake/yodan` | draft rice lot → gains · ABV → Yodan water |
+| GET/PUT | `/api/brewing/instruments` | calibration defaults, pycnometer flasks, tares for weighing rice |
 
 ## Tests
 

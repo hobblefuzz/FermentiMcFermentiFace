@@ -35,6 +35,10 @@ DEFAULT_PLAN = {
     "targets": {"smv": 5.0, "abv": 17.0, "press_day": 33},
     "analysis": {"bound_water_pct": 35.0, "regression_from_day": 10.0,
                  "stall_below": 0.2, "stall_only_above_be": 1.0, "fast_above": 0.7},
+    # Rice handling: guide values and the expected weight gain over the dry
+    # input per stage in % (spreadsheet sheet "Reis", Koro sushi rice).
+    "rice": {"soak_h": 5.0, "steam_min": 50.0,
+             "soaked": 30.0, "steamed": 40.0, "dekoji": 20.0, "dried": 18.0},
     "notes": "",
 }
 
@@ -90,7 +94,7 @@ def normalize(plan: dict | None) -> dict:
                      "unit": str(a.get("unit") or "g"), "stage": stage})
     out["additions"] = adds
 
-    for group in ("yeast", "targets", "analysis"):
+    for group in ("yeast", "targets", "analysis", "rice"):
         g = {**d[group], **(p.get(group) or {})}
         out[group] = {k: (g[k] if k == "stage" else _f(g[k], d[group][k])) for k in d[group]}
     if out["yeast"]["stage"] not in names:

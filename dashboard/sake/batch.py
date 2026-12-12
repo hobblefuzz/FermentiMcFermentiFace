@@ -7,9 +7,14 @@ web server.
   event  {id, ts, kind, data, note, excluded}
          kind "measurement": data holds the readings (MEASUREMENT_FIELDS)
          kind "note": text only
+         kind "rice": a rice lot (kakemai or koji): dry input and the gross
+               weight + tares after each handling stage
+         kind "addition": what went into the batch at a stage: water,
+               kakemai and koji (as weighed, optionally from a lot), extras
 
-Moromi day 1 is the planned day of the Tomezoe stage (start + its day) until
-additions are logged as events.
+Moromi day 1 is the logged addition of the Tomezoe stage, else its planned
+day. Once additions are logged, dissolution uses the water and dry rice
+actually added up to each measurement, and ΔBé over an addition is marked.
 """
 
 from __future__ import annotations
@@ -19,9 +24,15 @@ from dataclasses import asdict
 
 from . import analysis as A
 from . import forecast as F
+from . import recipe as R
+from . import rice as RICE
 from .analysis import DAY
 
-EVENT_KINDS = ("measurement", "note")
+EVENT_KINDS = ("measurement", "note", "rice", "addition")
+EVENT_KINDS_BEFORE_START = ("rice",)       # koji is made before day 0
+
+RICE_KINDS = ("kakemai", "koji")
+RICE_STAGES = {"kakemai": ("soaked", "steamed"), "koji": RICE.STAGES}
 
 # Readings of a measurement, all optional. Acidity and amino acidity are
 # titration values in ml; they are stored and shown, not calculated with.
@@ -50,16 +61,73 @@ def offset(v):
     return 0.0 if x is None else max(-MAX_OFFSET, min(MAX_OFFSET, x))
 
 
-def clean_data(kind: str, data) -> dict:
-    """Readings of an event, numbers only; empty fields are dropped."""
-    if kind != "measurement" or not isinstance(data, dict):
-        return {}
-    out = {k: num(data.get(k)) for k in MEASUREMENT_FIELDS}
-    out = {k: v for k, v in out.items() if v is not None}
-    flask = str(data.get("flask") or "").strip()[:60]
-    if flask:
-        out["flask"] = flask
+def _text(v, n=60):
+    return str(v or "").strip()[:n]
+
+
+def _tares(v) -> list:
+    out = []
+    for t in v if isinstance(v, list) else []:
+        g = num(t.get("g")) if isinstance(t, dict) else None
+        if g is not None:
+            out.append({"name": _text(t.get("name"), 40), "g": g})
     return out
+
+
+def clean_data(kind: str, data) -> dict:
+    """Payload of an event, type-checked; empty fields are dropped."""
+    if not isinstance(data, dict):
+        return {}
+    if kind == "measurement":
+        out = {k: num(data.get(k)) for k in MEASUREMENT_FIELDS}
+        out = {k: v for k, v in out.items() if v is not None}
+        if _text(data.get("flask")):
+            out["flask"] = _text(data.get("flask"))
+        return out
+    if kind == "rice":
+        k = data.get("kind") if data.get("kind") in RICE_KINDS else "kakemai"
+        weights = data.get("weights") if isinstance(data.get("weights"), dict) else {}
+        w = {}
+        for st in RICE_STAGES[k]:
+            x = weights.get(st)
+            if isinstance(x, dict) and num(x.get("gross_g")) is not None:
+                w[st] = {"gross_g": num(x["gross_g"]), "tares": _tares(x.get("tares"))}
+        return {"kind": k, "name": _text(data.get("name")), "input_g": num(data.get("input_g")), "weights": w}
+    if kind == "addition":
+        out = {"stage": _text(data.get("stage"))}
+        for k in ("water_ml", "kakemai_g", "koji_g"):
+            v = num(data.get(k))
+            if v is not None:
+                out[k] = max(0.0, v)
+        for k in ("kakemai_lot", "koji_lot"):
+            v = num(data.get(k))
+            if v is not None:
+                out[k] = int(v)
+        extras = []
+        for x in data.get("extras") or []:
+            if isinstance(x, dict) and _text(x.get("name")) and num(x.get("amount")) is not None:
+                extras.append({"name": _text(x.get("name")), "amount": num(x.get("amount")),
+                               "unit": _text(x.get("unit"), 10) or "g"})
+        out["extras"] = extras
+        return out
+    return {}
+
+
+def check_event(kind: str, data: dict, note: str) -> str | None:
+    """Why an event cannot be stored, or None."""
+    if kind == "measurement" and not data:
+        return "enter at least one reading"
+    if kind == "note" and not note.strip():
+        return "the note is empty"
+    if kind == "rice":
+        if not data.get("name"):
+            return "give the lot a name"
+        if not data.get("input_g"):
+            return "enter the dry input weight"
+    if kind == "addition" and not (data.get("water_ml") or data.get("kakemai_g")
+                                   or data.get("koji_g") or data.get("extras")):
+        return "enter at least one amount"
+    return None
 
 
 def clean_settings(new, base=None) -> dict:
@@ -74,6 +142,147 @@ def clean_settings(new, base=None) -> dict:
     return out
 
 
+# --------------------------------------------------------------------------
+# Rice lots and additions
+# --------------------------------------------------------------------------
+
+def rice_targets(plan: dict) -> dict:
+    r = plan.get("rice") or {}
+    return {st: r.get(st, RICE.DEFAULT_TARGETS[st]) for st in RICE.STAGES}
+
+
+def lot(ev: dict, targets: dict | None = None) -> dict:
+    """A rice lot with net weights, gain per stage and its dry-rice factor."""
+    d = ev.get("data") or {}
+    inp = d.get("input_g")
+    weights = {st: {**w, "net_g": RICE.net(w["gross_g"], [t["g"] for t in w["tares"]])}
+               for st, w in (d.get("weights") or {}).items()}
+    nets = {st: w["net_g"] for st, w in weights.items()}
+    latest = next((st for st in reversed(RICE.STAGES) if nets.get(st)), None)
+    latest_g = nets[latest] if latest else inp
+    return {
+        "id": ev.get("id"), "ts": ev["ts"], "kind": d.get("kind"), "name": d.get("name"),
+        "input_g": inp, "weights": weights, "note": ev.get("note") or "",
+        "report": RICE.stage_report(inp, nets, targets) if inp else {},
+        "latest_stage": latest, "latest_g": latest_g,
+        # dry rice per gram of the lot as last weighed (rice.dry_equivalent)
+        "dry_per_g": RICE.dry_equivalent(1.0, inp, nets) if inp else 1.0,
+    }
+
+
+def lots(batch: dict, events: list[dict]) -> list[dict]:
+    targets = rice_targets(batch["plan"])
+    out = [lot(e, targets) for e in sorted((e for e in events if e.get("kind") == "rice"),
+                                          key=lambda e: (e["ts"], e.get("id") or 0))]
+    used = {}
+    for e in events:
+        if e.get("kind") == "addition":
+            d = e.get("data") or {}
+            for k in ("kakemai", "koji"):
+                if d.get(k + "_lot") is not None and d.get(k + "_g"):
+                    used[d[k + "_lot"]] = used.get(d[k + "_lot"], 0.0) + d[k + "_g"]
+    for x in out:
+        x["used_g"] = used.get(x["id"], 0.0)
+    return out
+
+
+def additions(events: list[dict], lots_: list[dict], start_ts: float | None) -> list[dict]:
+    """Logged additions with kakemai and koji as dry rice."""
+    by_id = {x["id"]: x for x in lots_}
+    out = []
+    for e in sorted((e for e in events if e.get("kind") == "addition"),
+                    key=lambda e: (e["ts"], e.get("id") or 0)):
+        d = e.get("data") or {}
+        a = {"id": e.get("id"), "ts": e["ts"], "note": e.get("note") or "",
+             "day": None if start_ts is None else (e["ts"] - start_ts) / DAY,
+             "stage": d.get("stage") or "", "water_ml": d.get("water_ml"),
+             "extras": d.get("extras") or []}
+        for k in ("kakemai", "koji"):
+            g, lt = d.get(k + "_g"), by_id.get(d.get(k + "_lot"))
+            a[k + "_g"], a[k + "_lot"] = g, d.get(k + "_lot")
+            a[k + "_dry_g"] = None if g is None else g * (lt["dry_per_g"] if lt else 1.0)
+        out.append(a)
+    return out
+
+
+def _sum(items, key):
+    vals = [x[key] for x in items if x.get(key) is not None]
+    return sum(vals) if vals else None
+
+
+def _diff(actual, planned):
+    return None if actual is None or planned is None else actual - planned
+
+
+def plan_vs_actual(batch: dict, adds: list[dict]) -> dict:
+    """Per stage of the plan: planned amounts, logged amounts and the difference."""
+    plan, am = batch["plan"], batch["amounts"]
+    names = [st["name"] for st in plan["stages"]]
+    rows = []
+    for st, sa in zip(plan["stages"], am["stages"]):
+        planned = {"kakemai_g": sa["kakemai_g"], "koji_g": sa["koji_g"], "water_ml": sa["water_ml"],
+                   "extras": [{"name": x["name"], "amount": x["amount"], "unit": x["unit"]}
+                              for x in am["additions"] if x["stage"] == st["name"] and x["amount"]]}
+        if plan["yeast"]["stage"] == st["name"]:
+            planned["extras"].append({"name": "Dry yeast", "amount": am["yeast"]["dry_g"], "unit": "g"})
+        acts = [a for a in adds if a["stage"] == st["name"]]
+        actual = None
+        if acts:
+            actual = {"ts": acts[0]["ts"], "day": acts[0]["day"], "ids": [a["id"] for a in acts],
+                      "kakemai_g": _sum(acts, "kakemai_dry_g"), "koji_g": _sum(acts, "koji_dry_g"),
+                      "water_ml": _sum(acts, "water_ml"),
+                      "extras": [x for a in acts for x in a["extras"]]}
+        rows.append({"name": st["name"], "day": st["day"], "planned": planned, "actual": actual,
+                     "diff": None if not actual else {k: _diff(actual[k], planned[k])
+                                                      for k in ("kakemai_g", "koji_g", "water_ml")}})
+    other = [a for a in adds if a["stage"] not in names]
+    tot_p = {"kakemai_g": am["kakemai_g"], "koji_g": am["koji_g"], "water_ml": am["water_ml"]}
+    tot_a = {k: _sum(adds, k2) for k, k2 in (("kakemai_g", "kakemai_dry_g"), ("koji_g", "koji_dry_g"),
+                                             ("water_ml", "water_ml"))}
+    return {"stages": rows, "other": other, "planned": tot_p, "actual": tot_a,
+            "done": all(r["actual"] for r in rows)}
+
+
+def minerals(batch: dict, adds: list[dict]) -> list[dict]:
+    """Extras dosed per litre of total water: planned vs actual concentration.
+    Only once every stage of the plan is logged (the water is complete)."""
+    water_ml = _sum(adds, "water_ml")
+    if not water_ml or not plan_vs_actual(batch, adds)["done"]:
+        return []
+    out = []
+    for x in batch["amounts"]["additions"]:
+        if x["basis"] != "water_total":
+            continue
+        got = [e["amount"] for a in adds for e in a["extras"] if e["name"] == x["name"]]
+        amount = sum(got) if got else None
+        out.append({"name": x["name"], "unit": x["unit"], "planned_per_l": x["dose"],
+                    "planned": x["amount"], "actual": amount,
+                    "actual_per_l": None if amount is None else amount / (water_ml / 1000)})
+    return out
+
+
+def yodan(batch: dict, adds: list[dict], rows) -> dict:
+    """Water that brings the moromi from its last ABV to the target ABV.
+    Volume from the logged additions once every stage is logged, else the plan."""
+    pva = plan_vs_actual(batch, adds)
+    tot = pva["actual"] if adds and pva["done"] else {}
+    am = batch["amounts"]
+    water_ml = tot.get("water_ml") or am["water_ml"]
+    koji_g = tot.get("koji_g") or am["koji_g"]
+    kakemai_g = tot.get("kakemai_g") or am["kakemai_g"]
+    volume = R.expected_yield_l(100, water_ml / 1000, koji_g / 1000, kakemai_g / 1000)
+    last = next((r for r in reversed(rows) if not r.excluded and r.abv is not None), None)
+    target = batch["plan"]["targets"]["abv"]
+    return {"volume_l": volume, "abv_now": last.abv if last else None, "abv_target": target,
+            "water_l": water_for(volume, last.abv if last else None, target)}
+
+
+def water_for(volume_l, abv_now, abv_target):
+    if not volume_l or abv_now is None or not abv_target or abv_now <= abv_target:
+        return 0.0 if abv_now is not None else None
+    return R.water_for_abv(volume_l, abv_now, abv_target)
+
+
 def tome_day(plan: dict) -> float | None:
     for st in plan.get("stages", []):
         if st.get("name") == plan.get("tome_stage"):
@@ -81,15 +290,16 @@ def tome_day(plan: dict) -> float | None:
     return None
 
 
-def settings(batch: dict) -> A.Settings:
+def settings(batch: dict, adds: list[dict] | None = None) -> A.Settings:
     plan, amounts = batch["plan"], batch["amounts"]
     an = plan["analysis"]
     bs = clean_settings(batch.get("settings"))
     start = float(batch["started"])
+    tome = [a["ts"] for a in adds or [] if a["stage"] == plan["tome_stage"]]
     td = tome_day(plan)
     return A.Settings(
         start_ts=start,
-        tomezoe_ts=None if td is None else start + td * DAY,
+        tomezoe_ts=min(tome) if tome else None if td is None else start + td * DAY,
         water_l=amounts["water_ml"] / 1000,
         rice_kg=amounts["rice_g"] / 1000,
         bound_water_pct=an["bound_water_pct"],
@@ -162,15 +372,21 @@ def _curves(fc: F.Forecast, rows, from_day, x_end):
 
 
 def evaluate(batch: dict, events: list[dict], temps=None):
-    """(measurement events in time order, analysis rows, temps used, temp source)."""
+    """(measurement events in time order, analysis rows, temps used, temp source,
+    settings, lots, additions)."""
     meas = _measurements(events)
     temps = sorted(temps or [])
     source = "tracker" if temps else None
     if not temps:
         temps = _manual_temps(meas)
         source = "manual" if temps else None
-    rows = A.evaluate([measurement(e) for e in meas], settings(batch), temps=temps or None)
-    return meas, rows, temps, source
+    lots_ = lots(batch, events)
+    adds = additions(events, lots_, batch.get("started"))
+    s = settings(batch, adds)
+    added = [A.Addition(a["ts"], (a["water_ml"] or 0) / 1000,
+                        ((a["kakemai_dry_g"] or 0) + (a["koji_dry_g"] or 0)) / 1000) for a in adds]
+    rows = A.evaluate([measurement(e) for e in meas], s, additions=added or None, temps=temps or None)
+    return meas, rows, temps, source, s, lots_, adds
 
 
 def _row_dict(ev, row):
@@ -187,8 +403,7 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
     it, temperatures entered with the measurements are used.
     """
     plan = batch["plan"]
-    s = settings(batch)
-    meas, rows, temps, source = evaluate(batch, events, temps)
+    meas, rows, temps, source, s, lots_, adds = evaluate(batch, events, temps)
 
     target_be = F.target_baume(plan["targets"]["smv"])
     press_day = plan["targets"]["press_day"]
@@ -218,9 +433,18 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
         warnings.append(f"At this pace Baumé levels out at {fc.decay.floor_be:.2f}, "
                         f"above the target {target_be:.2f}.")
 
+    tome_logged = any(a["stage"] == plan["tome_stage"] for a in adds)
+    if adds and not tome_logged and valid and valid[-1].moromi_day and valid[-1].moromi_day >= 1:
+        warnings.append(f"{plan['tome_stage']} is not logged yet: moromi days count from its planned day.")
+
     return _finite({
-        "settings": {**asdict(s), "tomezoe_planned": True},
+        "settings": {**asdict(s), "tomezoe_planned": not tome_logged},
         "stages": [{"name": st["name"], "day": st["day"]} for st in plan["stages"]],
+        "lots": lots_,
+        "additions": adds,
+        "plan_vs_actual": plan_vs_actual(batch, adds),
+        "minerals": minerals(batch, adds),
+        "yodan": yodan(batch, adds, rows),
         "rows": [_row_dict(e, r) for e, r in zip(meas, rows)],
         "notes": [{"id": e.get("id"), "ts": e["ts"], "note": e.get("note") or ""}
                   for e in events if e.get("kind") == "note"],
@@ -249,7 +473,7 @@ def preview(batch: dict, events: list[dict], draft: dict) -> dict | None:
     """
     draft = {**draft, "kind": "measurement", "id": draft.get("id") or -1}
     others = [e for e in events if e.get("id") != draft["id"]]
-    meas, rows, _, _ = evaluate(batch, others + [draft])
+    meas, rows = evaluate(batch, others + [draft])[:2]
     for e, r in zip(meas, rows):
         if e is draft:
             return _finite(_row_dict(e, r))
