@@ -21,6 +21,7 @@
           <div class="navitems">
             <button class="navbtn" data-view="batches">🍶 Batches</button>
             <button class="navbtn" data-view="templates">📋 Templates</button>
+            <button class="navbtn" data-view="instruments">⚖️ Instruments</button>
           </div>
         </div>
         <div class="navgroup" data-group="devices">
@@ -202,6 +203,7 @@
     <!-- ══ BATCHES / TEMPLATES views (rendered by brewing.js) ══ -->
     <div id="view-batches" class="view" hidden></div>
     <div id="view-templates" class="view" hidden></div>
+    <div id="view-instruments" class="view" hidden></div>
 
     <!-- ══ SYSTEM view ═════════════════════════════════════ -->
     <div id="view-system" class="view" hidden>
@@ -226,6 +228,7 @@
   </div>
 
   <script src="/static/app.js?v={{ v }}"></script>
+  <script src="/static/charts.js?v={{ v }}"></script>
   <script src="/static/brewing.js?v={{ v }}"></script>
 </body>
 </html>

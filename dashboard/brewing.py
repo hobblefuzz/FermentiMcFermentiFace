@@ -6,8 +6,9 @@ Stored in data/brewing.db (SQLite), separate from the high-volume telemetry.
   batches    a plan that is edited, then started: starting freezes the plan
              and its computed amounts (g / ml); status planned → running →
              finished
-  batch_events  timeline of a batch (additions, measurements, notes);
-             used from the next steps on
+  batch_events  timeline of a started batch: measurements and notes
+             (additions follow)
+  meta       schema version, seeding flag, instrument settings
 
 Endpoints (JSON):
   POST /api/sake/calc                 plan -> amounts (live preview)
@@ -21,6 +22,14 @@ Endpoints (JSON):
   POST /api/batches/<id>/finish       {ts?}
   POST /api/batches/<id>/reopen       finished -> running
   POST /api/batches/<id>/template     {name}  save the batch plan as a template
+  GET/POST /api/batches/<id>/events   {ts, kind, data, note, excluded}
+  PUT/DELETE /api/batches/<id>/events/<eid>
+  GET  /api/batches/<id>/analysis     rows, forecast, temperatures (sake/batch.py)
+  POST /api/batches/<id>/preview      draft measurement -> its analysis row
+  GET/PUT /api/brewing/instruments    calibration defaults + pycnometer flasks
+
+PUT /api/batches/<id> also takes {settings: {tracker, brix_offset,
+abv_offset}}, editable in every state.
 """
 
 from __future__ import annotations
@@ -33,10 +42,13 @@ from contextlib import contextmanager
 
 from flask import Blueprint, jsonify, request
 
+from sake import batch as B
 from sake import plan as P
 
 bp = Blueprint("brewing", __name__)
-DB = None   # set by init()
+DB = None        # set by init()
+TEMPS = None     # (device, t0, t1) -> [(ts, °C)]: tracker temperatures, set by init()
+DEVICES = None   # () -> [device ids]: known trackers, set by init()
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
@@ -53,6 +65,7 @@ CREATE TABLE IF NOT EXISTS batches (
     status TEXT NOT NULL DEFAULT 'planned',
     plan TEXT NOT NULL,
     frozen TEXT,
+    settings TEXT NOT NULL DEFAULT '{}',
     created REAL NOT NULL,
     updated REAL NOT NULL,
     started REAL,
@@ -88,18 +101,25 @@ def _conn():
         c.close()
 
 
-def init(data_dir: str):
-    """Create the database and seed the default template once."""
-    global DB
+def init(data_dir: str, temps=None, devices=None):
+    """Create / migrate the database and seed the default template once.
+
+    temps, devices: access to the tracker log in the telemetry database.
+    """
+    global DB, TEMPS, DEVICES
     DB = os.path.join(data_dir, "brewing.db")
+    TEMPS, DEVICES = temps, devices
     with _conn() as c:
         c.executescript(SCHEMA)
+        cols = {r["name"] for r in c.execute("PRAGMA table_info(batches)")}
+        if "settings" not in cols:                       # schema 1 -> 2
+            c.execute("ALTER TABLE batches ADD COLUMN settings TEXT NOT NULL DEFAULT '{}'")
+        c.execute("INSERT OR REPLACE INTO meta VALUES ('schema', '2')")
         if not c.execute("SELECT 1 FROM meta WHERE key='seeded'").fetchone():
             now = time.time()
             c.execute("INSERT INTO templates (name, plan, created, updated) VALUES (?,?,?,?)",
                       ("Sokujo standard", json.dumps(P.normalize(None)), now, now))
             c.execute("INSERT INTO meta VALUES ('seeded', '1')")
-            c.execute("INSERT OR REPLACE INTO meta VALUES ('schema', '1')")
 
 
 def _err(msg, code=400):
@@ -111,10 +131,49 @@ def _body():
 
 
 def _ts(v, default):
+    x = B.num(v)
+    return default if x is None else x
+
+
+# ----------------------------------------------------------- instruments
+def _clean_instruments(d) -> dict:
+    """Calibration defaults for new batches + the pycnometer flask library."""
+    d = d if isinstance(d, dict) else {}
+    flasks = []
+    for f in d.get("flasks") or []:
+        if not isinstance(f, dict):
+            continue
+        name = str(f.get("name") or "").strip()[:60]
+        if name and name not in [x["name"] for x in flasks]:
+            flasks.append({"name": name, "empty_g": B.num(f.get("empty_g")),
+                           "water_g": B.num(f.get("water_g"))})
+    return {"brix_offset": B.offset(d.get("brix_offset")),
+            "abv_offset": B.offset(d.get("abv_offset")), "flasks": flasks}
+
+
+def _instruments(c) -> dict:
+    row = c.execute("SELECT value FROM meta WHERE key='instruments'").fetchone()
+    return _clean_instruments(json.loads(row["value"]) if row else None)
+
+
+@bp.route("/api/brewing/instruments", methods=["GET", "PUT"])
+def instruments():
+    with _conn() as c:
+        if request.method == "PUT":
+            c.execute("INSERT OR REPLACE INTO meta VALUES ('instruments', ?)",
+                      (json.dumps(_clean_instruments(_body())),))
+        return jsonify(_instruments(c))
+
+
+def _default_tracker() -> str:
+    """The tracker a new batch takes its temperature from."""
     try:
-        return float(v)
-    except (TypeError, ValueError):
-        return default
+        devs = list(DEVICES()) if DEVICES else []
+    except Exception:
+        devs = []
+    if "moromi" in devs:
+        return "moromi"
+    return devs[0] if len(devs) == 1 else ""
 
 
 # ------------------------------------------------------------------ calc
@@ -179,6 +238,7 @@ def template_item(tid):
 def _batch(row, full=True):
     b = {k: row[k] for k in ("id", "name", "template_id", "status", "created", "updated",
                              "started", "finished")}
+    b["settings"] = B.clean_settings(json.loads(row["settings"] or "{}"))
     if full:
         b["plan"] = json.loads(row["plan"])
         # A started batch shows the amounts frozen at its start.
@@ -200,10 +260,15 @@ def batches():
             elif b.get("plan") is not None:
                 plan = b["plan"]
             name = str(b.get("name") or "").strip() or time.strftime("%y%m%d")
+            ins = _instruments(c)
+            settings = B.clean_settings({"tracker": _default_tracker(),
+                                         "brix_offset": ins["brix_offset"],
+                                         "abv_offset": ins["abv_offset"]})
             now = time.time()
-            cur = c.execute("INSERT INTO batches (name, template_id, plan, created, updated) "
-                            "VALUES (?,?,?,?,?)",
-                            (name, b.get("template_id"), json.dumps(P.normalize(plan)), now, now))
+            cur = c.execute("INSERT INTO batches (name, template_id, plan, settings, created, updated) "
+                            "VALUES (?,?,?,?,?,?)",
+                            (name, b.get("template_id"), json.dumps(P.normalize(plan)),
+                             json.dumps(settings), now, now))
             return jsonify(_batch(c.execute("SELECT * FROM batches WHERE id=?",
                                             (cur.lastrowid,)).fetchone()))
         rows = c.execute("SELECT * FROM batches ORDER BY "
@@ -233,8 +298,11 @@ def batch_item(bid):
                 if row["status"] != "planned":
                     return _err("the plan of a started batch is frozen; log deviations instead", 409)
                 plan = json.dumps(P.normalize(b["plan"]))
-            c.execute("UPDATE batches SET name=?, plan=?, updated=? WHERE id=?",
-                      (name, plan, time.time(), bid))
+            settings = json.loads(row["settings"] or "{}")
+            if "settings" in b:
+                settings = B.clean_settings(b["settings"], base=settings)
+            c.execute("UPDATE batches SET name=?, plan=?, settings=?, updated=? WHERE id=?",
+                      (name, plan, json.dumps(settings), time.time(), bid))
             row = _get_batch(c, bid)
         return jsonify(_batch(row))
 
@@ -280,3 +348,116 @@ def batch_action(bid, action):
         else:
             return _err("unknown action", 404)
         return jsonify(_batch(_get_batch(c, bid)))
+
+
+# ---------------------------------------------------------------- events
+def _event(row) -> dict:
+    return {"id": row["id"], "ts": row["ts"], "kind": row["kind"],
+            "data": json.loads(row["data"] or "{}"), "note": row["note"],
+            "excluded": bool(row["excluded"]), "created": row["created"]}
+
+
+def _events(c, bid) -> list[dict]:
+    return [_event(r) for r in c.execute(
+        "SELECT * FROM batch_events WHERE batch_id=? ORDER BY ts, id", (bid,))]
+
+
+def _event_in(b: dict, old: dict | None = None):
+    """Validated (ts, kind, data, note, excluded) from a request body, or an error text."""
+    old = old or {}
+    kind = str(b.get("kind") or old.get("kind") or "measurement")
+    if kind not in B.EVENT_KINDS:
+        return f"unknown kind {kind!r}"
+    ts = _ts(b.get("ts"), old.get("ts") or time.time())
+    data = B.clean_data(kind, b["data"] if "data" in b else old.get("data"))
+    note = str(b["note"] if "note" in b else old.get("note") or "")[:2000]
+    excluded = bool(b["excluded"] if "excluded" in b else old.get("excluded"))
+    if kind == "measurement" and not data:
+        return "enter at least one reading"
+    if kind == "note" and not note.strip():
+        return "the note is empty"
+    return ts, kind, data, note, excluded
+
+
+def _started(c, bid):
+    """(batch dict, None) for a started batch, else (None, error response)."""
+    row = _get_batch(c, bid)
+    if not row:
+        return None, _err("no such batch", 404)
+    if row["status"] == "planned":
+        return None, _err("start the batch first", 409)
+    return _batch(row), None
+
+
+@bp.route("/api/batches/<int:bid>/events", methods=["GET", "POST"])
+def events(bid):
+    with _conn() as c:
+        if request.method == "GET":
+            if not _get_batch(c, bid):
+                return _err("no such batch", 404)
+            return jsonify(_events(c, bid))
+        _, err = _started(c, bid)
+        if err:
+            return err
+        e = _event_in(_body())
+        if isinstance(e, str):
+            return _err(e)
+        ts, kind, data, note, excluded = e
+        cur = c.execute("INSERT INTO batch_events (batch_id, ts, kind, data, note, excluded, created) "
+                        "VALUES (?,?,?,?,?,?,?)",
+                        (bid, ts, kind, json.dumps(data), note, int(excluded), time.time()))
+        return jsonify(_event(c.execute("SELECT * FROM batch_events WHERE id=?",
+                                        (cur.lastrowid,)).fetchone()))
+
+
+@bp.route("/api/batches/<int:bid>/events/<int:eid>", methods=["PUT", "DELETE"])
+def event_item(bid, eid):
+    with _conn() as c:
+        row = c.execute("SELECT * FROM batch_events WHERE id=? AND batch_id=?", (eid, bid)).fetchone()
+        if not row:
+            return _err("no such event", 404)
+        if request.method == "DELETE":
+            c.execute("DELETE FROM batch_events WHERE id=?", (eid,))
+            return jsonify({"ok": True})
+        e = _event_in(_body(), _event(row))
+        if isinstance(e, str):
+            return _err(e)
+        ts, kind, data, note, excluded = e
+        c.execute("UPDATE batch_events SET ts=?, kind=?, data=?, note=?, excluded=? WHERE id=?",
+                  (ts, kind, json.dumps(data), note, int(excluded), eid))
+        return jsonify(_event(c.execute("SELECT * FROM batch_events WHERE id=?", (eid,)).fetchone()))
+
+
+def _tracker_temps(batch) -> list:
+    dev = batch["settings"]["tracker"]
+    if not (TEMPS and dev and batch["started"]):
+        return []
+    try:
+        return list(TEMPS(dev, batch["started"], batch["finished"] or time.time()))
+    except Exception as e:             # the batch view must not fail on the tracker log
+        print("[brewing] tracker temps:", e)
+        return []
+
+
+@bp.route("/api/batches/<int:bid>/analysis")
+def analysis(bid):
+    with _conn() as c:
+        batch, err = _started(c, bid)
+        if err:
+            return err
+        evs = _events(c, bid)
+    return jsonify(B.analyze(batch, evs, _tracker_temps(batch), now=time.time()))
+
+
+@bp.route("/api/batches/<int:bid>/preview", methods=["POST"])
+def preview(bid):
+    with _conn() as c:
+        batch, err = _started(c, bid)
+        if err:
+            return err
+        evs = _events(c, bid)
+    b = _body()
+    draft = {"id": B.num(b.get("id")), "ts": _ts(b.get("ts"), time.time()),
+             "data": B.clean_data("measurement", b.get("data")), "note": "",
+             "excluded": bool(b.get("excluded"))}
+    return jsonify(B.preview(batch, evs, draft))

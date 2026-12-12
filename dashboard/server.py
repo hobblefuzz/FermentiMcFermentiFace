@@ -12,7 +12,7 @@ Endpoints:
   GET/POST /api/manual       get/set the manual setpoints
   GET/POST /api/profile      get/set the profile points
   POST /api/profile/start|stop
-  /api/templates, /api/batches, /api/sake/calc   recipes (see brewing.py)
+  /api/templates, /api/batches, /api/sake/calc   recipes + batch log (see brewing.py)
   GET  /                     live status page
 """
 
@@ -44,7 +44,9 @@ app = Flask(__name__)
 app.config["TEMPLATES_AUTO_RELOAD"] = True   # pick up index.html edits without a restart
 app.jinja_env.auto_reload = True
 
-brewing.init(DATA)                 # recipe templates + batches (data/brewing.db)
+# recipe templates + batches (data/brewing.db); batch temperatures come from the tracker log
+brewing.init(DATA, temps=lambda dev, t0, t1: _tracker_temps(dev, t0, t1),
+             devices=lambda: _tracker_device_ids())
 app.register_blueprint(brewing.bp)
 
 profile = Profile()
@@ -147,6 +149,7 @@ def _db():
         heater INTEGER, fan1 INTEGER, fan2 INTEGER, fan TEXT)""")
     c.execute("CREATE TABLE IF NOT EXISTS events (ts REAL, name TEXT)")
     c.execute("CREATE TABLE IF NOT EXISTS tracker (ts REAL, device TEXT, temp REAL, batt REAL)")
+    c.execute("CREATE INDEX IF NOT EXISTS tracker_dev_ts ON tracker(device, ts)")
     return c
 
 
@@ -498,14 +501,9 @@ def track_latest():
     return jsonify(out)
 
 
-@app.route("/api/track/devices")
-def track_devices():
-    """Every tracker id we know of, so the dashboard can offer a picker.
-
-    Read from the DB (survives a restart) and unioned with the in-memory
-    last_tracker, so a node that just reported shows up right away.  Trackers
-    register themselves simply by POSTing — nothing to configure here.
-    """
+def _tracker_device_ids():
+    """Every tracker id we know of: from the DB (survives a restart) plus the
+    in-memory state, so a node that just reported shows up right away."""
     devs = set(last_tracker) | set(tracker_seen)
     try:
         c = _db()
@@ -514,7 +512,27 @@ def track_devices():
         c.close()
     except Exception as e:
         print("[db] devices error:", e)
-    return jsonify(sorted(devs))
+    return sorted(devs)
+
+
+def _tracker_temps(dev, t0, t1, max_points=1500):
+    """A tracker's temperatures between t0 and t1 as [(ts, °C)], averaged into
+    at most `max_points` buckets (an always-on node logs every few seconds)."""
+    bucket = max(60.0, (t1 - t0) / max_points)
+    c = _db()
+    rows = c.execute(
+        "SELECT AVG(ts), AVG(temp) FROM tracker WHERE device=? AND ts>=? AND ts<=? "
+        "AND temp > -20 AND temp < 80 GROUP BY CAST((ts - ?) / ? AS INTEGER) ORDER BY 1",
+        (dev, t0, t1, t0, bucket)).fetchall()
+    c.close()
+    return [(r[0], r[1]) for r in rows]
+
+
+@app.route("/api/track/devices")
+def track_devices():
+    """Tracker ids for the dashboard's picker. Trackers register themselves
+    simply by POSTing — nothing to configure here."""
+    return jsonify(_tracker_device_ids())
 
 
 @app.route("/api/track/log")
@@ -561,7 +579,7 @@ def index():
     # ?v=<mtime> on the static files: browsers fetch them anew after an update
     static = os.path.join(HERE, "static")
     v = int(max(os.path.getmtime(os.path.join(static, f))
-                for f in ("app.js", "brewing.js", "style.css")))
+                for f in os.listdir(static) if f.endswith((".js", ".css"))))
     return render_template("index.html", v=v)
 
 

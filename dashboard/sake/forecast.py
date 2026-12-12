@@ -41,6 +41,7 @@ class LinearForecast:
     slope: float                       # Bé per day
     n: int
     end_abv_time: float | None         # ABV-over-day line evaluated at end_day (spreadsheet L6)
+    intercept: float = 0.0             # Baumé at day 0 of the fitted line
 
 
 @dataclass
@@ -63,6 +64,7 @@ class ABForecast:
     abv_at_target: Estimate | None     # spreadsheet Q7
     slope: float                       # Bé per % ABV (spreadsheet Q8)
     n: int
+    intercept: float = 0.0             # Baumé at 0 % ABV of the fitted line
 
 
 @dataclass
@@ -96,7 +98,7 @@ def _linear(days, bes, abvs, target_be) -> LinearForecast | None:
     afit = linfit([d for d, _ in pairs], [a for _, a in pairs])
     if afit is not None:
         end_abv = afit(x0)
-    return LinearForecast(Estimate(x0, lo, hi), fit.b, fit.n, end_abv)
+    return LinearForecast(Estimate(x0, lo, hi), fit.b, fit.n, end_abv, fit.a)
 
 
 def _ab(bes, abvs, target_be) -> ABForecast | None:
@@ -105,7 +107,7 @@ def _ab(bes, abvs, target_be) -> ABForecast | None:
     if fit is None or fit.b == 0:
         return None
     x0, lo, hi = inverse_predict(fit, target_be)
-    return ABForecast(Estimate(x0, lo, hi), fit.b, fit.n)
+    return ABForecast(Estimate(x0, lo, hi), fit.b, fit.n, fit.a)
 
 
 def _fit_decay_k(xs, ys, k):

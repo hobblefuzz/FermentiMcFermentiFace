@@ -59,7 +59,8 @@ the setpoints.
 
 - `data/telemetry.db` — SQLite log of every poll (ts, core, chamber, rh, heater, fan1/2)
 - `data/profile.json` — the saved profile points
-- `data/brewing.db` — recipe templates and sake batches
+- `data/brewing.db` — recipe templates, sake batches, their measurements and notes,
+  instrument settings
 
 ## API quick reference
 
@@ -76,6 +77,10 @@ the setpoints.
 | GET/POST | `/api/templates` · `/api/templates/<id>` | recipe templates |
 | GET/POST | `/api/batches` · `/api/batches/<id>` | batches; `…/start`, `…/finish`, `…/template` |
 | POST | `/api/sake/calc` | plan → amounts in g / ml |
+| GET/POST | `/api/batches/<id>/events` · `…/events/<eid>` | measurements and notes of a started batch |
+| GET | `/api/batches/<id>/analysis` | evaluated measurements, forecast, temperatures |
+| POST | `/api/batches/<id>/preview` | draft measurement → computed values |
+| GET/PUT | `/api/brewing/instruments` | calibration defaults, pycnometer flasks |
 
 ## Tests
 
