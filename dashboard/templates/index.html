@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FermentiMcFermentiFace</title>
   <link rel="icon" href="/static/fmcff_logo.png">
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/style.css?v={{ v }}">
 </head>
 <body>
   <header>
@@ -14,13 +14,34 @@
 
   <div class="layout">
     <nav class="sidenav" id="sidenav">
-      <button class="navbtn active" data-view="fermenter">🌾 Fermenter</button>
-      <button class="navbtn" data-view="tracker">🫙 Tracker</button>
+      <button class="navtoggle" id="navToggle" aria-expanded="false">☰ <span id="navCurrent">Menu</span></button>
+      <div class="navgroups">
+        <div class="navgroup" data-group="brewing">
+          <button class="navhead">Brewing</button>
+          <div class="navitems">
+            <button class="navbtn" data-view="batches">🍶 Batches</button>
+            <button class="navbtn" data-view="templates">📋 Templates</button>
+          </div>
+        </div>
+        <div class="navgroup" data-group="devices">
+          <button class="navhead">Devices</button>
+          <div class="navitems">
+            <button class="navbtn" data-view="fermenter">🌾 Fermenter</button>
+            <button class="navbtn" data-view="tracker">🫙 Tracker</button>
+          </div>
+        </div>
+        <div class="navgroup" data-group="system">
+          <button class="navhead">System</button>
+          <div class="navitems">
+            <button class="navbtn" data-view="system">⚙️ System</button>
+          </div>
+        </div>
+      </div>
     </nav>
 
     <main>
     <!-- ══ FERMENTER view ══════════════════════════════════ -->
-    <div id="view-fermenter" class="view">
+    <div id="view-fermenter" class="view" hidden>
 
       <section class="card">
         <div class="card-head">
@@ -178,7 +199,12 @@
 
     </div><!-- /view-tracker -->
 
-    <!-- ══ System (common to both) ═════════════════════════ -->
+    <!-- ══ BATCHES / TEMPLATES views (rendered by brewing.js) ══ -->
+    <div id="view-batches" class="view" hidden></div>
+    <div id="view-templates" class="view" hidden></div>
+
+    <!-- ══ SYSTEM view ═════════════════════════════════════ -->
+    <div id="view-system" class="view" hidden>
     <section class="card">
       <div class="card-head">
         <div class="htitle">
@@ -190,13 +216,16 @@
         <button id="btnReboot">↻ Reboot</button>
         <button id="btnShutdown" class="stop">⏻ Shut down</button>
       </div>
+      <p id="powerNote" class="hint" hidden>Not available here: the dashboard runs
+        without sudo rights (e.g. in a server container). Restart or shut down the
+        host directly, e.g. in Proxmox. On a Pi, see README → Safe shutdown.</p>
     </section>
+    </div><!-- /view-system -->
 
     </main>
   </div>
 
-  <footer>The ESP32 stays in charge and keeps all safety functions — the dashboard only sets setpoints.</footer>
-
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v={{ v }}"></script>
+  <script src="/static/brewing.js?v={{ v }}"></script>
 </body>
 </html>

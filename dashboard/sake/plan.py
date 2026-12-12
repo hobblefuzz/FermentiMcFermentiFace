@@ -1,0 +1,155 @@
+"""Recipe plans as stored in templates and batches (JSON-friendly dicts).
+
+A plan holds shares in percent plus the batch size; `compute()` turns it into
+grams and millilitres with the tested functions in recipe.py. Templates and
+batches store the same structure; a batch additionally freezes the computed
+amounts when it is started.
+"""
+
+from __future__ import annotations
+
+import copy
+
+from . import recipe as R
+
+ADDITION_BASES = ("water_total", "water_stage", "rice_total", "fixed")
+
+# The spreadsheet "Rezept_Vorlage_v5" as a template.
+DEFAULT_PLAN = {
+    "size": {"mode": "vessel", "vessel_l": 10.5, "rice_pct_of_vessel": 100 / 3, "rice_g": 3500.0},
+    "koji_pct": 25.0,
+    "water_pct": 130.0,
+    "stages": [
+        {"name": "Moto", "day": 0, "rice_pct": 9, "koji_pct": 10, "water_pct": 8},
+        {"name": "Hatsuzoe", "day": 8, "rice_pct": 15, "koji_pct": 20, "water_pct": 14},
+        {"name": "Nakazoe", "day": 10, "rice_pct": 30, "koji_pct": 30, "water_pct": 28},
+        {"name": "Tomezoe", "day": 11, "rice_pct": 46, "koji_pct": 40, "water_pct": 50},
+    ],
+    "tome_stage": "Tomezoe",          # moromi day 1 = the day of this stage
+    "additions": [
+        {"name": "Lactic acid 88 %", "dose": 0.484, "basis": "water_total", "unit": "g", "stage": "Moto"},
+        {"name": "Epsom salt MgSO4·7H2O", "dose": 0.075, "basis": "water_total", "unit": "g", "stage": "Moto"},
+        {"name": "Yeast nutrient", "dose": 0.55, "basis": "water_total", "unit": "g", "stage": "Moto"},
+    ],
+    "yeast": {"factor": 4.0, "cells_per_g": 1e10, "stage": "Moto"},
+    "targets": {"smv": 5.0, "abv": 17.0, "press_day": 33},
+    "analysis": {"bound_water_pct": 35.0, "regression_from_day": 10.0,
+                 "stall_below": 0.2, "stall_only_above_be": 1.0, "fast_above": 0.7},
+    "notes": "",
+}
+
+_STAGE_KEYS = ("rice_pct", "koji_pct", "water_pct")
+
+
+def _f(v, default):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def normalize(plan: dict | None) -> dict:
+    """A complete, type-clean copy of a plan; missing parts come from DEFAULT_PLAN."""
+    p = copy.deepcopy(plan or {})
+    d = DEFAULT_PLAN
+    out = {}
+
+    size = {**d["size"], **(p.get("size") or {})}
+    out["size"] = {
+        "mode": "rice" if size.get("mode") == "rice" else "vessel",
+        "vessel_l": max(0.0, _f(size.get("vessel_l"), d["size"]["vessel_l"])),
+        "rice_pct_of_vessel": max(0.0, _f(size.get("rice_pct_of_vessel"), d["size"]["rice_pct_of_vessel"])),
+        "rice_g": max(0.0, _f(size.get("rice_g"), d["size"]["rice_g"])),
+    }
+    out["koji_pct"] = _f(p.get("koji_pct"), d["koji_pct"])
+    out["water_pct"] = _f(p.get("water_pct"), d["water_pct"])
+
+    stages, seen = [], set()
+    for i, s in enumerate(p.get("stages") if p.get("stages") is not None else d["stages"]):
+        name = str(s.get("name") or "").strip() or f"Stage {i + 1}"
+        base, n = name, 2
+        while name in seen:                       # names must be unique
+            name, n = f"{base} ({n})", n + 1
+        seen.add(name)
+        st = {"name": name, "day": _f(s.get("day"), 0.0)}
+        for k in _STAGE_KEYS:
+            st[k] = _f(s.get(k), 0.0)
+        stages.append(st)
+    out["stages"] = stages
+    names = [s["name"] for s in stages]
+
+    tome = p.get("tome_stage", d["tome_stage"])
+    out["tome_stage"] = tome if tome in names else (names[-1] if names else None)
+
+    adds = []
+    for a in p.get("additions") if p.get("additions") is not None else d["additions"]:
+        basis = a.get("basis") if a.get("basis") in ADDITION_BASES else "water_total"
+        stage = a.get("stage") if a.get("stage") in names else (names[0] if names else None)
+        adds.append({"name": str(a.get("name") or "").strip() or "Addition",
+                     "dose": _f(a.get("dose"), 0.0), "basis": basis,
+                     "unit": str(a.get("unit") or "g"), "stage": stage})
+    out["additions"] = adds
+
+    for group in ("yeast", "targets", "analysis"):
+        g = {**d[group], **(p.get(group) or {})}
+        out[group] = {k: (g[k] if k == "stage" else _f(g[k], d[group][k])) for k in d[group]}
+    if out["yeast"]["stage"] not in names:
+        out["yeast"]["stage"] = names[0] if names else None
+    out["notes"] = str(p.get("notes") or "")
+    return out
+
+
+def rice_g(plan: dict) -> float:
+    s = plan["size"]
+    if s["mode"] == "rice":
+        return s["rice_g"]
+    return s["vessel_l"] * s["rice_pct_of_vessel"] / 100 * 1000
+
+
+def compute(plan: dict) -> dict:
+    """Amounts in g / ml for a normalized plan."""
+    p = normalize(plan)
+    rp = R.Plan(rice_g(p) / 1000, p["koji_pct"], p["water_pct"],
+                [R.Stage(s["name"], s["rice_pct"], s["koji_pct"], s["water_pct"]) for s in p["stages"]])
+    pa = R.amounts(rp)
+    problems = list(pa.problems)
+    if pa.rice_kg <= 0:
+        problems.append("no rice: set the vessel size or the rice amount")
+    if not p["stages"]:
+        problems.append("no stages")
+
+    adds = []
+    for a in p["additions"]:
+        spec = R.AdditionSpec(a["name"], a["dose"], a["basis"], a["unit"], a["stage"] or "")
+        try:
+            amount = R.addition_amount(spec, pa)
+        except ValueError as e:
+            problems.append(f"{a['name']}: {e}")
+            amount = None
+        adds.append({**a, "amount": amount})
+
+    cells = R.yeast_cells(pa.rice_kg, p["yeast"]["factor"])
+    stages = []
+    for s, st in zip(p["stages"], pa.stages):
+        stages.append({
+            "name": s["name"], "day": s["day"],
+            "rice_g": st.rice_kg * 1000, "koji_g": st.koji_kg * 1000,
+            "kakemai_g": st.kakemai_kg * 1000, "kakemai_pct": st.kakemai_pct,
+            "water_ml": st.water_l * 1000,
+            "koji_buai": st.koji_buai, "kumimizu": st.kumimizu,
+        })
+    return {
+        "rice_g": pa.rice_kg * 1000, "koji_g": pa.koji_kg * 1000,
+        "kakemai_g": pa.kakemai_kg * 1000, "water_ml": pa.water_l * 1000,
+        "stages": stages,
+        "sums": {
+            "rice_pct": sum(s["rice_pct"] for s in p["stages"]),
+            "koji_pct": sum(s["koji_pct"] for s in p["stages"]),
+            "kakemai_pct": sum(st.kakemai_pct for st in pa.stages),
+            "water_pct": sum(s["water_pct"] for s in p["stages"]),
+        },
+        "additions": adds,
+        "yeast": {"cells": cells, "dry_g": R.yeast_grams(cells, p["yeast"]["cells_per_g"])},
+        "target_baume": -p["targets"]["smv"] / 10,
+        "problems": problems,
+    }

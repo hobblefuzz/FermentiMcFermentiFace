@@ -12,6 +12,7 @@ Endpoints:
   GET/POST /api/manual       get/set the manual setpoints
   GET/POST /api/profile      get/set the profile points
   POST /api/profile/start|stop
+  /api/templates, /api/batches, /api/sake/calc   recipes (see brewing.py)
   GET  /                     live status page
 """
 
@@ -23,10 +24,12 @@ import time
 import datetime
 import sqlite3
 import threading
+import shutil
 import subprocess
 from flask import Flask, request, jsonify, render_template, Response
 
 from curve import Profile
+import brewing
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "data")
@@ -40,6 +43,9 @@ TRACKER_CFG_FILE = os.path.join(DATA, "tracker_config.json")  # per-tracker sett
 app = Flask(__name__)
 app.config["TEMPLATES_AUTO_RELOAD"] = True   # pick up index.html edits without a restart
 app.jinja_env.auto_reload = True
+
+brewing.init(DATA)                 # recipe templates + batches (data/brewing.db)
+app.register_blueprint(brewing.bp)
 
 profile = Profile()
 profile.load(PROFILE_FILE)
@@ -353,14 +359,39 @@ def export_csv():
                     headers={"Content-Disposition": "attachment; filename=fermenter_log.csv"})
 
 
+POWER_CMDS = {"shutdown": "poweroff", "reboot": "reboot"}
+
+
+def _power_allowed():
+    """True if the service user may run poweroff/reboot via sudo without a
+    password (sudoers rule, see README).  Not the case in the server
+    container, where the service runs without sudo."""
+    sudo = shutil.which("sudo")
+    if not sudo:
+        return False
+    try:
+        return all(subprocess.run([sudo, "-n", "-l", c], capture_output=True,
+                                  timeout=5).returncode == 0
+                   for c in POWER_CMDS.values())
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+@app.route("/api/power", methods=["GET"])
+def power_info():
+    return jsonify({"available": _power_allowed()})
+
+
 @app.route("/api/power/<action>", methods=["POST"])
 def power(action):
-    """Clean shutdown / reboot of the Pi.  Delayed by a second so the HTTP
-    response reaches the browser first.  Requires a sudoers rule allowing the
-    service user to run poweroff/reboot without a password (see README)."""
-    cmd = {"shutdown": ["sudo", "poweroff"], "reboot": ["sudo", "reboot"]}.get(action)
-    if not cmd:
+    """Clean shutdown / reboot of the host.  Delayed by a second so the HTTP
+    response reaches the browser first."""
+    if action not in POWER_CMDS:
         return jsonify({"ok": False, "error": "unknown action"}), 400
+    if not _power_allowed():
+        return jsonify({"ok": False, "error": "not available on this host: "
+                        "the service user has no sudo rule for poweroff/reboot"}), 501
+    cmd = ["sudo", "-n", POWER_CMDS[action]]
     threading.Timer(1.0, lambda: subprocess.Popen(cmd)).start()
     return jsonify({"ok": True, "action": action})
 
@@ -527,7 +558,11 @@ def track_export_csv():
 
 @app.route("/")
 def index():
-    return render_template("index.html")
+    # ?v=<mtime> on the static files: browsers fetch them anew after an update
+    static = os.path.join(HERE, "static")
+    v = int(max(os.path.getmtime(os.path.join(static, f))
+                for f in ("app.js", "brewing.js", "style.css")))
+    return render_template("index.html", v=v)
 
 
 if __name__ == "__main__":

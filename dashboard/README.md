@@ -59,6 +59,7 @@ the setpoints.
 
 - `data/telemetry.db` — SQLite log of every poll (ts, core, chamber, rh, heater, fan1/2)
 - `data/profile.json` — the saved profile points
+- `data/brewing.db` — recipe templates and sake batches
 
 ## API quick reference
 
@@ -70,7 +71,20 @@ the setpoints.
 | GET/POST | `/api/manual` | manual setpoints (used when no profile runs) |
 | GET/POST | `/api/profile` | profile points `{"points":[{"t":sec,"setpoints":{...}}]}` |
 | POST | `/api/profile/start` · `/stop` | run control |
-| POST | `/api/power/shutdown` · `/reboot` | clean power off / restart |
+| GET | `/api/power` | `{"available": …}` — power buttons usable on this host |
+| POST | `/api/power/shutdown` · `/reboot` | clean power off / restart (501 if not set up) |
+| GET/POST | `/api/templates` · `/api/templates/<id>` | recipe templates |
+| GET/POST | `/api/batches` · `/api/batches/<id>` | batches; `…/start`, `…/finish`, `…/template` |
+| POST | `/api/sake/calc` | plan → amounts in g / ml |
+
+## Tests
+
+```bash
+cd dashboard && python3 -m unittest discover -s tests -v
+```
+
+`sake/` holds the brewing calculations; the tests check them against the
+results of the brewing spreadsheet. The API tests need Flask.
 
 ## Safe shutdown (dashboard button)
 
@@ -91,6 +105,10 @@ sudo visudo -c                 # syntax check ("... parsed OK")
 
 Replace `pi` with your username if different, and adjust the paths if `which`
 shows something else. After that, restart the service and the buttons work.
+
+Without that rule (e.g. on the server container, where the service runs without
+sudo) the buttons are disabled with a note; restart the host directly there.
+After a reboot the page reloads by itself once the server answers again.
 
 ## Autonomy
 

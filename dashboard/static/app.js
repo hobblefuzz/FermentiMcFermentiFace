@@ -87,7 +87,7 @@ const PLAUSIBLE = v => v != null && v > -20 && v < 80;   // reject sensor glitch
 let show  = { core: true, chamber: true, rh: true };
 let mShow = { temp: true, batt: true };
 let CW = 900, CH = 360;          // logical (CSS-pixel) chart size
-let activeView = "fermenter";
+let activeView = "";             // set by route() once the page has loaded
 let mRangeMin = 1440, mCW = 900, mCH = 300;        // tracker chart
 // Which tracker the tab shows. Nodes register themselves by POSTing, so running
 // a second one in parallel needs no config here — just pick it from the list.
@@ -514,13 +514,70 @@ async function pollMoromi() {
   }
 }
 
+// ─────────────────────────────────────── navigation
+// Views are addressed by the URL hash: #fermenter, #tracker, #batches/12, …
+// so a view (or a batch) can be bookmarked and survives a reload.
+const VIEWS = [...document.querySelectorAll(".view")].map(v => v.id.slice(5));
+const NAV_KEY = "fmcff_nav";
+
+function routeView() {
+  const v = location.hash.slice(1).split("/")[0];
+  return VIEWS.includes(v) ? v : null;
+}
+
 function showView(name) {
   activeView = name;
+  localStorage.setItem("fmcff_view", name);
   document.querySelectorAll(".view").forEach(v => { v.hidden = (v.id !== "view-" + name); });
-  document.querySelectorAll(".navbtn").forEach(b => b.classList.toggle("active", b.dataset.view === name));
+  document.querySelectorAll(".navbtn").forEach(b => {
+    const on = b.dataset.view === name;
+    b.classList.toggle("active", on);
+    if (on) {
+      $("navCurrent").textContent = b.textContent;
+      b.closest(".navgroup").classList.remove("collapsed");   // never hide the current view
+    }
+  });
+  $("sidenav").classList.remove("open");
+  $("navToggle").setAttribute("aria-expanded", "false");
   if (name === "fermenter") { fitCanvas(); pollLog(); pollStatus(); }
-  else { fitMoromi(); loadTrackerDevices().then(loadTrackerCfg); pollMoromi(); }
+  else if (name === "tracker") { fitMoromi(); loadTrackerDevices().then(loadTrackerCfg); pollMoromi(); }
+  // views in other files (brewing.js) render themselves on this event
+  document.dispatchEvent(new CustomEvent("viewshown",
+    { detail: { view: name, sub: location.hash.slice(1).split("/").slice(1) } }));
 }
+
+function route() {
+  if (window.beforeRoute && !window.beforeRoute()) return;   // e.g. unsaved recipe edits
+  const v = routeView();
+  if (!v) {                          // no / unknown hash: last view used, else the fermenter
+    const last = localStorage.getItem("fmcff_view");
+    location.replace("#" + (VIEWS.includes(last) ? last : "fermenter"));
+    return;                          // replace() fires hashchange → route() again
+  }
+  window.scrollTo(0, 0);
+  showView(v);
+}
+window.addEventListener("hashchange", route);
+
+document.querySelectorAll(".navbtn").forEach(b => b.onclick = () => {
+  if (location.hash === "#" + b.dataset.view) route();   // e.g. back from a batch to the list
+  else location.hash = b.dataset.view;
+});
+$("navToggle").onclick = () => {
+  const open = $("sidenav").classList.toggle("open");
+  $("navToggle").setAttribute("aria-expanded", String(open));
+};
+// collapsible menu groups, remembered per browser
+try {
+  const collapsed = JSON.parse(localStorage.getItem(NAV_KEY) || "[]");
+  document.querySelectorAll(".navgroup").forEach(g =>
+    g.classList.toggle("collapsed", collapsed.includes(g.dataset.group)));
+} catch (e) { /* ignore */ }
+document.querySelectorAll(".navhead").forEach(h => h.onclick = () => {
+  h.parentElement.classList.toggle("collapsed");
+  localStorage.setItem(NAV_KEY, JSON.stringify(
+    [...document.querySelectorAll(".navgroup.collapsed")].map(g => g.dataset.group)));
+});
 
 // ─────────────────────────────────────── profile editor
 function pointRow(pt) {
@@ -709,16 +766,36 @@ function powerScreen(title, note) {
     `<div style="padding:3rem;font-family:system-ui;color:#e6e9ee;` +
     `background:#0f1216;min-height:100vh"><h1>${title}</h1><p>${note}</p></div>`;
 }
+async function powerAction(action) {
+  const r = await fetch("/api/power/" + action, { method: "POST" });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || !d.ok) { alert("Failed: " + (d.error || "HTTP " + r.status)); return false; }
+  return true;
+}
+// Power buttons only where the service user may run poweroff/reboot (a
+// dedicated Pi with the sudoers rule) — not in the server container.
+async function checkPower() {
+  const d = await fetch("/api/power").then(r => r.json()).catch(() => ({}));
+  $("btnReboot").disabled = $("btnShutdown").disabled = !d.available;
+  $("powerNote").hidden = !!d.available;
+}
+document.addEventListener("viewshown", e => { if (e.detail.view === "system") checkPower(); });
 $("btnShutdown").onclick = async () => {
   if (!confirm("Really shut the Pi down?")) return;
-  await fetch("/api/power/shutdown", { method: "POST" });
+  if (!await powerAction("shutdown")) return;
   powerScreen("⏻ Pi is shutting down …",
     "Wait until the green LED on the Pi is off — then it is safe to cut the power.");
 };
 $("btnReboot").onclick = async () => {
   if (!confirm("Reboot the Pi?")) return;
-  await fetch("/api/power/reboot", { method: "POST" });
-  powerScreen("↻ Pi is rebooting …", "The page will be reachable again in ~30 s. Reload it then.");
+  if (!await powerAction("reboot")) return;
+  powerScreen("↻ Pi is rebooting …", "This page reloads once the Pi is back.");
+  let down = false;                       // reload only after it was gone once
+  const t = setInterval(async () => {
+    const up = await fetch("/api/status", { cache: "no-store" }).then(r => r.ok, () => false);
+    if (!up) down = true;
+    else if (down) { clearInterval(t); location.reload(); }
+  }, 3000);
 };
 
 ranges.querySelectorAll("button").forEach(b => b.onclick = () => {
@@ -796,7 +873,6 @@ $("mMeasure").onclick = async () => {
   setTimeout(pollMoromi, 4000);      // usually there by then (heartbeat ≤ 10 s)
   setTimeout(pollMoromi, 12000);
 };
-document.querySelectorAll(".navbtn").forEach(b => b.onclick = () => showView(b.dataset.view));
 
 // temperature-scale control (auto / manual), persisted in the browser
 const SCALE_KEY = "koji_tscale";
@@ -844,13 +920,14 @@ wireSeries("data-mseries", mShow, () => drawMoromi(mRows));
 
 window.addEventListener("resize", () => {
   if (activeView === "fermenter") { fitCanvas(); pollLog(); }
-  else { fitMoromi(); pollMoromi(); }
+  else if (activeView === "tracker") { fitMoromi(); pollMoromi(); }
 });
 
-fitCanvas();
 loadProfile(); loadManual(); loadProfiles(); loadTrackerDevices();
-pollStatus(); pollLog();
+pollStatus();
 setInterval(pollStatus, 2000);
 setInterval(pollLog, 8000);
 setInterval(pollMoromi, 15000);
 setInterval(loadTrackerDevices, 60000);   // a newly flashed node shows up on its own
+// first route once brewing.js (loaded after this file) has registered its views
+window.addEventListener("load", route);
