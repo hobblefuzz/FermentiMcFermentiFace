@@ -100,7 +100,11 @@ def clean_data(kind: str, data) -> dict:
                 w[st] = {"gross_g": num(x["gross_g"]), "tares": _tares(x.get("tares"))}
                 if num(x.get("ts")) is not None:                 # when it was weighed
                     w[st]["ts"] = num(x["ts"])
-        return {"kind": k, "name": _text(data.get("name")), "input_g": num(data.get("input_g")), "weights": w}
+        out = {"kind": k, "name": _text(data.get("name")), "input_g": num(data.get("input_g")), "weights": w}
+        for t in ("soak_h", "steam_min"):                  # how long it was actually soaked / steamed
+            if num(data.get(t)) is not None:
+                out[t] = max(0.0, num(data[t]))
+        return out
     if kind == "addition":
         out = {"stage": _text(data.get("stage"))}
         for k in ("water_ml", "kakemai_g", "koji_g"):
@@ -175,6 +179,7 @@ def lot(ev: dict, targets: dict | None = None) -> dict:
     return {
         "id": ev.get("id"), "ts": ev["ts"], "kind": d.get("kind"), "name": d.get("name"),
         "input_g": inp, "weights": weights, "note": ev.get("note") or "",
+        "soak_h": d.get("soak_h"), "steam_min": d.get("steam_min"),
         "report": RICE.stage_report(inp, nets, targets) if inp else {},
         "latest_stage": latest, "latest_g": latest_g,
         # dry rice per gram of the lot as last weighed (rice.dry_equivalent)

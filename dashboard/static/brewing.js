@@ -165,8 +165,8 @@
               <label>Forecast from [day]${numIn("analysis.regression_from_day", p.analysis.regression_from_day, "1")}</label>
             </div>
             ${opts.batch ? "" : `<div class="mgroup"><h3>Rice</h3>
-              <label>Soak [h]${numIn("rice.soak_h", p.rice.soak_h, "0.5")}</label>
-              <label>Steam [min]${numIn("rice.steam_min", p.rice.steam_min, "5")}</label>
+              <label>Soak [h], default for lots${numIn("rice.soak_h", p.rice.soak_h, "0.5")}</label>
+              <label>Steam [min], default for lots${numIn("rice.steam_min", p.rice.steam_min, "5")}</label>
               <label>Gain soaked [%]${numIn("rice.soaked", p.rice.soaked, "1")}</label>
               <label>Gain steamed [%]${numIn("rice.steamed", p.rice.steamed, "1")}</label>
               <label>Gain koji after dekoji [%]${numIn("rice.dekoji", p.rice.dekoji, "1")}</label>
@@ -635,6 +635,8 @@
       const has = A.rows.length > 0;
       root.innerHTML = `
         <div class="problems"${A.warnings.length ? "" : " hidden"}>${A.warnings.map(w => "⚠ " + esc(w)).join("<br>")}</div>
+        <div id="lotBox"></div>
+        <div id="addBox"></div>
         <section class="card">
           <div class="card-head"><div class="htitle"><h2>Course</h2>
             <span class="help" data-tip="Days since the start (day 0). Solid lines: logged additions; dashed: stages not logged yet and the pressing day (forecast once the target date is known, else the plan). Blue dashed: forecast (decay model); grey dotted: straight line as in the spreadsheet. The shaded range is the 90 % confidence interval for reaching the target Baumé.">?</span></div></div>
@@ -646,7 +648,6 @@
             <span class="help" data-tip="${esc(forecastHelp())}">?</span></div></div>
           ${forecastHtml()}
         </section>
-        <div id="addBox"></div>
         <section class="card" id="measCard">
           <div class="card-head"><h2>Measurements</h2>
             <div class="headbtns">${colPicker()}<button id="mAdd" class="go">+ Measurement</button><button id="nAdd">+ Note</button></div></div>
@@ -654,7 +655,6 @@
           <div id="mForm"></div>
           <div id="mTable">${tableHtml()}</div>
         </section>
-        <div id="lotBox"></div>
         ${has ? `<section class="card"><div class="card-head"><h2>Analysis</h2></div>
           <div class="chartgrid">${[["cAB", "A/B line · Baumé over ABV"], ["cBMD", "BMD · Baumé × moromi day"],
             ["cDis", "Dissolution · per kg rice"], ["cMol", "Molality (estimate)"]].map(([id, t]) =>
@@ -935,8 +935,7 @@
     const STAGES = ["soaked", "steamed", "dekoji", "dried"];
     const KIND_LBL = { kakemai: "Kakemai", koji: "Koji" };
     const rt = () => b.plan.rice;
-    const TARGETS = [["soak_h", "Soak [h]", "0.5"], ["steam_min", "Steam at least [min]", "5"],
-                     ["soaked", "Gain soaked [%]", "1"], ["steamed", "Gain steamed [%]", "1"],
+    const TARGETS = [["soaked", "Gain soaked [%]", "1"], ["steamed", "Gain steamed [%]", "1"],
                      ["dekoji", "Gain koji after dekoji [%]", "1"], ["dried", "Gain koji dried [%]", "1"]];
     const v = n => n == null ? "" : n;
 
@@ -944,12 +943,13 @@
       const r = rt();
       return "One lot per portion of rice you soak and steam: kakemai per stage, koji per koji run. "
         + "Net = gross − the tares you tick. Gains are compared with the targets (under Targets in this card, taken from the template); more than 5 points off is marked. "
-        + "Click a weight (or –) to enter it quickly, the name to edit the whole lot. "
-        + `Guide: soak ${fx(r.soak_h, 1)} h, steam at least ${fx(r.steam_min, 0)} min. Targets: soaked ${signed(r.soaked, 0)} %, steamed ${signed(r.steamed, 0)} %, koji after dekoji ${signed(r.dekoji, 0)} %, dried ${signed(r.dried, 0)} %.`;
+        + "Click a weight, a time (or –) to enter it quickly, the name to edit the whole lot. "
+        + `Soak and steam times are recorded per lot; new ones start with the template's guide (soak ${fx(r.soak_h, 1)} h, steam ${fx(r.steam_min, 0)} min), a shorter steaming is marked. `
+        + `Targets: soaked ${signed(r.soaked, 0)} %, steamed ${signed(r.steamed, 0)} %, koji after dekoji ${signed(r.dekoji, 0)} %, dried ${signed(r.dried, 0)} %.`;
     }
 
     // the lot as stored (the API adds net weights and the report)
-    const raw = x => ({ kind: x.kind, name: x.name, input_g: x.input_g,
+    const raw = x => ({ kind: x.kind, name: x.name, input_g: x.input_g, soak_h: x.soak_h, steam_min: x.steam_min,
       weights: Object.fromEntries(Object.entries(x.weights).map(([st, w]) =>
         [st, { gross_g: w.gross_g, tares: w.tares, ...(w.ts ? { ts: w.ts } : {}) }])) });
 
@@ -962,6 +962,14 @@
       const on = quick && quick.id === x.id && quick.st === st;
       return `<td class="wcell${on ? " on" : ""}" data-q="${x.id}:${st}" title="${esc(tip)}">${!w ? "–"
         : `${grams(w.net_g)} <span class="dim${off ? " warnc" : ""}">${r ? signed(r.gain_pct, 1) + " %" : ""}</span>`}</td>`;
+    }
+
+    function timeCell(x, st) {
+      const [k] = TIME[st], val = x[k], r = rt();
+      const short = k === "steam_min" && val != null && val < r.steam_min;
+      const on = quick && quick.id === x.id && quick.st === st;
+      return `<td class="wcell${on ? " on" : ""}${short ? " warnc" : ""}" data-q="${x.id}:${st}"
+        title="${short ? `shorter than the guide (${fx(r.steam_min, 0)} min)` : `Enter with the ${STAGE_LBL[st].toLowerCase()} weight`}">${val == null ? "–" : fx(val, k === "soak_h" ? 1 : 0)}</td>`;
     }
 
     // tares offered for one stage: the lot's own (ticked) + the rest of the library;
@@ -979,8 +987,19 @@
       || '<span class="dim">no tares — add them under Instruments</span>';
     const readTares = (el, st) => [...el.querySelectorAll(`[data-tare="${st}"]:checked`)].map(cb => ({
       name: cb.dataset.name, g: +el.querySelector(`[data-tg="${st}"][data-i="${cb.dataset.i}"]`).value || 0 }));
+    // soaking / steaming time, entered with the weighing after that step; a step
+    // weighed for the first time starts with the template's guide value
+    const TIME = { soaked: ["soak_h", "Soak [h]", "0.5"], steamed: ["steam_min", "Steam [min]", "5"] };
+    const timeIn = (x, st) => {
+      if (!TIME[st]) return "";
+      const [k, l, step] = TIME[st];
+      const val = x[k] != null ? x[k] : (x.weights || {})[st] ? "" : rt()[k];
+      return `<label class="gross">${l}<input type="number" step="${step}" data-time="${k}" value="${v(val)}"></label>`;
+    };
+    const readTime = (el, d) => el.querySelectorAll("[data-time]").forEach(i => {
+      if (i.value === "") delete d[i.dataset.time]; else d[i.dataset.time] = +i.value; });
     // "Gross − tare = net": one weighing line, used by the quick entry and the full form
-    const weighLine = (x, st) => `
+    const weighLine = (x, st) => `${timeIn(x, st)}
       <label class="gross">Gross [g]<input type="number" step="1" data-gross="${st}" value="${v(((x.weights || {})[st] || {}).gross_g)}"></label>
       <span class="op">−</span><span class="oplbl">Tare</span>
       <div class="tares">${taresHtml(x, st)}</div>
@@ -998,20 +1017,21 @@
           <details class="bset calib"><summary>Targets</summary>
             <div class="mgroups"><div class="mgroup">
               ${TARGETS.map(([k, l, step]) => `<label>${l}<input type="number" step="${step}" id="rt_${k}" value="${r[k]}"></label>`).join("")}
-              <div class="sub">Gains: weight over the dry input. Defaults come from the template; you can change them any time.</div>
+              <div class="sub">Gains: weight over the dry input.</div>
             </div></div>
             <div class="btns"><button id="rtSave" class="go">Save targets</button></div>
           </details>
           <div id="lForm"></div>
           ${lots.length ? `<div class="tablewrap"><table class="list mtable lots">
             <thead><tr><th>Lot</th><th>Kind</th><th>Date</th><th>Dry [g]</th>
-              ${STAGES.map(st => `<th title="net weight and gain (target ${signed(r[st], 0)} %)">${STAGE_LBL[st]} [g]</th>`).join("")}
+              ${STAGES.map(st => (st === "soaked" ? `<th title="guide ${fx(r.soak_h, 1)} h">Soak [h]</th>` : st === "steamed" ? `<th title="guide ${fx(r.steam_min, 0)} min">Steam [min]</th>` : "")
+                + `<th title="net weight and gain (target ${signed(r[st], 0)} %)">${STAGE_LBL[st]} [g]</th>`).join("")}
               <th title="Amount logged in additions, in the lot's last weighed state">Used [g]</th></tr></thead>
             <tbody>${lots.map(x => `<tr data-lot="${x.id}">
               <td class="nm lname">${esc(x.name)}</td><td>${x.kind}</td><td>${fmtDate(x.ts)}</td><td>${grams(x.input_g)}</td>
-              ${STAGES.map(st => cell(x, st)).join("")}
+              ${STAGES.map(st => (TIME[st] ? timeCell(x, st) : "") + cell(x, st)).join("")}
               <td>${x.used_g ? grams(x.used_g) + ` <span class="dim">/ ${grams(x.latest_g)}</span>` : "–"}</td></tr>
-              ${quick && quick.id === x.id ? `<tr class="qrow"><td colspan="9"><div class="wrow qform" id="qForm">
+              ${quick && quick.id === x.id ? `<tr class="qrow"><td colspan="11"><div class="wrow qform" id="qForm">
                 <div class="wlbl">${esc(x.name)} · ${STAGE_LBL[quick.st]} <span class="dim">target ${signed(r[quick.st], 0)} %</span></div>
                 ${weighLine(x, quick.st)}
                 <div class="qbtns"><button id="qSave" class="go">Save</button><button id="qCancel">Cancel</button></div>
@@ -1052,6 +1072,7 @@
         const d = raw(x), g = el.querySelector(`[data-gross="${st}"]`).value;
         if (g === "") delete d.weights[st];
         else d.weights[st] = { gross_g: +g, tares: readTares(el, st), ts: Date.now() / 1000 };
+        readTime(el, d);
         return d;
       };
       let pt = null;
@@ -1118,7 +1139,9 @@
           weights[st] = { gross_g: +g.value, tares: readTares(fb, st),
                           ts: old && old.gross_g === +g.value && old.ts ? old.ts : Date.now() / 1000 };
         });
-        return { kind: kind(), name: $("lName").value, input_g: $("lInput").value === "" ? null : +$("lInput").value, weights };
+        const d = { kind: kind(), name: $("lName").value, input_g: $("lInput").value === "" ? null : +$("lInput").value, weights };
+        readTime(fb, d);
+        return d;
       };
       let pt = null;
       const preview = () => {

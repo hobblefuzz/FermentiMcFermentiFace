@@ -230,6 +230,9 @@ class RiceAndAdditions(unittest.TestCase):
         d = B.clean_data("rice", {"kind": "kakemai", "name": "Tome", "input_g": 1260,
                                   "weights": {"dried": {"gross_g": 1}, "soaked": {"gross_g": "2245"}}})
         self.assertEqual(list(d["weights"]), ["soaked"])             # kakemai is not dried
+        d = B.clean_data("rice", {"name": "Koji 2", "input_g": 500, "soak_h": "5.5", "steam_min": "", "weights": {}})
+        self.assertEqual((d["soak_h"], "steam_min" in d), (5.5, False))
+        self.assertEqual(B.lot({"ts": 0, "data": d})["soak_h"], 5.5)
 
 
 @unittest.skipIf(flask is None, "Flask not installed")
