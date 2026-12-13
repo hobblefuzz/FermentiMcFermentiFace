@@ -243,7 +243,7 @@ h3.subhead { font-size:.78rem; text-transform:uppercase; letter-spacing:.04em; c
 .tares { display:flex; flex-wrap:wrap; gap:.3rem .7rem; }
 .tare { display:inline-flex; align-items:center; gap:.3rem; font-size:.8rem; color:var(--dim); }
 .tare input[type=number] { width:64px !important; }
-.wout { font-size:.85rem; color:var(--dim); margin-left:auto; }
+.wout { font-size:.85rem; color:var(--dim); }
 .wout b { color:#fff; }
 .exrow { display:flex; gap:.3rem; align-items:center; margin-bottom:.35rem; }
 .exrow input.txt { min-width:0; padding:.3rem .4rem; font-size:.8rem; }
@@ -262,7 +262,6 @@ button.x.log { color:var(--accent); }
 .stat .val2 { font-size:1rem; font-weight:600; color:#fff; margin-top:.15rem; }
 table.mtable th.sep, table.mtable td.sep { border-left:2px solid #46515e; }
 table.mtable td.hasnote { box-shadow:inset 3px 0 0 var(--batt); cursor:help; }
-.nmark { color:var(--batt); font-size:.8rem; }
 details.colpick { position:relative; }
 details.colpick summary { list-style:none; cursor:pointer; background:#222a33; border:1px solid var(--line);
   border-radius:8px; padding:.4rem .7rem; font-size:.85rem; color:var(--fg); }
@@ -273,3 +272,23 @@ details.colpick summary::-webkit-details-marker { display:none; }
 .colmenu label.chk { font-size:.8rem; white-space:nowrap; }
 details.calib { margin:.2rem 0 .6rem; }
 @media (max-width: 700px) { .colmenu { left:0; right:auto; } }
+
+/* always-visible horizontal scrollbar for wide tables (macOS hides overlay scrollbars) */
+.tablewrap::-webkit-scrollbar { height:10px; }
+.tablewrap::-webkit-scrollbar-track { background:#11161b; border-radius:6px; }
+.tablewrap::-webkit-scrollbar-thumb { background:#46515e; border-radius:6px; }
+.tablewrap::-webkit-scrollbar-thumb:hover { background:#5a6878; }
+
+/* rice lots: weighing as "gross − tare = net", quick entry below a lot */
+.op { font-size:1.1rem; font-weight:600; color:var(--fg); }
+.oplbl { font-size:.8rem; color:var(--dim); margin-left:-.4rem; }
+table.lots td.wcell { cursor:pointer; }
+table.lots td.wcell:hover { background:#222a33; }
+table.lots td.wcell.on { background:#1d2a38; box-shadow:inset 0 -2px 0 var(--accent); }
+table.lots td.na { background:repeating-linear-gradient(135deg, transparent 0 6px, rgba(255,255,255,.025) 6px 12px); }
+table.lots tr.qrow td { padding:.3rem 0 .6rem; text-align:left; background:transparent; }
+.qform { border-color:var(--accent); position:sticky; left:0; box-sizing:border-box; }
+.qbtns { display:flex; gap:.5rem; margin-left:auto; }
+.qbtns button { background:#222a33; color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:.4rem .8rem; cursor:pointer; }
+.qbtns button.go { background:var(--go); border-color:var(--go); color:#04140a; font-weight:600; }
+table.list tbody tr.qrow, table.list tbody tr.qrow:hover { background:transparent; cursor:default; }

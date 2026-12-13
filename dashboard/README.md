@@ -81,6 +81,7 @@ the setpoints.
 | GET | `/api/batches/<id>/analysis` | evaluated measurements, forecast, temperatures, plan vs. actual additions, Yodan |
 | POST | `/api/batches/<id>/preview` | draft measurement → computed values |
 | GET | `/api/batches/<id>/lots` | rice lots with net weights and gains |
+| PUT | `/api/batches/<id>/rice` | rice guide values and gain targets (also after the start) |
 | POST | `/api/sake/rice` · `/api/sake/yodan` | draft rice lot → gains · ABV → Yodan water |
 | GET/PUT | `/api/brewing/instruments` | calibration defaults, pycnometer flasks, tares for weighing rice |
 

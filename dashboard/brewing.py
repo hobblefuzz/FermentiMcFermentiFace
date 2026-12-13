@@ -27,6 +27,7 @@ Endpoints (JSON):
   GET  /api/batches/<id>/analysis     rows, forecast, temperatures (sake/batch.py)
   POST /api/batches/<id>/preview      draft measurement -> its analysis row
   GET  /api/batches/<id>/lots         rice lots with net weights and gains
+  PUT  /api/batches/<id>/rice         rice guide values + gain targets (any status)
   POST /api/sake/rice                 draft rice lot -> net weights and gains
   POST /api/sake/yodan                {volume_l, abv_now, abv_target} -> water_l
   GET/PUT /api/brewing/instruments    calibration defaults, flasks, tares
@@ -322,7 +323,9 @@ def batch_item(bid):
             if "plan" in b:
                 if row["status"] != "planned":
                     return _err("the plan of a started batch is frozen; log deviations instead", 409)
-                plan = json.dumps(P.normalize(b["plan"]))
+                new = P.normalize(b["plan"])
+                new["rice"] = P.normalize(json.loads(row["plan"]))["rice"]   # set via /rice
+                plan = json.dumps(new)
             settings = json.loads(row["settings"] or "{}")
             if "settings" in b:
                 settings = B.clean_settings(b["settings"], base=settings)
@@ -495,3 +498,17 @@ def batch_lots(bid):
             return _err("no such batch", 404)
         evs = _events(c, bid)
     return jsonify(B.lots(_batch(row), evs))
+
+
+@bp.route("/api/batches/<int:bid>/rice", methods=["PUT"])
+def batch_rice(bid):
+    """Rice targets are reference values, not amounts: they stay editable
+    after the start, while the rest of the plan is frozen."""
+    with _conn() as c:
+        row = _get_batch(c, bid)
+        if not row:
+            return _err("no such batch", 404)
+        plan = P.normalize(json.loads(row["plan"]))
+        plan = P.normalize({**plan, "rice": {**plan["rice"], **(_body().get("rice") or {})}})
+        c.execute("UPDATE batches SET plan=?, updated=? WHERE id=?", (json.dumps(plan), time.time(), bid))
+        return jsonify(_batch(_get_batch(c, bid)))

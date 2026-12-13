@@ -149,7 +149,7 @@
 
         <section class="card">
           <div class="card-head"><div class="htitle"><h2>Targets &amp; analysis</h2>
-            <span class="help" data-tip="Used by the measurements and forecasts of a batch. Bound water: water taken up by the rice when soaking and steaming, in % of the dry rice — enters the dissolution value. Rice gains: expected weight over the dry input after each step; rice lots are compared against them.">?</span></div></div>
+            <span class="help" data-tip="Used by the measurements and forecasts of a batch. Bound water: water taken up by the rice when soaking and steaming, in % of the dry rice — enters the dissolution value. Rice gains: expected weight over the dry input after each step; rice lots are compared against them (a batch has them in its rice lots card). Warning limits for the measurements are set per batch.">?</span></div></div>
           <div class="mgroups">
             <div class="mgroup"><h3>Targets</h3>
               <label>Target SMV (+ dry, − sweet)${numIn("targets.smv", p.targets.smv, "0.5")}</label>
@@ -164,19 +164,14 @@
               <label>Bound water [% of dry rice]${numIn("analysis.bound_water_pct", p.analysis.bound_water_pct, "1")}</label>
               <label>Forecast from [day]${numIn("analysis.regression_from_day", p.analysis.regression_from_day, "1")}</label>
             </div>
-            <div class="mgroup"><h3>Rice</h3>
+            ${opts.batch ? "" : `<div class="mgroup"><h3>Rice</h3>
               <label>Soak [h]${numIn("rice.soak_h", p.rice.soak_h, "0.5")}</label>
               <label>Steam [min]${numIn("rice.steam_min", p.rice.steam_min, "5")}</label>
               <label>Gain soaked [%]${numIn("rice.soaked", p.rice.soaked, "1")}</label>
               <label>Gain steamed [%]${numIn("rice.steamed", p.rice.steamed, "1")}</label>
               <label>Gain koji after dekoji [%]${numIn("rice.dekoji", p.rice.dekoji, "1")}</label>
               <label>Gain koji dried [%]${numIn("rice.dried", p.rice.dried, "1")}</label>
-            </div>
-            <div class="mgroup"><h3>ΔBé warnings</h3>
-              <label>Stall below [°Bé/day]${numIn("analysis.stall_below", p.analysis.stall_below, "0.05")}</label>
-              <label>… only while Baumé above [°Bé]${numIn("analysis.stall_only_above_be", p.analysis.stall_only_above_be, "0.1")}</label>
-              <label>Very fast above [°Bé/day]${numIn("analysis.fast_above", p.analysis.fast_above, "0.05")}</label>
-            </div>
+            </div>`}
           </div>
           <label class="notes">Notes<textarea data-path="notes" rows="3"${dis}>${esc(p.notes)}</textarea></label>
         </section>`;
@@ -391,7 +386,7 @@
       ${started ? `<div id="bAnalysis"></div>
       <details class="plandetails"><summary>Plan · frozen at the start</summary><div id="bEditor"></div></details>`
       : '<div id="bEditor"></div><div id="bLots"></div>'}`;
-    const ed = planEditor($("bEditor"), b.plan, b.amounts, { readonly: !planned, onChange: () => setDirty(true) });
+    const ed = planEditor($("bEditor"), b.plan, b.amounts, { readonly: !planned, batch: true, onChange: () => setDirty(true) });
     const av = started ? analysisView($("bAnalysis"), b) : null;
     ["bName", "bTracker", "bBrixOff", "bAbvOff"].forEach(k => $(k) && $(k).addEventListener("input", () => setDirty(true)));
     const save = async () => {
@@ -556,8 +551,8 @@
       { k: "sample", h: "+ Sample [g]", t: "Pycnometer filled with the sample", c: r => g3(r.data.flask_sample_g) || "–" },
       { k: "acid", h: "Acid [ml]", t: "Acidity (titration)", c: r => fx(r.data.acidity, 1) },
       { k: "amino", h: "Amino [ml]", t: "Amino acidity (titration)", c: r => fx(r.data.amino, 1) },
-      { k: "sg", h: "SG", t: "Specific gravity", out: true, c: r => r.sg == null ? "–" : r.sg.toFixed(4) },
-      { k: "baume", h: "Baumé [°Bé]", c: r => `<b>${fx(r.baume, 2)}</b>` },
+      { k: "sg", h: "SG", t: "Specific gravity: measured, or from the pycnometer weights", c: r => r.sg == null ? "–" : r.sg.toFixed(4) },
+      { k: "baume", h: "Baumé [°Bé]", out: true, c: r => `<b>${fx(r.baume, 2)}</b>` },
       { k: "smv", h: "SMV", t: "Sake meter value (nihonshu-do)", c: r => fx(r.smv, 1) },
       { k: "abv", h: "ABV [%]", c: r => `<b>${fx(r.abv, 1)}</b>` },
       { k: "dbe", h: "ΔBé [°Bé/d]", t: "Baumé drop per day since the previous measurement",
@@ -569,10 +564,16 @@
       { k: "extract", h: "Extract [g/100 ml]", c: r => fx(r.extract, 2) },
       { k: "oe", h: "Orig. ext. [°P]", t: "Original extract", c: r => fx(r.orig_extract, 1) },
       { k: "dis", h: "Dissol. [kg/kg]", t: "Dissolved kg per kg rice", c: r => fx(r.dissolution, 3) },
-      { k: "mol", h: "Molality [mol/kg]", t: "Estimate", c: r => fx(r.molality, 2) },
+      { k: "mol", h: "Molality [mol/kg]", t: "Estimate; yellow above the caution limit, red at the yeast's limit (Settings)",
+        cls: r => r.molality == null ? "" : r.molality >= A.limits.molality_limit ? "bad" : r.molality >= A.limits.molality_warn ? "warnc" : "",
+        c: r => fx(r.molality, 2) },
       { k: "bmd", h: "BMD [°Bé·d]", t: "Baumé × moromi day", c: r => fx(r.bmd, 1) },
     ];
-    const hiddenCols = () => { try { return new Set(JSON.parse(localStorage.getItem(MCOLS_KEY) || "[]")); } catch (e) { return new Set(); } };
+    const MCOLS_HIDDEN = ["empty", "water", "sample"];   // pycnometer weights: hidden unless chosen
+    const hiddenCols = () => {
+      try { const v = localStorage.getItem(MCOLS_KEY); return new Set(v == null ? MCOLS_HIDDEN : JSON.parse(v)); }
+      catch (e) { return new Set(MCOLS_HIDDEN); }
+    };
 
     function tableHtml() {
       const items = A.rows.map(r => ({ ts: r.ts, r })).concat(A.notes.map(n => ({ ts: n.ts, n })))
@@ -588,7 +589,7 @@
             <td colspan="${cols.length}" class="nm">📝 ${esc(n.note)}</td></tr>`;
           const note = r.note ? ` class="hasnote" title="${esc(r.note)}"` : "";
           return `<tr data-ev="${r.id}"${r.excluded ? ' class="excl" title="excluded from ΔBé and forecast"' : ""}>
-            <td${note}>${fmtDate(r.ts)}${r.note ? ' <span class="nmark">✎</span>' : ""}</td>
+            <td${note}>${fmtDate(r.ts)}</td>
             ${cols.map(c => {
               const cl = [c === sep ? "sep" : "", c.cls ? c.cls(r) : ""].filter(Boolean).join(" ");
               const tip = c.tip ? c.tip(r) : "";
@@ -604,15 +605,30 @@
         </div></details>`;
     }
 
-    function calibration() {
-      const st = b.settings;
-      const lbl = `Brix ${signed(st.brix_offset, 1)} · ABV ${signed(st.abv_offset, 1)}`;
-      return `<details class="bset calib"><summary>Calibration · ${lbl}</summary>
-        <div class="mgroups"><div class="mgroup">
-          <label>Brix offset [°Bx] (added to each reading)<input type="number" step="0.1" id="cBrixOff" value="${st.brix_offset}"></label>
-          <label>ABV offset [%] (added to the result)<input type="number" step="0.1" id="cAbvOff" value="${st.abv_offset}"></label>
-          <div class="btns"><button id="cSave">Save calibration</button></div>
-        </div></div></details>`;
+    // calibration and warning limits of this batch (sake/batch.py BATCH_SETTINGS)
+    const LIMITS = [["stall_below", "Stall below [°Bé/day]", "0.05"], ["stall_only_above_be", "… only while Baumé above [°Bé]", "0.1"],
+                    ["fast_above", "Very fast above [°Bé/day]", "0.05"],
+                    ["molality_warn", "Caution above [mol/kg]", "0.1"], ["molality_limit", "Yeast's limit [mol/kg]", "0.1"]];
+    function settingsBox() {
+      const st = b.settings, L = A.limits;
+      const inp = (id, v, step) => `<input type="number" step="${step}" id="${id}" value="${v}">`;
+      return `<details class="bset calib"><summary>Settings</summary>
+        <div class="mgroups">
+          <div class="mgroup"><h3>Calibration</h3>
+            <label>Brix offset [°Bx] (added to each reading)${inp("cBrixOff", st.brix_offset, "0.1")}</label>
+            <label>ABV offset [%] (added to the result)${inp("cAbvOff", st.abv_offset, "0.1")}</label>
+          </div>
+          <div class="mgroup"><h3>ΔBé warnings</h3>
+            ${LIMITS.slice(0, 3).map(([k, l, step]) => `<label>${l}${inp("cL_" + k, L[k], step)}</label>`).join("")}
+            <div class="sub">Hiroshima guide: 0.4–0.6 early, 0.5–0.7 at the peak, 0.2–0.5 at the end.</div>
+          </div>
+          <div class="mgroup"><h3>Molality</h3>
+            ${LIMITS.slice(3).map(([k, l, step]) => `<label>${l}${inp("cL_" + k, L[k], step)}</label>`).join("")}
+            <div class="sub">Yeast stops at about 5.0 mol/kg (Hakutsuru, JP2021136898A); aim to end at 0.9–1.0 × that.</div>
+          </div>
+        </div>
+        <div class="btns"><button id="cSave" class="go">Save settings</button><button id="cDefaults">Default limits</button></div>
+      </details>`;
     }
 
     function render() {
@@ -634,7 +650,7 @@
         <section class="card" id="measCard">
           <div class="card-head"><h2>Measurements</h2>
             <div class="headbtns">${colPicker()}<button id="mAdd" class="go">+ Measurement</button><button id="nAdd">+ Note</button></div></div>
-          ${calibration()}
+          ${settingsBox()}
           <div id="mForm"></div>
           <div id="mTable">${tableHtml()}</div>
         </section>
@@ -657,14 +673,20 @@
         wireTable();
       });
       $("cSave").onclick = async () => {
+        const settings = { brix_offset: $("cBrixOff").value, abv_offset: $("cAbvOff").value };
+        LIMITS.forEach(([k]) => { settings[k] = $("cL_" + k).value; });
         try {
-          const nb = await api("PUT", "/api/batches/" + b.id, { settings: { brix_offset: $("cBrixOff").value, abv_offset: $("cAbvOff").value } });
+          const nb = await api("PUT", "/api/batches/" + b.id, { settings });
           b.settings = nb.settings;
           setDirty(false);
           await load();
         } catch (e) { fail(e); }
       };
-      ["cBrixOff", "cAbvOff"].forEach(k => $(k).addEventListener("input", () => setDirty(true)));
+      $("cDefaults").onclick = () => {
+        LIMITS.forEach(([k]) => { $("cL_" + k).value = A.limit_defaults[k]; });
+        setDirty(true);
+      };
+      root.querySelectorAll("details.calib input").forEach(el => el.addEventListener("input", () => setDirty(true)));
       const charts = [];
       if (has || A.temps.length) charts.push(courseChart());
       if (has) charts.push(...smallCharts());
@@ -777,7 +799,10 @@
       const byM = key => rows.filter(r => mday(r) && r[key] != null).map(r => [r.moromi_day, r[key], { hollow: r.excluded }, r]);
       small("cBMD", byM("bmd"), { fmt: v => v.toFixed(0), color: c.be, label: "BMD [°Bé·d]" }, { integer: true, xlabel: "Moromi day [d]", ymin: 5 });
       small("cDis", byM("dissolution"), { fmt: v => v.toFixed(2), color: c.abv, label: "Dissolution [kg/kg]" }, { integer: true, xlabel: "Moromi day [d]", ymin: 0.05 });
-      small("cMol", byM("molality"), { fmt: v => v.toFixed(1), color: c.heat, label: "Molality [mol/kg]" }, { integer: true, xlabel: "Moromi day [d]", ymin: 0.3 });
+      small("cMol", byM("molality"), { fmt: v => v.toFixed(1), color: c.heat, label: "Molality [mol/kg]" }, {
+        integer: true, xlabel: "Moromi day [d]", ymin: 0.3, ys: [A.limits.molality_warn, A.limits.molality_limit],
+        layers: [{ type: "hline", y: A.limits.molality_warn, color: "rgba(255,179,71,.6)", dash: [3, 3], label: "caution" },
+                 { type: "hline", y: A.limits.molality_limit, color: "rgba(255,138,128,.7)", dash: [3, 3], label: "yeast's limit" }] });
       return out;
     }
 
@@ -906,74 +931,177 @@
   const STAGE_LBL = { soaked: "Soaked", steamed: "Steamed", dekoji: "Dekoji", dried: "Dried" };
 
   function lotsCard(box, b, ins, getLots, reload) {
-    let form = null;
-    const plan = b.plan, rt = plan.rice;
+    let form = null, quick = null;                  // quick: {id, st} while a weight is entered inline
+    const STAGES = ["soaked", "steamed", "dekoji", "dried"];
+    const KIND_LBL = { kakemai: "Kakemai", koji: "Koji" };
+    const rt = () => b.plan.rice;
+    const TARGETS = [["soak_h", "Soak [h]", "0.5"], ["steam_min", "Steam at least [min]", "5"],
+                     ["soaked", "Gain soaked [%]", "1"], ["steamed", "Gain steamed [%]", "1"],
+                     ["dekoji", "Gain koji after dekoji [%]", "1"], ["dried", "Gain koji dried [%]", "1"]];
+    const v = n => n == null ? "" : n;
+
+    function help() {
+      const r = rt();
+      return "One lot per portion of rice you soak and steam: kakemai per stage, koji per koji run. "
+        + "Net = gross − the tares you tick. Gains are compared with the targets (under Targets in this card, taken from the template); more than 5 points off is marked. "
+        + "Click a weight (or –) to enter it quickly, the name to edit the whole lot. "
+        + `Guide: soak ${fx(r.soak_h, 1)} h, steam at least ${fx(r.steam_min, 0)} min. Targets: soaked ${signed(r.soaked, 0)} %, steamed ${signed(r.steamed, 0)} %, koji after dekoji ${signed(r.dekoji, 0)} %, dried ${signed(r.dried, 0)} %.`;
+    }
+
+    // the lot as stored (the API adds net weights and the report)
+    const raw = x => ({ kind: x.kind, name: x.name, input_g: x.input_g,
+      weights: Object.fromEntries(Object.entries(x.weights).map(([st, w]) =>
+        [st, { gross_g: w.gross_g, tares: w.tares, ...(w.ts ? { ts: w.ts } : {}) }])) });
 
     function cell(x, st) {
+      if (!LOT_STAGES[x.kind].includes(st)) return '<td class="na"></td>';
       const w = x.weights[st], r = x.report[st];
-      if (!w) return "–";
+      const tip = w ? `${grams(w.gross_g)} g − ${w.tares.map(t => `${t.name} ${grams(t.g)} g`).join(" − ") || "no tare"}${w.ts ? " · " + fmtDate(w.ts) : ""}`
+        : `Enter the ${STAGE_LBL[st].toLowerCase()} weight`;
       const off = r && r.diff_pct != null && Math.abs(r.diff_pct) > 5;
-      return `${grams(w.net_g)} <span class="dim${off ? " warnc" : ""}">${r ? signed(r.gain_pct, 1) + " %" : ""}</span>`;
+      const on = quick && quick.id === x.id && quick.st === st;
+      return `<td class="wcell${on ? " on" : ""}" data-q="${x.id}:${st}" title="${esc(tip)}">${!w ? "–"
+        : `${grams(w.net_g)} <span class="dim${off ? " warnc" : ""}">${r ? signed(r.gain_pct, 1) + " %" : ""}</span>`}</td>`;
     }
 
-    function render() {
-      const lots = getLots();
-      box.innerHTML = `
-        <section class="card">
-          <div class="card-head"><div class="htitle"><h2>Rice lots</h2>
-            <span class="help" data-tip="One lot per portion of rice you soak and steam: kakemai per stage, koji per koji run. Weights are gross minus the tares you tick. Gains are compared with the rice targets of the plan; more than 5 points off is marked.">?</span></div>
-            <div class="headbtns"><button id="lAdd">+ Rice lot</button></div></div>
-          <p class="hint" style="margin-top:0">Guide: soak ${fx(rt.soak_h, 1)} h · steam ≥ ${fx(rt.steam_min, 0)} min ·
-            gain soaked ${signed(rt.soaked, 0)} %, steamed ${signed(rt.steamed, 0)} %, koji dekoji ${signed(rt.dekoji, 0)} %, dried ${signed(rt.dried, 0)} %</p>
-          <div id="lForm"></div>
-          ${lots.length ? `<div class="tablewrap"><table class="list mtable">
-            <thead><tr><th>Lot</th><th>Kind</th><th>Date</th><th>Dry [g]</th><th>Soaked [g]</th><th>Steamed [g]</th>
-              <th>Dekoji [g]</th><th>Dried [g]</th><th title="Amount logged in additions, in the lot's last weighed state">Used [g]</th></tr></thead>
-            <tbody>${lots.map(x => `<tr data-lot="${x.id}">
-              <td class="nm">${esc(x.name)}</td><td>${x.kind}</td><td>${fmtDate(x.ts)}</td><td>${grams(x.input_g)}</td>
-              ${["soaked", "steamed", "dekoji", "dried"].map(st => `<td>${cell(x, st)}</td>`).join("")}
-              <td>${x.used_g ? grams(x.used_g) + ` <span class="dim">/ ${grams(x.latest_g)}</span>` : "–"}</td></tr>`).join("")}
-            </tbody></table></div>` : '<p class="hint">No rice lots yet.</p>'}
-        </section>`;
-      $("lAdd").onclick = () => open(null);
-      box.querySelectorAll("tr[data-lot]").forEach(tr => tr.onclick = () => open(getLots().find(x => x.id === +tr.dataset.lot)));
-      if (form) open(form.lot, true);
-    }
-
-    // tares offered for one stage: the lot's own (ticked) + the rest of the library
+    // tares offered for one stage: the lot's own (ticked) + the rest of the library;
+    // a stage weighed for the first time starts with the tares of the previous lot of the same kind
     function tareList(x, st) {
       const own = ((x.weights || {})[st] || {}).tares;
-      const prev = !x.id && !own ? [...getLots()].reverse().find(l => l.kind === x.kind && l.weights[st]) : null;
+      const prev = !own ? [...getLots()].reverse().find(l => l.id !== x.id && l.kind === x.kind && l.weights[st]) : null;
       const ticked = own || (prev ? prev.weights[st].tares : []);
       const lib = ins.tares.filter(t => !ticked.some(o => o.name === t.name));
       return ticked.map(t => ({ ...t, on: true })).concat(lib.map(t => ({ name: t.name, g: t.g, on: false })));
     }
+    const taresHtml = (x, st) => tareList(x, st).map((t, i) => `
+      <label class="tare"><input type="checkbox" data-tare="${st}" data-i="${i}" data-name="${esc(t.name)}"${t.on ? " checked" : ""}>
+        ${esc(t.name)} <input type="number" step="1" data-tg="${st}" data-i="${i}" value="${v(t.g)}"></label>`).join("")
+      || '<span class="dim">no tares — add them under Instruments</span>';
+    const readTares = (el, st) => [...el.querySelectorAll(`[data-tare="${st}"]:checked`)].map(cb => ({
+      name: cb.dataset.name, g: +el.querySelector(`[data-tg="${st}"][data-i="${cb.dataset.i}"]`).value || 0 }));
+    // "Gross − tare = net": one weighing line, used by the quick entry and the full form
+    const weighLine = (x, st) => `
+      <label class="gross">Gross [g]<input type="number" step="1" data-gross="${st}" value="${v(((x.weights || {})[st] || {}).gross_g)}"></label>
+      <span class="op">−</span><span class="oplbl">Tare</span>
+      <div class="tares">${taresHtml(x, st)}</div>
+      <span class="op">=</span><div class="wout" data-wout="${st}"><span class="dim">net</span></div>`;
+    const outHtml = (w, rep) => !w ? '<span class="dim">net</span>'
+      : `net <b>${grams(w.net_g)} g</b>` + (rep ? ` · <b class="${Math.abs(rep.diff_pct) > 5 ? "warnc" : ""}">${signed(rep.gain_pct, 1)} %</b> <span class="dim">(${signed(rep.diff_pct, 1)} vs. target)</span>` : "");
+
+    function render() {
+      const lots = getLots(), r = rt();
+      box.innerHTML = `
+        <section class="card">
+          <div class="card-head"><div class="htitle"><h2>Rice lots</h2>
+            <span class="help" data-tip="${esc(help())}">?</span></div>
+            <div class="headbtns"><button id="lAdd">+ Rice lot</button></div></div>
+          <details class="bset calib"><summary>Targets</summary>
+            <div class="mgroups"><div class="mgroup">
+              ${TARGETS.map(([k, l, step]) => `<label>${l}<input type="number" step="${step}" id="rt_${k}" value="${r[k]}"></label>`).join("")}
+              <div class="sub">Gains: weight over the dry input. Defaults come from the template; you can change them any time.</div>
+            </div></div>
+            <div class="btns"><button id="rtSave" class="go">Save targets</button></div>
+          </details>
+          <div id="lForm"></div>
+          ${lots.length ? `<div class="tablewrap"><table class="list mtable lots">
+            <thead><tr><th>Lot</th><th>Kind</th><th>Date</th><th>Dry [g]</th>
+              ${STAGES.map(st => `<th title="net weight and gain (target ${signed(r[st], 0)} %)">${STAGE_LBL[st]} [g]</th>`).join("")}
+              <th title="Amount logged in additions, in the lot's last weighed state">Used [g]</th></tr></thead>
+            <tbody>${lots.map(x => `<tr data-lot="${x.id}">
+              <td class="nm lname">${esc(x.name)}</td><td>${x.kind}</td><td>${fmtDate(x.ts)}</td><td>${grams(x.input_g)}</td>
+              ${STAGES.map(st => cell(x, st)).join("")}
+              <td>${x.used_g ? grams(x.used_g) + ` <span class="dim">/ ${grams(x.latest_g)}</span>` : "–"}</td></tr>
+              ${quick && quick.id === x.id ? `<tr class="qrow"><td colspan="9"><div class="wrow qform" id="qForm">
+                <div class="wlbl">${esc(x.name)} · ${STAGE_LBL[quick.st]} <span class="dim">target ${signed(r[quick.st], 0)} %</span></div>
+                ${weighLine(x, quick.st)}
+                <div class="qbtns"><button id="qSave" class="go">Save</button><button id="qCancel">Cancel</button></div>
+              </div></td></tr>` : ""}`).join("")}
+            </tbody></table></div>` : '<p class="hint">No rice lots yet.</p>'}
+        </section>`;
+      $("lAdd").onclick = () => open(null);
+      box.querySelectorAll("tr[data-lot] td:not(.wcell)").forEach(td => td.onclick = () =>
+        open(getLots().find(x => x.id === +td.parentElement.dataset.lot)));
+      box.querySelectorAll("td.wcell").forEach(td => td.onclick = () => {
+        const [id, st] = td.dataset.q.split(":");
+        quick = quick && quick.id === +id && quick.st === st ? null : { id: +id, st };
+        render();
+      });
+      $("rtSave").onclick = async () => {
+        const rice = Object.fromEntries(TARGETS.map(([k]) => [k, $("rt_" + k).value]));
+        try {
+          const nb = await api("PUT", `/api/batches/${b.id}/rice`, { rice });
+          b.plan.rice = nb.plan.rice;
+          setDirty(false);
+          await reload();
+        } catch (e) { fail(e); }
+      };
+      box.querySelectorAll("details.calib input").forEach(el => el.addEventListener("input", () => setDirty(true)));
+      if (quick) wireQuick();
+      if (form) open(form.lot, true);
+    }
+
+    // quick entry of one weighing, right below the lot
+    function wireQuick() {
+      const el = $("qForm"), x = getLots().find(l => l.id === quick.id), st = quick.st;
+      if (!el || !x) { quick = null; return; }
+      const wrap = el.closest(".tablewrap");               // keep it in view while the table scrolls sideways
+      const fitQ = () => { el.style.width = (wrap.clientWidth - 2) + "px"; };
+      fitQ();
+      new ResizeObserver(fitQ).observe(wrap);
+      const draft = () => {
+        const d = raw(x), g = el.querySelector(`[data-gross="${st}"]`).value;
+        if (g === "") delete d.weights[st];
+        else d.weights[st] = { gross_g: +g, tares: readTares(el, st), ts: Date.now() / 1000 };
+        return d;
+      };
+      let pt = null;
+      const preview = () => {
+        clearTimeout(pt);
+        pt = setTimeout(async () => {
+          try {
+            const r = await api("POST", "/api/sake/rice", { data: draft(), plan: { rice: rt() } });
+            el.querySelector(`[data-wout="${st}"]`).innerHTML = outHtml(r.weights[st], r.report[st]);
+          } catch (e) { /* keep */ }
+        }, 200);
+      };
+      el.querySelectorAll("input").forEach(i => i.addEventListener("input", () => { setDirty(true); preview(); }));
+      const close = () => { quick = null; setDirty(false); render(); };
+      $("qCancel").onclick = close;
+      const save = async () => {
+        try {
+          await api("PUT", `/api/batches/${b.id}/events/${x.id}`, { data: draft() });
+          quick = null; setDirty(false); await reload();
+        } catch (e) { fail(e); }
+      };
+      $("qSave").onclick = save;
+      const gross = el.querySelector(`[data-gross="${st}"]`);
+      gross.addEventListener("keydown", e => { if (e.key === "Enter") save(); if (e.key === "Escape") close(); });
+      preview();
+      gross.focus({ preventScroll: true });
+    }
 
     function open(lot, keep) {
-      const x = lot || { kind: "kakemai", name: "", input_g: null, weights: {}, ts: Date.now() / 1000, note: "" };
+      const count = k => getLots().filter(l => l.kind === k).length;
+      const suggest = k => `${KIND_LBL[k]} ${count(k) + 1}`;
+      const x = lot || { kind: "kakemai", name: suggest("kakemai"), input_g: null, weights: {}, ts: Date.now() / 1000, note: "" };
       form = { lot: x };
       const fb = $("lForm"), isNew = x.id == null;
-      const v = n => n == null ? "" : n;
       fb.innerHTML = `
         <div class="mform">
           <div class="mgroups">
             <div class="mgroup"><h3>${isNew ? "New rice lot" : "Rice lot"}</h3>
-              <label>Name<input id="lName" class="txt" value="${esc(x.name)}" placeholder="e.g. Tome kakemai, Koji 1"></label>
               <label class="chk"><input type="radio" name="lKind" value="kakemai"${x.kind === "kakemai" ? " checked" : ""}> Kakemai (steamed rice)</label>
               <label class="chk"><input type="radio" name="lKind" value="koji"${x.kind === "koji" ? " checked" : ""}> Koji</label>
+              <label>Name<input id="lName" class="txt" value="${esc(x.name)}" placeholder="e.g. Tome kakemai, Koji 1"></label>
               <label>Date<input type="datetime-local" id="lTs" value="${localInput(x.ts)}"></label>
               <label>Dry input [g]<input type="number" step="1" id="lInput" value="${v(x.input_g)}"></label>
+              <div class="sub">Only the dry input is needed now; add the weights later with a click in the table.</div>
             </div>
           </div>
           <div class="wstages">${LOT_STAGES[x.kind].map(st => `
             <div class="wrow">
-              <div class="wlbl">${STAGE_LBL[st]} <span class="dim">target ${signed(rt[st], 0)} %</span></div>
-              <label class="gross">Gross [g]<input type="number" step="1" data-gross="${st}" value="${v(((x.weights || {})[st] || {}).gross_g)}"></label>
-              <div class="tares">${tareList(x, st).map((t, i) => `
-                <label class="tare"><input type="checkbox" data-tare="${st}" data-i="${i}" data-name="${esc(t.name)}"${t.on ? " checked" : ""}>
-                  ${esc(t.name)} <input type="number" step="1" data-tg="${st}" data-i="${i}" value="${v(t.g)}"></label>`).join("")
-                || '<span class="dim">no tares — add them under Instruments</span>'}</div>
-              <div class="wout" data-wout="${st}"></div>
+              <div class="wlbl">${STAGE_LBL[st]} <span class="dim">target ${signed(rt()[st], 0)} %</span></div>
+              ${weighLine(x, st)}
             </div>`).join("")}
           </div>
           <label class="notes">Note<textarea id="lNote" rows="2">${esc(x.note || "")}</textarea></label>
@@ -986,9 +1114,9 @@
         LOT_STAGES[kind()].forEach(st => {
           const g = fb.querySelector(`[data-gross="${st}"]`);
           if (!g || g.value === "") return;
-          const tares = [...fb.querySelectorAll(`[data-tare="${st}"]:checked`)].map(cb => ({
-            name: cb.dataset.name, g: +fb.querySelector(`[data-tg="${st}"][data-i="${cb.dataset.i}"]`).value || 0 }));
-          weights[st] = { gross_g: +g.value, tares };
+          const old = (x.weights || {})[st];
+          weights[st] = { gross_g: +g.value, tares: readTares(fb, st),
+                          ts: old && old.gross_g === +g.value && old.ts ? old.ts : Date.now() / 1000 };
         });
         return { kind: kind(), name: $("lName").value, input_g: $("lInput").value === "" ? null : +$("lInput").value, weights };
       };
@@ -997,18 +1125,18 @@
         clearTimeout(pt);
         pt = setTimeout(async () => {
           try {
-            const r = await api("POST", "/api/sake/rice", { data: data(), plan });
+            const r = await api("POST", "/api/sake/rice", { data: data(), plan: { rice: rt() } });
             LOT_STAGES[kind()].forEach(st => {
-              const el = fb.querySelector(`[data-wout="${st}"]`), w = r.weights[st], rep = r.report[st];
-              if (!el) return;
-              el.innerHTML = !w ? "" : `net <b>${grams(w.net_g)} g</b>` + (rep ? ` · <b class="${Math.abs(rep.diff_pct) > 5 ? "warnc" : ""}">${signed(rep.gain_pct, 1)} %</b> (${signed(rep.diff_pct, 1)} vs. target)` : "");
+              const el = fb.querySelector(`[data-wout="${st}"]`);
+              if (el) el.innerHTML = outHtml(r.weights[st], r.report[st]);
             });
           } catch (e) { /* keep */ }
         }, 250);
       };
       fb.querySelectorAll("input, textarea").forEach(el => el.addEventListener("input", () => { setDirty(true); preview(); }));
       fb.querySelectorAll('input[name="lKind"]').forEach(el => el.onchange = () => {
-        open({ ...x, ...data(), ts: new Date($("lTs").value).getTime() / 1000, note: $("lNote").value }, true);
+        const name = $("lName").value === suggest(x.kind) || !$("lName").value ? suggest(kind()) : $("lName").value;
+        open({ ...x, ...data(), name, ts: new Date($("lTs").value).getTime() / 1000, note: $("lNote").value }, true);
       });
       const close = () => { form = null; fb.innerHTML = ""; setDirty(false); };
       $("lCancel").onclick = close;
@@ -1026,7 +1154,7 @@
         try { await api("DELETE", `/api/batches/${b.id}/events/${x.id}`); close(); await reload(); } catch (e) { fail(e); }
       };
       preview();
-      if (!keep) { fb.scrollIntoView({ behavior: "smooth", block: "start" }); setTimeout(() => $("lName").focus({ preventScroll: true }), 300); }
+      if (!keep) { fb.scrollIntoView({ behavior: "smooth", block: "start" }); setTimeout(() => $("lInput").focus({ preventScroll: true }), 300); }
     }
 
     return { render };

@@ -41,7 +41,12 @@ MEASUREMENT_FIELDS = ("brix", "flask_empty_g", "flask_water_g", "flask_sample_g"
                       "temp_c", "acidity", "amino")
 
 # Per batch, editable at any time (not part of the frozen plan).
-BATCH_SETTINGS = {"tracker": "", "brix_offset": 0.0, "abv_offset": 0.0}
+# Warning limits of the measurements, factory defaults. ΔBé: Hiroshima prefecture
+# guide values (spreadsheet). Molality: Hakutsuru, JP2021136898A — the yeast
+# reaches its limit at about 4.99 mol/kg; plan to end at 0.9–1.0 × that.
+WARN_DEFAULTS = {"stall_below": 0.2, "stall_only_above_be": 1.0, "fast_above": 0.7,
+                 "molality_warn": 4.5, "molality_limit": 5.0}
+BATCH_SETTINGS = {"tracker": "", "brix_offset": 0.0, "abv_offset": 0.0, **WARN_DEFAULTS}
 
 MAX_OFFSET = 5.0
 
@@ -93,6 +98,8 @@ def clean_data(kind: str, data) -> dict:
             x = weights.get(st)
             if isinstance(x, dict) and num(x.get("gross_g")) is not None:
                 w[st] = {"gross_g": num(x["gross_g"]), "tares": _tares(x.get("tares"))}
+                if num(x.get("ts")) is not None:                 # when it was weighed
+                    w[st]["ts"] = num(x["ts"])
         return {"kind": k, "name": _text(data.get("name")), "input_g": num(data.get("input_g")), "weights": w}
     if kind == "addition":
         out = {"stage": _text(data.get("stage"))}
@@ -140,6 +147,10 @@ def clean_settings(new, base=None) -> dict:
     for k in ("brix_offset", "abv_offset"):
         if k in new:
             out[k] = offset(new.get(k))
+    for k in WARN_DEFAULTS:
+        v = num(new.get(k)) if k in new else None
+        if v is not None:
+            out[k] = min(max(v, -20.0 if k == "stall_only_above_be" else 0.0), 20.0)
     return out
 
 
@@ -318,9 +329,9 @@ def settings(batch: dict, adds: list[dict] | None = None) -> A.Settings:
         water_l=amounts["water_ml"] / 1000,
         rice_kg=amounts["rice_g"] / 1000,
         bound_water_pct=an["bound_water_pct"],
-        stall_below=an["stall_below"],
-        stall_only_above_be=an["stall_only_above_be"],
-        fast_above=an["fast_above"],
+        stall_below=bs["stall_below"],
+        stall_only_above_be=bs["stall_only_above_be"],
+        fast_above=bs["fast_above"],
         brix_offset=bs["brix_offset"],
         abv_offset=bs["abv_offset"],
     )
@@ -449,6 +460,14 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
         elif r.rate == "fast":
             warnings.append(f"Very fast: Baumé dropped {r.delta_be:.2f} per day "
                             f"(more than {s.fast_above:g}).")
+    bs = clean_settings(batch.get("settings"))
+    mol = next((r for r in reversed(valid) if r.molality is not None), None)
+    if mol and mol.molality >= bs["molality_limit"]:
+        warnings.append(f"Molality {mol.molality:.2f} mol/kg is at the yeast's limit "
+                        f"({bs['molality_limit']:g}): fermentation may stop — consider adding water.")
+    elif mol and mol.molality >= bs["molality_warn"]:
+        warnings.append(f"Molality {mol.molality:.2f} mol/kg is close to the yeast's limit "
+                        f"(caution above {bs['molality_warn']:g}).")
     if fc.decay and fc.decay.end_day is None:
         warnings.append(f"At this pace Baumé levels out at {fc.decay.floor_be:.2f}, "
                         f"above the target {target_be:.2f}.")
@@ -460,6 +479,8 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
     return _finite({
         "settings": {**asdict(s), "tomezoe_planned": not tome_logged},
         "moromi": moromi_marks(plan, adds, s.start_ts),
+        "limits": {k: bs[k] for k in WARN_DEFAULTS},
+        "limit_defaults": WARN_DEFAULTS,
         "stages": [{"name": st["name"], "day": st["day"]} for st in plan["stages"]],
         "lots": lots_,
         "additions": adds,

@@ -137,7 +137,19 @@ class BatchAnalysis(unittest.TestCase):
                                          "flask": " Pyk 1 ", "acidity": float("nan")})
         self.assertEqual(d, {"sg": 1.04, "flask": "Pyk 1"})
         self.assertEqual(B.clean_settings({"brix_offset": 99}, {"tracker": "moromi"}),
-                         {"tracker": "moromi", "brix_offset": 5.0, "abv_offset": 0.0})
+                         {"tracker": "moromi", "brix_offset": 5.0, "abv_offset": 0.0, **B.WARN_DEFAULTS})
+        s = B.clean_settings({"fast_above": "0.9", "molality_warn": "", "stall_below": -1})
+        self.assertEqual((s["fast_above"], s["molality_warn"], s["stall_below"]), (0.9, 4.5, 0.0))
+
+    def test_warning_limits_from_the_batch_settings(self):
+        a = B.analyze(batch_261107(), events_261107())
+        self.assertEqual(a["limits"], B.WARN_DEFAULTS)
+        self.assertEqual([r["rate"] for r in a["rows"]][2], "fast")            # 0.90 > 0.7
+        a = B.analyze(batch_261107(fast_above=1.0, molality_warn=3.5), events_261107())
+        self.assertIsNone(a["rows"][2]["rate"])
+        self.assertTrue(any("Molality 3.87" in w and "close" in w for w in a["warnings"]))
+        a = B.analyze(batch_261107(molality_limit=3.8), events_261107())
+        self.assertTrue(any("at the yeast's limit" in w for w in a["warnings"]))
 
 
 def koji_lot(id_=101):
@@ -317,7 +329,7 @@ class Api(unittest.TestCase):
         self.assertEqual(len(self.c.get(f"/api/batches/{bid}/events").get_json()), 6)
 
         b = self.c.put(f"/api/batches/{bid}", json={"settings": {"tracker": "", "abv_offset": 0.4}}).get_json()
-        self.assertEqual(b["settings"], {"tracker": "", "brix_offset": 0.0, "abv_offset": 0.4})
+        self.assertEqual(b["settings"], {"tracker": "", "brix_offset": 0.0, "abv_offset": 0.4, **B.WARN_DEFAULTS})
         a = self.c.get(f"/api/batches/{bid}/analysis").get_json()
         self.assertIsNone(a["temp_source"])
         self.assertAlmostEqual(a["rows"][-1]["abv"], EXPECTED[5][4] + 0.4, places=9)
@@ -333,6 +345,13 @@ class Api(unittest.TestCase):
         self.assertEqual(r.status_code, 409)
         p = self.c.post("/api/sake/rice", json={"data": lot["data"]}).get_json()
         self.assertEqual(p["weights"]["soaked"]["net_g"], 666)
+        b = self.c.put(f"/api/batches/{bid}/rice", json={"rice": {"steamed": 45, "soak_h": "x"}}).get_json()
+        self.assertEqual((b["plan"]["rice"]["steamed"], b["plan"]["rice"]["soak_h"]), (45.0, 5.0))
+        lots = self.c.get(f"/api/batches/{bid}/lots").get_json()
+        self.assertEqual(lots[0]["report"]["steamed"]["diff_pct"], -6.4)        # 38.6 vs 45
+        self.c.post(f"/api/batches/{bid}/start", json={})
+        b = self.c.put(f"/api/batches/{bid}/rice", json={"rice": {"steamed": 40}}).get_json()
+        self.assertEqual(b["plan"]["rice"]["steamed"], 40.0)                   # also when started
         y = self.c.post("/api/sake/yodan", json={"volume_l": 8, "abv_now": 18, "abv_target": 16}).get_json()
         self.assertAlmostEqual(y["water_l"], 1.0)
 

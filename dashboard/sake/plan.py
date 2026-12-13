@@ -36,8 +36,8 @@ DEFAULT_PLAN = {
     # Planning, not a target: pressing follows the fermentation. Counted from
     # the Tomezoe stage, so a late Tomezoe shifts it (spreadsheet: 22 days).
     "schedule": {"press_after_tome": 22.0},
-    "analysis": {"bound_water_pct": 35.0, "regression_from_day": 10.0,
-                 "stall_below": 0.2, "stall_only_above_be": 1.0, "fast_above": 0.7},
+    # warning limits live in the batch settings (batch.WARN_DEFAULTS)
+    "analysis": {"bound_water_pct": 35.0, "regression_from_day": 10.0},
     # Rice handling: guide values and the expected weight gain over the dry
     # input per stage in % (spreadsheet sheet "Reis", Koro sushi rice).
     "rice": {"soak_h": 5.0, "steam_min": 50.0,
