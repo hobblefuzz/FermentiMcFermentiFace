@@ -137,7 +137,7 @@ class BatchAnalysis(unittest.TestCase):
                                          "flask": " Pyk 1 ", "acidity": float("nan")})
         self.assertEqual(d, {"sg": 1.04, "flask": "Pyk 1"})
         self.assertEqual(B.clean_settings({"brix_offset": 99}, {"tracker": "moromi"}),
-                         {"tracker": "moromi", "brix_offset": 5.0, "abv_offset": 0.0, **B.WARN_DEFAULTS})
+                         {"tracker": "moromi", "brix_offset": 5.0, "abv_offset": 0.0, **B.WARN_DEFAULTS, "moves": {}})
         s = B.clean_settings({"fast_above": "0.9", "molality_warn": "", "stall_below": -1})
         self.assertEqual((s["fast_above"], s["molality_warn"], s["stall_below"]), (0.9, 4.5, 0.0))
 
@@ -332,7 +332,7 @@ class Api(unittest.TestCase):
         self.assertEqual(len(self.c.get(f"/api/batches/{bid}/events").get_json()), 6)
 
         b = self.c.put(f"/api/batches/{bid}", json={"settings": {"tracker": "", "abv_offset": 0.4}}).get_json()
-        self.assertEqual(b["settings"], {"tracker": "", "brix_offset": 0.0, "abv_offset": 0.4, **B.WARN_DEFAULTS})
+        self.assertEqual(b["settings"], {"tracker": "", "brix_offset": 0.0, "abv_offset": 0.4, **B.WARN_DEFAULTS, "moves": {}})
         a = self.c.get(f"/api/batches/{bid}/analysis").get_json()
         self.assertIsNone(a["temp_source"])
         self.assertAlmostEqual(a["rows"][-1]["abv"], EXPECTED[5][4] + 0.4, places=9)
@@ -448,6 +448,75 @@ class KojiRunTest(unittest.TestCase):
         L = c.get("/api/brewing/links").get_json()
         self.assertEqual((L["koji"][0]["batch"], L["koji"][0]["t1"]), ("k", r0["t1"]))
         self.assertEqual(L["trackers"]["moromi"][0]["t0"], 2_000_000)
+
+
+class ScheduleTest(unittest.TestCase):
+    """Tasks on the calendar (sake/schedule.py) and the exports (sake/export.py)."""
+
+    def plan(self):
+        return P.normalize(None)            # Moto 0, Hatsuzoe 8, Nakazoe 10, Tomezoe 11, pressing +22
+
+    def test_default_tasks_and_anchors(self):
+        from sake import schedule as S
+        p = self.plan()
+        self.assertEqual(len(p["tasks"]), len(S.DEFAULT_TASKS))
+        self.assertEqual(len({t["id"] for t in p["tasks"]}), len(p["tasks"]))
+        # stored tasks stay as they are, an unknown anchor falls back to the start
+        q = P.normalize({**p, "tasks": [{"id": "a", "anchor": "Gone", "offset": 2, "name": "x"}]})
+        self.assertEqual((q["tasks"][0]["anchor"], q["tasks"][0]["offset"]), ("start", 2.0))
+        # without stages the defaults keep only what still has an anchor
+        self.assertTrue(all(t["anchor"] in ("start", "press") for t in P.normalize({"stages": []})["tasks"]))
+        a = {x["name"]: x for x in S.anchors(p)}
+        self.assertEqual((a["Tomezoe"]["day"], a["press"]["day"], a["press"]["source"]), (11.0, 33.0, "plan"))
+        # Hatsuzoe logged 1.5 days late: Naka/Tome follow, pressing too
+        a = {x["name"]: x for x in S.anchors(p, logged={"Hatsuzoe": 9.5})}
+        self.assertEqual((a["Hatsuzoe"]["source"], a["Nakazoe"]["day"], a["Nakazoe"]["source"], a["press"]["day"]),
+                         ("logged", 11.5, "shifted", 34.5))
+        # Nakazoe moved back to its plan day: Tomezoe follows the move, not the late Hatsuzoe
+        a = {x["name"]: x for x in S.anchors(p, logged={"Hatsuzoe": 9.5}, moves={"Nakazoe": 10.0, "press": 40.0})}
+        self.assertEqual((a["Tomezoe"]["day"], a["press"]["day"], a["press"]["source"]), (11.0, 40.0, "moved"))
+
+    def test_batch_schedule_done_and_amounts(self):
+        p = self.plan()
+        b = {"plan": p, "amounts": P.compute(p), "settings": {"moves": {"press": START + 40 * DAY}}, "started": START}
+        hatsu = next(t for t in p["tasks"] if t["anchor"] == "Hatsuzoe" and t["offset"] == 0)
+        evs = [{"id": 1, "ts": START + 9 * DAY, "kind": "addition", "data": {"stage": "Hatsuzoe", "water_ml": 600}},
+               {"id": 2, "ts": START + 9.2 * DAY, "kind": "task", "data": {"task": hatsu["id"]}}]
+        s = B.schedule(b, evs)
+        t = next(x for x in s["tasks"] if x["id"] == hatsu["id"])
+        self.assertEqual((t["day"], t["ts"], t["done_event"], t["source"]), (9.0, START + 9 * DAY, 2, "logged"))
+        self.assertIn("Kakemai 350 g", t["amounts_text"])
+        moto = s["tasks"][0]
+        self.assertIn("Lactic acid 88 %", moto["amounts_text"])
+        press = [x for x in s["tasks"] if x["anchor"] == "press" and x["offset"] == 0]
+        self.assertEqual(press[0]["day"], 40.0)
+        self.assertEqual([x["day"] for x in s["tasks"]], sorted(x["day"] for x in s["tasks"]))
+        # a planned batch: days only
+        s = B.schedule({**b, "started": None}, [])
+        self.assertIsNone(s["tasks"][0]["ts"])
+        self.assertEqual(next(x for x in s["anchors"] if x["name"] == "press")["day"], 33.0)
+
+    def test_exports(self):
+        import io, zipfile
+        from sake import export as X, xlsx
+        data = xlsx.write([("A/B", [["x", "y"], [1.5, "ä<&>"], [None, __import__("datetime").datetime(2026, 1, 2, 3, 4)]])])
+        z = zipfile.ZipFile(io.BytesIO(data))
+        self.assertIn("xl/worksheets/sheet1.xml", z.namelist())
+        sheet = z.read("xl/worksheets/sheet1.xml").decode()
+        self.assertIn("ä&lt;&amp;&gt;", sheet)
+        self.assertIn('s="2"', sheet)                                     # the date cell
+        self.assertIn('name="AB"', z.read("xl/workbook.xml").decode())   # "/" is not allowed
+        p = self.plan()
+        b = {"id": 7, "name": "261107", "plan": p, "amounts": P.compute(p), "settings": {}, "started": START}
+        ics = X.ics(b, B.schedule(b, []), START)
+        self.assertEqual(ics.count("BEGIN:VEVENT"), len(p["tasks"]))
+        self.assertIn("SUMMARY:261107: Wash and soak the kakemai\\, steam it (45–60 min)\r\n", ics)
+        self.assertEqual(X.ics(b, B.schedule(b, []), START + 20 * DAY).count("BEGIN:VEVENT"),
+                         sum(1 for t in B.schedule(b, [])["tasks"] if t["day"] >= 20))
+        self.assertTrue(all(len(line.encode()) <= 75 for line in ics.split("\r\n")))
+        csv_text = X.measurements_csv({"rows": [{"ts": START, "day": 13.0, "moromi_day": 3.0, "data": {"brix": 14.9},
+                                                  "sg": 1.0391, "baume": 5.43, "excluded": False, "note": ""}]})
+        self.assertIn(";14,9;", csv_text)
 
 
 if __name__ == "__main__":

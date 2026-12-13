@@ -60,7 +60,7 @@
   // Inputs carry data-path ("size.vessel_l", "stages.2.rice_pct"); computed
   // cells carry data-out and are refreshed from the calc response.
   function planEditor(root, plan, amounts, opts) {
-    let p = structuredClone(plan), a = amounts, timer = null;
+    let p = structuredClone(plan), a = amounts, timer = null, te = null;
     const ro = !!opts.readonly, dis = ro ? " disabled" : "";
     const uid = Math.random().toString(36).slice(2, 8);
 
@@ -174,8 +174,15 @@
             </div>`}
           </div>
           <label class="notes">Notes<textarea data-path="notes" rows="3"${dis}>${esc(p.notes)}</textarea></label>
-        </section>`;
+        </section>
+        ${opts.batch ? "" : `<section class="card">
+          <div class="card-head"><div class="htitle"><h2>Schedule</h2>
+            <span class="help" data-tip="${esc(TASKS_HELP)}">?</span></div></div>
+          <div data-tasks></div>
+        </section>`}`;
       wire();
+      if (!opts.batch) te = tasksEditor(root.querySelector("[data-tasks]"), p.tasks, () => p,
+        t => { p.tasks = t; changed(); }, ro);
       show(a);
     }
 
@@ -200,6 +207,7 @@
             if (p.tome_stage === old) p.tome_stage = v;
             if (p.yeast.stage === old) p.yeast.stage = v;
             p.additions.forEach(x => { if (x.stage === old) x.stage = v; });
+            p.tasks.forEach(x => { if (x.anchor === old) x.anchor = v; });
             el.closest("tr").querySelector('input[type="radio"]').value = v;
             clearTimeout(el._t);                               // refresh the selects once typing pauses
             el._t = setTimeout(() => root.querySelectorAll('select[data-path$=".stage"]').forEach(sel => {
@@ -208,6 +216,9 @@
             }), 400);
           } else {
             setPath(path, v);
+          }
+          if (te && (/^stages\./.test(path) || path === "tome_stage" || path === "schedule.press_after_tome")) {
+            clearTimeout(te._t); te._t = setTimeout(() => te.render(), 400);   // anchor names and days
           }
           changed();
         });
@@ -278,6 +289,189 @@
 
     render();
     return { plan: () => p };
+  }
+
+  // ───────────────────────────────────────── schedule (sake/schedule.py)
+  const TASKS_HELP = "Tasks hang on the start (day 0), a stage or pressing, with an offset in days. "
+    + "In a batch they move with their anchor: a stage logged later (an addition) or moved by hand shifts every later stage, "
+    + "pressing follows the pressing stage. Amounts: the planned amounts of the anchor stage, or the dry yeast.";
+  const ALBL = n => n === "start" ? "Start (day 0)" : n === "press" ? "Pressing" : n;
+  const AMOUNT_OPTS = [["", "–"], ["stage", "stage amounts"], ["yeast", "dry yeast"]];
+  // planned day of an anchor in a plan (no shifts)
+  const anchorDay = (p, n) => {
+    if (n === "start") return 0;
+    if (n === "press") {
+      const t = p.stages.find(s => s.name === p.tome_stage);
+      return t ? +t.day + +p.schedule.press_after_tome : null;
+    }
+    const st = p.stages.find(s => s.name === n);
+    return st ? +st.day : null;
+  };
+
+  // editable task list; getPlan() gives stages / pressing for the anchors
+  // works on the given array (the plan editor renames anchors in it)
+  function tasksEditor(el, tasks, getPlan, onChange, ro) {
+    let T = tasks || [];
+    const dis = ro ? " disabled" : "";
+    const dayOf = t => { const d = anchorDay(getPlan(), t.anchor); return d == null ? "–" : fx(d + +t.offset, 1); };
+    function render() {
+      const p = getPlan(), anchors = ["start", ...p.stages.map(x => x.name), "press"];
+      el.innerHTML = `<div class="tablewrap"><table class="ptable tasks">
+        <thead><tr><th>At</th><th>+ Days</th><th>Day [d]</th><th>Task</th><th>Temperature</th><th>Amounts</th><th>Note</th>${ro ? "" : "<th></th>"}</tr></thead>
+        <tbody>${T.map((t, i) => `<tr data-i="${i}">
+          <td><select data-k="anchor"${dis}>${anchors.map(n => `<option value="${esc(n)}"${n === t.anchor ? " selected" : ""}>${esc(ALBL(n))}</option>`).join("")}</select></td>
+          <td><input type="number" step="0.5" data-k="offset" value="${t.offset}"${dis}></td>
+          <td class="out" data-day>${dayOf(t)}</td>
+          <td><textarea data-k="name" rows="2"${dis}>${esc(t.name)}</textarea></td>
+          <td><input data-k="temp" class="temp" value="${esc(t.temp)}"${dis}></td>
+          <td><select data-k="amounts"${dis}>${AMOUNT_OPTS.map(([k, l]) => `<option value="${k}"${k === t.amounts ? " selected" : ""}>${l}</option>`).join("")}</select></td>
+          <td><textarea data-k="note" rows="2"${dis}>${esc(t.note)}</textarea></td>
+          ${ro ? "" : '<td><button class="x" data-del title="Remove task">✕</button></td>'}
+        </tr>`).join("")}</tbody></table></div>
+        ${ro ? "" : '<div class="btns"><button data-addtask>+ Task</button><button data-sorttasks>Sort by day</button></div>'}`;
+      el.querySelectorAll("tr[data-i]").forEach(tr => {
+        const t = T[+tr.dataset.i];
+        tr.querySelectorAll("[data-k]").forEach(inp => inp.addEventListener(inp.tagName === "SELECT" ? "change" : "input", () => {
+          t[inp.dataset.k] = inp.dataset.k === "offset" ? (inp.value === "" ? 0 : +inp.value) : inp.value;
+          tr.querySelector("[data-day]").textContent = dayOf(t);
+          onChange(T);
+        }));
+        const del = tr.querySelector("[data-del]");
+        if (del) del.onclick = () => { T.splice(+tr.dataset.i, 1); onChange(T); render(); };
+      });
+      const add = el.querySelector("[data-addtask]");
+      if (add) add.onclick = () => {
+        const last = T[T.length - 1];
+        T.push({ id: "t" + Date.now().toString(36), anchor: last ? last.anchor : "start", offset: last ? last.offset : 0,
+                 name: "", temp: "", amounts: "", note: "" });
+        onChange(T); render();
+        el.querySelector("tr[data-i]:last-child textarea").focus();
+      };
+      const sort = el.querySelector("[data-sorttasks]");
+      if (sort) sort.onclick = () => {
+        const p2 = getPlan(), d = t => (anchorDay(p2, t.anchor) ?? 1e9) + +t.offset;
+        T = T.map((t, i) => [t, i]).sort((x, y) => d(x[0]) - d(y[0]) || x[1] - y[1]).map(x => x[0]);
+        onChange(T); render();
+      };
+    }
+    render();
+    return { render, tasks: () => T };
+  }
+
+  // the batch's schedule: tasks with dates, done ticks, moving stages / pressing
+  // forecast(): {day, source} of the pressing forecast (analysis), if any
+  function scheduleCard(box, b, forecast) {
+    let S = null, showEarlier = false, moving = null, editing = false;
+    const started = !!b.started;
+    const when = ts => { const d = new Date(ts * 1000), t = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      return `${WD[d.getDay()]} ${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${t === "00:00" ? "" : ", " + t}`; };
+    const dayKey = ts => { const d = new Date(ts * 1000); return d.getFullYear() * 10000 + d.getMonth() * 100 + d.getDate(); };
+    const SRC = { logged: "logged", moved: "moved", shifted: "shifted", plan: "plan" };
+    // when the forecast expects the target (pressing), rounded to the hour
+    const pressForecast = () => {
+      const f = forecast && forecast();
+      return f && f.source === "forecast" && f.day != null ? Math.round((b.started + f.day * 86400) / 3600) * 3600 : null;
+    };
+
+    async function load() {
+      S = await api("GET", `/api/batches/${b.id}/schedule`);
+      render();
+    }
+
+    function anchorsBar() {
+      const items = S.anchors.filter(a => a.name !== "start").map(a => {
+        const shift = a.plan_day != null && Math.abs(a.day - a.plan_day) > 0.01 ? ` ${signed(a.day - a.plan_day, 1)} d` : "";
+        const label = started ? when(a.ts) : `day ${fx(a.day, 0)}`;
+        const can = started && a.source !== "logged";
+        const fc = a.name === "press" ? pressForecast() : null;
+        return `<span class="anc src-${a.source}${can ? " can" : ""}" data-a="${esc(a.name)}" title="${a.source === "logged" ? "logged as an addition"
+          : a.source === "moved" ? "moved by hand — click to change" : a.source === "shifted" ? "follows an earlier delay — click to move" : "as planned — click to move"}">
+          <b>${esc(ALBL(a.name))}</b> ${label}<small>${SRC[a.source]}${shift}</small>${fc ? `<small class="fc">· forecast ${when(fc)}</small>` : ""}</span>`;
+      }).join("");
+      const a = moving && S.anchors.find(x => x.name === moving);
+      return `<div class="anchors">${items}</div>
+        ${a ? `<div class="moveform"><b>${esc(ALBL(a.name))}</b> on
+          <input type="datetime-local" id="mvTs" value="${localInput(a.ts)}">
+          <button class="go" id="mvSave">Move</button>
+          ${a.name === "press" && pressForecast() ? '<button id="mvFc">Use the forecast</button>' : ""}
+          ${(b.settings.moves || {})[a.name] != null ? '<button id="mvReset">Back to the plan</button>' : ""}
+          <button id="mvCancel">Cancel</button>
+          <span class="dim">Later stages and their tasks follow.</span></div>` : ""}`;
+    }
+
+    function row(t, today) {
+      const k = t.ts != null ? dayKey(t.ts) : null;
+      const cls = t.done_ts ? "done" : k != null && k < today ? "past" : k === today ? "today" : "";
+      return `<tr class="${cls}" data-t="${esc(t.id)}">
+        <td class="chk"><input type="checkbox" class="tDone"${t.done_ts ? " checked" : ""} title="${t.done_ts ? "done " + fmtDate(t.done_ts) : "mark as done"}"></td>
+        <td class="nm">${t.ts != null ? when(t.ts) : ""}<div class="dim">day ${fx(t.day, t.day % 1 ? 1 : 0)}</div></td>
+        <td class="task">${esc(t.name)}${t.amounts_text ? `<div class="amt">${esc(t.amounts_text)}</div>` : ""}${t.note ? `<div class="dim">${esc(t.note)}</div>` : ""}</td>
+        <td class="temp">${esc(t.temp)}</td>
+        <td class="nm"><span class="dim">${esc(ALBL(t.anchor))}${t.offset ? ` ${t.offset > 0 ? "+" : "−"}${fx(Math.abs(t.offset), t.offset % 1 ? 1 : 0)} d` : ""}</span></td>
+      </tr>`;
+    }
+
+    function render() {
+      const now = Date.now() / 1000, today = dayKey(now);
+      const earlier = started ? S.tasks.filter(t => t.ts != null && dayKey(t.ts) < today) : [];
+      const rest = S.tasks.filter(t => !earlier.includes(t));
+      const open = earlier.filter(t => !t.done_ts).length;
+      box.innerHTML = `<section class="card">
+        <div class="card-head"><div class="htitle"><h2>Schedule</h2><span class="help" data-tip="${esc(TASKS_HELP)}">?</span></div>
+          <div class="headbtns"><button id="sEdit">${editing ? "Close editor" : "Edit tasks"}</button></div></div>
+        ${anchorsBar()}
+        ${editing ? `<div class="tasksedit"><div id="sTasks"></div>
+          <div class="btns"><button id="sSave" class="go">Save tasks</button><button id="sCancel">Cancel</button></div></div>` : ""}
+        ${S.tasks.length ? `<div class="tablewrap"><table class="list sched">
+          <thead><tr><th></th><th>Date</th><th>Task</th><th>Temp</th><th>At</th></tr></thead>
+          <tbody>
+            ${earlier.length ? `<tr class="earlier"><td colspan="5"><button id="sEarlier">${showEarlier ? "▾" : "▸"} ${earlier.length} earlier task${earlier.length > 1 ? "s" : ""}${open ? ` · ${open} not ticked` : ""}</button></td></tr>` : ""}
+            ${showEarlier ? earlier.map(t => row(t, today)).join("") : ""}
+            ${rest.map(t => row(t, today)).join("")}
+          </tbody></table></div>` : '<p class="hint">No tasks. Add some with "Edit tasks".</p>'}
+      </section>`;
+      wire();
+    }
+
+    function wire() {
+      $("sEdit").onclick = () => { editing = !editing; render(); };
+      if (editing) {
+        const ed = tasksEditor($("sTasks"), structuredClone(b.plan.tasks), () => b.plan, () => setDirty(true), false);
+        $("sCancel").onclick = () => { editing = false; setDirty(false); render(); };
+        $("sSave").onclick = async () => {
+          try {
+            const nb = await api("PUT", `/api/batches/${b.id}/tasks`, { tasks: ed.tasks() });
+            b.plan.tasks = nb.plan.tasks; editing = false; setDirty(false); await load();
+          } catch (e) { fail(e); }
+        };
+      }
+      if ($("sEarlier")) $("sEarlier").onclick = () => { showEarlier = !showEarlier; render(); };
+      box.querySelectorAll(".anc.can").forEach(el => el.onclick = () => { moving = moving === el.dataset.a ? null : el.dataset.a; render(); });
+      if (moving && $("mvSave")) {
+        const setMove = async ts => {
+          const moves = { ...(b.settings.moves || {}) };
+          if (ts == null) delete moves[moving]; else moves[moving] = ts;
+          try {
+            const nb = await api("PUT", "/api/batches/" + b.id, { settings: { moves } });
+            b.settings = nb.settings; moving = null; await load();
+          } catch (e) { fail(e); }
+        };
+        $("mvSave").onclick = () => { const ts = new Date($("mvTs").value).getTime() / 1000; if (!isNaN(ts)) setMove(ts); };
+        if ($("mvReset")) $("mvReset").onclick = () => setMove(null);
+        if ($("mvFc")) $("mvFc").onclick = () => { $("mvTs").value = localInput(pressForecast()); };
+        $("mvCancel").onclick = () => { moving = null; render(); };
+      }
+      box.querySelectorAll("input.tDone").forEach(cb => cb.onchange = async () => {
+        const t = S.tasks.find(x => x.id === cb.closest("tr").dataset.t);
+        try {
+          if (cb.checked) await api("POST", `/api/batches/${b.id}/events`, { kind: "task", data: { task: t.id }, ts: Date.now() / 1000 });
+          else if (t.done_event) await api("DELETE", `/api/batches/${b.id}/events/${t.done_event}`);
+          await load();
+        } catch (e) { fail(e); cb.checked = !cb.checked; }
+      });
+    }
+
+    return { load };
   }
 
   // ───────────────────────────────────────── batches
@@ -359,6 +553,9 @@
           ${running ? '<button id="bFinish">■ Finish</button>' : ""}
           ${b.status === "finished" ? '<button id="bReopen">Reopen</button>' : ""}
           <button id="bTpl">Save as template …</button>
+          <a class="btnlink" href="/api/batches/${b.id}/export.xlsx" title="Plan, schedule, rice lots, additions, measurements, koji runs">⬇ Excel</a>
+          ${started ? `<a class="btnlink" href="/api/batches/${b.id}/export.csv" title="Measurements (German Excel: ; and decimal comma)">⬇ CSV</a>
+          <a class="btnlink" href="/api/batches/${b.id}/schedule.ics" title="Open tasks as calendar events">⬇ Calendar</a>` : ""}
           <button id="bDel" class="stop">Delete</button>
         </div>
         <div id="bStartForm" class="startform" hidden>
@@ -385,7 +582,7 @@
       </section>
       ${started ? `<div id="bAnalysis"></div>
       <details class="plandetails"><summary>Plan · frozen at the start</summary><div id="bEditor"></div></details>`
-      : '<div id="bEditor"></div><div id="bLots"></div><div id="bKoji"></div>'}`;
+      : '<div id="bEditor"></div><div id="bLots"></div><div id="bKoji"></div><div id="bSched"></div>'}`;
     const ed = planEditor($("bEditor"), b.plan, b.amounts, { readonly: !planned, batch: true, onChange: () => setDirty(true) });
     const av = started ? analysisView($("bAnalysis"), b) : null;
     ["bName", "bTracker", "bBrixOff", "bAbvOff"].forEach(k => $(k) && $(k).addEventListener("input", () => setDirty(true)));
@@ -406,7 +603,7 @@
       const lc = lotsCard($("bLots"), b, ins, () => lots, async () => {
         lots = await api("GET", `/api/batches/${id}/lots`); lc.render(); await kc.load(); });
       lc.render();
-      await kc.load();
+      await Promise.all([kc.load(), scheduleCard($("bSched"), b).load()]);
     })().catch(fail);
     if (planned) {
       $("bStart").onclick = () => { $("bStartForm").hidden = false; };
@@ -641,6 +838,7 @@
         <div id="lotBox"></div>
         <div id="kojiBox"></div>
         <div id="addBox"></div>
+        <div id="schedBox"></div>
         <section class="card">
           <div class="card-head"><div class="htitle"><h2>Course</h2>
             <span class="help" data-tip="Days since the start (day 0). Solid lines: logged additions; dashed: stages not logged yet and the pressing day (forecast once the target date is known, else the plan). Blue dashed: forecast (decay model); grey dotted: straight line as in the spreadsheet. The shaded range is the 90 % confidence interval for reaching the target Baumé.">?</span></div></div>
@@ -665,6 +863,7 @@
             `<div><div class="ctitle">${t}</div><div class="chart-wrap"><canvas id="${id}"></canvas><div class="tip" id="${id}T" hidden></div></div></div>`).join("")}
           </div></section>` : ""}`;
       ac = additionsCard($("addBox"), b, A, load);
+      scheduleCard($("schedBox"), b, () => A.forecast.press).load().catch(fail);
       lotsCard($("lotBox"), b, ins, () => A.lots, load).render();
       kojiCard($("kojiBox"), b, () => A.lots, load).load().catch(fail);
       $("mAdd").onclick = () => openForm(null);
@@ -1234,11 +1433,52 @@
     function chooser(k) {
       const runs = [...K.runs].reverse();
       if (!runs.length) return '<p class="hint">No fermenter runs in the log yet.</p>';
-      const sel = k.link ? k.link.t0 : k.suggest;
+      const cur = runOf(k), adj = k.link && cur && (Math.abs(k.link.t0 - cur.t0) > 60 || (k.link.t1 != null && Math.abs(k.link.t1 - cur.t1) > 60));
       return `<div class="kpick" data-k="${k.id}">
-        <select class="kSel">${runs.map(r => `<option value="${r.t0}"${Math.abs(r.t0 - (sel || 0)) < 1 ? " selected" : ""}>${esc(runLbl(r))}</option>`).join("")}</select>
-        <button class="go kLink">Link</button>${k.link ? '<button class="kCancel">Cancel</button>' : ""}
+        <div class="krow"><select class="kSel">${runs.map(r => `<option value="${r.t0}"${r === cur ? " selected" : ""}>${esc(runLbl(r))}</option>`).join("")}</select>
+          <button class="go kLink">Link</button>${k.link ? '<button class="kCancel">Cancel</button>' : ""}</div>
+        <details class="kadj"${adj ? " open" : ""}><summary>Start / end of the run</summary>
+          <div class="kadjrow">
+            <label>Start<select class="kPick" data-end="0"></select><input type="datetime-local" class="kT0"></label>
+            <label>End<select class="kPick" data-end="1"></select><input type="datetime-local" class="kT1"></label>
+          </div>
+          <div class="sub">Normally the whole stretch of the log. If the run really started or ended elsewhere (e.g. after preheating), pick a profile step from the log or enter a time.</div>
+        </details>
       </div>`;
+    }
+    // the detected run a lot is linked to (or the suggested one)
+    const runOf = k => k.link ? K.runs.find(r => r.t0 - 60 <= k.link.t0 && k.link.t0 <= r.t1)
+      : K.runs.find(r => Math.abs(r.t0 - (k.suggest || 0)) < 1) || K.runs[K.runs.length - 1];
+
+    // start / end pickers of one chooser: steps of the run as quick picks, exact times kept
+    function wirePick(el, k) {
+      const runSel = () => K.runs.find(x => Math.abs(x.t0 - +el.querySelector(".kSel").value) < 1);
+      const inp = end => el.querySelector(end ? ".kT1" : ".kT0");
+      const set = (end, ts) => { const i = inp(end); i.value = localInput(ts); i.dataset.exact = ts; };
+      const fill = (r, keep) => {
+        el.querySelectorAll(".kPick").forEach(sel => {
+          const end = sel.dataset.end === "1";
+          const opts = [[end ? (r.ongoing ? "End of the log (still running)" : "End of the log") : "Start of the log", end ? r.t1 : r.t0],
+                        ...r.steps.map(x => [x.name, x.ts])];
+          sel.innerHTML = '<option value="">pick from the log …</option>'
+            + opts.map(([n, ts]) => `<option value="${ts}">${esc(n)} · ${when(ts)}</option>`).join("");
+          sel.onchange = () => { if (sel.value) set(end, +sel.value); };
+        });
+        const l = keep && k.link;
+        set(false, l ? l.t0 : r.t0);
+        set(true, l && l.t1 != null ? l.t1 : r.t1);
+      };
+      [false, true].forEach(end => inp(end).addEventListener("input", () => {
+        delete inp(end).dataset.exact; el.querySelector(`.kPick[data-end="${end ? 1 : 0}"]`).value = ""; }));
+      el.querySelector(".kSel").onchange = () => fill(runSel(), false);
+      const read = end => { const i = inp(end); return i.dataset.exact ? +i.dataset.exact : new Date(i.value).getTime() / 1000; };
+      fill(runSel(), true);
+      return () => {
+        const r = runSel(), t0 = read(false), t1 = read(true);
+        if (isNaN(t0) || isNaN(t1) || t1 <= t0) { alert("The end must be after the start."); return null; }
+        // the end of a run that is still going follows the log
+        return { t0, t1: r.ongoing && Math.abs(t1 - r.t1) < 60 ? null : t1 };
+      };
     }
 
     const legend = () => {
@@ -1321,11 +1561,8 @@
       kojiCharts.length = 0;
       lots.filter(k => k.run && k.run.series.length).forEach(chart);
       box.querySelectorAll(".kpick").forEach(el => {
-        const id = +el.dataset.k;
-        el.querySelector(".kLink").onclick = () => {
-          const r = K.runs.find(x => Math.abs(x.t0 - +el.querySelector(".kSel").value) < 1);
-          if (r) setRun(id, { t0: r.t0, t1: r.ongoing ? null : r.t1 });
-        };
+        const id = +el.dataset.k, get = wirePick(el, K.lots.find(k => k.id === id));
+        el.querySelector(".kLink").onclick = () => { const run = get(); if (run) setRun(id, run); };
         const cancel = el.querySelector(".kCancel");
         if (cancel) cancel.onclick = () => { pick = null; render(); };
       });

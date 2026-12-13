@@ -31,25 +31,31 @@ Endpoints (JSON):
   GET  /api/batches/<id>/koji         koji lots with their fermenter run (chart,
                                       key figures), detected runs to link
   GET  /api/brewing/links             which batch a tracker / fermenter run feeds
+  GET  /api/batches/<id>/schedule     tasks on the calendar (sake/schedule.py)
+  PUT  /api/batches/<id>/tasks        the batch's tasks (any status)
+  GET  /api/batches/<id>/export.xlsx · export.csv (measurements) · schedule.ics
   POST /api/sake/rice                 draft rice lot -> net weights and gains
   POST /api/sake/yodan                {volume_l, abv_now, abv_target} -> water_l
   GET/PUT /api/brewing/instruments    calibration defaults, flasks, tares
 
 PUT /api/batches/<id> also takes {settings: {tracker, brix_offset,
-abv_offset}}, editable in every state.
+abv_offset, warning limits, moves}}, editable in every state; moves =
+schedule anchors moved by hand {stage | "press": unix time}.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import time
 from contextlib import contextmanager
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, Response, jsonify, request
 
 from sake import batch as B
+from sake import export as X
 from sake import koji as K
 from sake import plan as P
 
@@ -330,8 +336,12 @@ def batch_item(bid):
             if "plan" in b:
                 if row["status"] != "planned":
                     return _err("the plan of a started batch is frozen; log deviations instead", 409)
-                new = P.normalize(b["plan"])
-                new["rice"] = P.normalize(json.loads(row["plan"]))["rice"]   # set via /rice
+                new, old = P.normalize(b["plan"]), P.normalize(json.loads(row["plan"]))
+                new["rice"] = old["rice"]                    # set via /rice
+                # tasks are set via /tasks; follow renamed stages (same position)
+                ren = {o["name"]: n["name"] for o, n in zip(old["stages"], new["stages"]) if o["name"] != n["name"]}
+                new["tasks"] = P.normalize({**new, "tasks": [{**t, "anchor": ren.get(t["anchor"], t["anchor"])}
+                                                             for t in old["tasks"]]})["tasks"]
                 plan = json.dumps(new)
             settings = json.loads(row["settings"] or "{}")
             if "settings" in b:
@@ -547,13 +557,17 @@ def _koji_links(c) -> list[dict]:
 def batch_koji(bid):
     """The koji lots of a batch with their run: key figures, chart data, and a
     suggestion for lots not linked yet."""
-    now = time.time()
     with _conn() as c:
         row = _get_batch(c, bid)
         if not row:
             return _err("no such batch", 404)
-        lots = [x for x in B.lots(_batch(row), _events(c, bid)) if x["kind"] == "koji"]
-        links = _koji_links(c)
+        return jsonify(_koji(c, _batch(row), _events(c, bid)))
+
+
+def _koji(c, batch, evs) -> dict:
+    now = time.time()
+    lots = [x for x in B.lots(batch, evs) if x["kind"] == "koji"]
+    links = _koji_links(c)
     runs = _runs()
     for r in runs:                                      # who already uses a run
         r["lots"] = [{"batch_id": l["batch_id"], "batch": l["batch"], "lot_id": l["lot_id"], "lot": l["lot"]}
@@ -578,7 +592,7 @@ def batch_koji(bid):
             s = K.suggest(x["ts"], runs, taken)
             item["suggest"] = s["t0"] if s else None
         out.append(item)
-    return jsonify({"lots": out, "runs": runs})
+    return {"lots": out, "runs": runs}
 
 
 @bp.route("/api/brewing/links")
@@ -598,3 +612,69 @@ def links():
     for l in koji:
         l["t0"], l["t1"], l["ongoing"] = K.resolve(l.pop("link"), runs, now)
     return jsonify({"trackers": trackers, "koji": koji})
+
+
+# ------------------------------------------------------------------ schedule + export
+@bp.route("/api/batches/<int:bid>/schedule")
+def batch_schedule(bid):
+    with _conn() as c:
+        row = _get_batch(c, bid)
+        if not row:
+            return _err("no such batch", 404)
+        return jsonify(B.schedule(_batch(row), _events(c, bid)))
+
+
+@bp.route("/api/batches/<int:bid>/tasks", methods=["PUT"])
+def batch_tasks(bid):
+    """Tasks are guidance, not amounts: editable in every state."""
+    with _conn() as c:
+        row = _get_batch(c, bid)
+        if not row:
+            return _err("no such batch", 404)
+        plan = P.normalize({**json.loads(row["plan"]), "tasks": _body().get("tasks") or []})
+        c.execute("UPDATE batches SET plan=?, updated=? WHERE id=?", (json.dumps(plan), time.time(), bid))
+        return jsonify(_batch(_get_batch(c, bid)))
+
+
+def _export_parts(bid):
+    with _conn() as c:
+        row = _get_batch(c, bid)
+        if not row:
+            return None
+        batch, evs = _batch(row), _events(c, bid)
+        koji = _koji(c, batch, evs)["lots"]
+    an = B.analyze(batch, evs, _tracker_temps(batch), now=time.time()) if batch["started"] else None
+    return batch, an, B.lots(batch, evs), B.schedule(batch, evs), koji
+
+
+def _fname(batch, ext):
+    return (re.sub(r"[^A-Za-z0-9._-]+", "_", batch["name"]).strip("_") or f"batch{batch['id']}") + ext
+
+
+@bp.route("/api/batches/<int:bid>/export.<fmt>")
+def batch_export(bid, fmt):
+    if fmt not in ("xlsx", "csv"):
+        return _err("unknown format", 404)
+    parts = _export_parts(bid)
+    if not parts:
+        return _err("no such batch", 404)
+    batch, an, lots, sched, koji = parts
+    if fmt == "csv":
+        return Response(X.measurements_csv(an), mimetype="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f"attachment; filename={_fname(batch, '_measurements.csv')}"})
+    return Response(X.workbook(batch, an, lots, sched, koji),
+                    mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f"attachment; filename={_fname(batch, '.xlsx')}"})
+
+
+@bp.route("/api/batches/<int:bid>/schedule.ics")
+def batch_ics(bid):
+    with _conn() as c:
+        row = _get_batch(c, bid)
+        if not row:
+            return _err("no such batch", 404)
+        batch, evs = _batch(row), _events(c, bid)
+    if not batch["started"]:
+        return _err("start the batch first: the calendar needs day 0", 409)
+    return Response(X.ics(batch, B.schedule(batch, evs), time.time()), mimetype="text/calendar; charset=utf-8",
+                    headers={"Content-Disposition": f"attachment; filename={_fname(batch, '_schedule.ics')}"})

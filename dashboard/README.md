@@ -84,6 +84,9 @@ the setpoints.
 | PUT | `/api/batches/<id>/rice` | rice guide values and gain targets (also after the start) |
 | GET | `/api/batches/<id>/koji` | koji lots with their fermenter run (chart data, key figures) and the detected runs |
 | GET | `/api/brewing/links` | which batch a tracker or a fermenter run belongs to |
+| GET | `/api/batches/<id>/schedule` | tasks with dates; stages logged or moved shift what follows |
+| PUT | `/api/batches/<id>/tasks` | the batch's tasks (any status) |
+| GET | `/api/batches/<id>/export.xlsx` · `export.csv` · `schedule.ics` | workbook · measurements · open tasks as calendar |
 | POST | `/api/sake/rice` · `/api/sake/yodan` | draft rice lot → gains · ABV → Yodan water |
 | GET/PUT | `/api/brewing/instruments` | calibration defaults, pycnometer flasks, tares for weighing rice |
 

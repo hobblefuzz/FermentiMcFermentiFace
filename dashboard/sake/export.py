@@ -1,0 +1,196 @@
+"""Exports of a batch: workbook (.xlsx), measurements (.csv), schedule (.ics).
+
+Input is what the API already computes: the batch, its analysis (None before
+the start), rice lots, schedule and koji runs.
+"""
+
+from __future__ import annotations
+
+import csv
+import datetime as dt
+import io
+
+from . import rice as RICE
+from . import xlsx
+
+STAGE_LBL = {"soaked": "Soaked", "steamed": "Steamed", "dekoji": "Dekoji", "dried": "Dried"}
+
+
+def _dt(ts):
+    return None if ts is None else dt.datetime.fromtimestamp(ts)
+
+
+def _r(v, d):
+    return None if v is None else round(v, d)
+
+
+def measurement_rows(an: dict | None) -> list[list]:
+    head = ["Time", "Day [d]", "Moromi day [d]", "Brix [°Bx]", "Flask [g]", "+ Water [g]", "+ Sample [g]",
+            "Acid [ml]", "Amino [ml]", "SG", "Baumé [°Bé]", "SMV", "ABV [%]", "ΔBé [°Bé/d]", "Temp [°C]",
+            "Extract [g/100 ml]", "Orig. extract [°P]", "Dissolution [kg/kg]", "Molality [mol/kg]",
+            "BMD [°Bé·d]", "Excluded", "Note"]
+    rows = [head]
+    for r in (an or {}).get("rows", []):
+        d = r.get("data") or {}
+        md = r.get("moromi_day")
+        temp = r.get("temp_mean") if r.get("temp_mean") is not None else d.get("temp_c")
+        rows.append([_dt(r["ts"]), _r(r["day"], 2), _r(md, 2) if md is not None and md >= 1 else None,
+                     d.get("brix"), d.get("flask_empty_g"), d.get("flask_water_g"), d.get("flask_sample_g"),
+                     d.get("acidity"), d.get("amino"), _r(r.get("sg"), 4), _r(r.get("baume"), 2),
+                     _r(r.get("smv"), 1), _r(r.get("abv"), 2), _r(r.get("delta_be"), 3), _r(temp, 2),
+                     _r(r.get("extract"), 2), _r(r.get("orig_extract"), 2), _r(r.get("dissolution"), 3),
+                     _r(r.get("molality"), 3), _r(r.get("bmd"), 1), bool(r.get("excluded")), r.get("note") or ""])
+    return rows
+
+
+def schedule_rows(sched: dict) -> list[list]:
+    rows = [["Date", "Day [d]", "Anchor", "Task", "Temperature", "Amounts", "Note", "Done"]]
+    for t in sched["tasks"]:
+        rows.append([_dt(t["ts"]), _r(t["day"], 2), t["anchor"] + (f" {t['offset']:+g} d" if t["offset"] else ""),
+                     t["name"], t["temp"], t["amounts_text"], t["note"], _dt(t["done_ts"])])
+    return rows
+
+
+def sheets(batch: dict, an: dict | None, lots: list[dict], sched: dict, koji: list[dict]) -> list:
+    plan, am, st = batch["plan"], batch["amounts"], batch["settings"]
+    info = [["Batch", batch["name"]], ["Status", batch["status"]], ["Start (day 0)", _dt(batch["started"])],
+            ["Finished", _dt(batch["finished"])], ["Target SMV", plan["targets"]["smv"]],
+            ["Target ABV [%]", plan["targets"]["abv"]],
+            ["Pressing [days after " + str(plan["tome_stage"]) + "]", plan["schedule"]["press_after_tome"]],
+            ["Tracker", st.get("tracker") or ""], ["Brix offset [°Bx]", st["brix_offset"]],
+            ["ABV offset [%]", st["abv_offset"]], ["Notes", plan.get("notes") or ""]]
+    if an:
+        f = an["forecast"]
+        info += [["Forecast: pressing day", _r((f.get("press") or {}).get("day"), 1)],
+                 ["Warnings", "\n".join(an.get("warnings") or [])]]
+    out = [("Batch", [["Field", "Value"]] + info)]
+
+    pl = [["Stage", "Day [d]", "Rice [%]", "Koji [%]", "Water [%]", "Rice [g]", "Koji [g]", "Kakemai [g]", "Water [ml]"]]
+    for s, a in zip(plan["stages"], am.get("stages", [])):
+        pl.append([s["name"], s["day"], s["rice_pct"], s["koji_pct"], s["water_pct"],
+                   _r(a["rice_g"], 0), _r(a["koji_g"], 0), _r(a["kakemai_g"], 0), _r(a["water_ml"], 0)])
+    pl += [[], ["Addition", "Amount", "Unit", "Stage"]]
+    for a in am.get("additions", []):
+        pl.append([a["name"], _r(a.get("amount"), 2), a.get("unit"), a.get("stage")])
+    pl.append(["Dry yeast", _r((am.get("yeast") or {}).get("dry_g"), 2), "g", plan["yeast"]["stage"]])
+    out.append(("Plan", pl))
+    out.append(("Schedule", schedule_rows(sched)))
+
+    lr = [["Lot", "Kind", "Date", "Dry [g]", "Soak [h]", "Steam [min]"]
+          + [f"{STAGE_LBL[s]} {x}" for s in RICE.STAGES for x in ("[g]", "gain [%]", "vs. target")] + ["Used [g]", "Note"]]
+    for x in lots:
+        row = [x["name"], x["kind"], _dt(x["ts"]), x["input_g"], x.get("soak_h"), x.get("steam_min")]
+        for s in RICE.STAGES:
+            w, rep = x["weights"].get(s), x["report"].get(s) or {}
+            row += [_r(w["net_g"], 1) if w else None, rep.get("gain_pct"), rep.get("diff_pct")]
+        lr.append(row + [_r(x.get("used_g"), 0), x.get("note") or ""])
+    out.append(("Rice lots", lr))
+
+    if an:
+        ad = [["Time", "Day [d]", "Stage", "Water [ml]", "Kakemai [g]", "Koji [g]", "Kakemai dry [g]", "Koji dry [g]", "Extras", "Note"]]
+        for a in an.get("additions", []):
+            ad.append([_dt(a["ts"]), _r(a["day"], 2), a["stage"], a["water_ml"], a["kakemai_g"], a["koji_g"],
+                       _r(a["kakemai_dry_g"], 0), _r(a["koji_dry_g"], 0),
+                       ", ".join(f"{e['name']} {e['amount']:g} {e.get('unit') or ''}".strip()
+                                 for e in a["extras"] if e.get("amount") is not None), a["note"]])
+        out.append(("Additions", ad))
+        out.append(("Measurements", measurement_rows(an)))
+        notes = [["Time", "Note"]] + [[_dt(n["ts"]), n["note"]] for n in an.get("notes", [])]
+        if len(notes) > 1:
+            out.append(("Notes", notes))
+
+    kr = [["Lot", "Start", "End", "Hours", "Core max [°C]", "… after [h]", "Core mean [°C]", "Chamber mean [°C]",
+           "Humidity mean [%]", "Heater on [%]"]]
+    for k in koji:
+        r = k.get("run")
+        if r:
+            s = r["stats"]
+            kr.append([k["name"], _dt(r["t0"]), _dt(r["t1"]), s["hours"], s["core_max"], s["core_max_h"],
+                       s["core_mean"], s["chamber_mean"], s["rh_mean"], s["heater_pct"]])
+    if len(kr) > 1:
+        out.append(("Koji runs", kr))
+    return out
+
+
+def workbook(batch, an, lots, sched, koji) -> bytes:
+    return xlsx.write(sheets(batch, an, lots, sched, koji))
+
+
+def measurements_csv(an: dict | None) -> str:
+    """German-Excel friendly, like the fermenter log: ';' and decimal comma."""
+    def de(v):
+        if v is None or v is False:
+            return ""
+        if v is True:
+            return "yes"
+        if isinstance(v, dt.datetime):
+            return v.strftime("%Y-%m-%d %H:%M")
+        if isinstance(v, float):
+            return repr(v).replace(".", ",")
+        return str(v)
+    buf = io.StringIO()
+    buf.write("sep=;\r\n")
+    w = csv.writer(buf, delimiter=";")
+    for r in measurement_rows(an):
+        w.writerow([de(v) for v in r])
+    return buf.getvalue()
+
+
+def _ics_esc(s: str) -> str:
+    return str(s).replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+
+
+def _fold(line: str) -> str:
+    """RFC 5545: lines longer than 75 octets continue with a leading space."""
+    b = line.encode()
+    if len(b) <= 75:
+        return line
+    parts, cur = [], b""
+    for ch in line:
+        e = ch.encode()
+        if len(cur) + len(e) > (75 if not parts else 74):
+            parts.append(cur.decode())
+            cur = b""
+        cur += e
+    parts.append(cur.decode())
+    return "\r\n ".join(parts)
+
+
+def _title(name: str) -> str:
+    """A short calendar title: up to the first ":" (a named step), else the
+    first clause, else the words that fit in 60 characters."""
+    if ":" in name[:40]:
+        return name.split(":")[0]
+    for sep in (";", ". "):
+        if sep in name[:70]:
+            return name.split(sep)[0].rstrip(".")
+    if len(name) <= 70:
+        return name.rstrip(".")
+    return name[:60].rsplit(" ", 1)[0].rstrip(",;") + " …"
+
+
+def ics(batch: dict, sched: dict, now: float, uid_host: str = "fermentimcfermentiface") -> str:
+    """The open tasks of a started batch from today on as calendar events: at
+    the task's time, or all-day when it has no time of day (midnight)."""
+    utc = lambda ts: dt.datetime.fromtimestamp(ts, dt.timezone.utc)
+    stamp = utc(now).strftime("%Y%m%dT%H%M%SZ")
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//FermentiMcFermentiFace//schedule//EN",
+             "CALSCALE:GREGORIAN", f"X-WR-CALNAME:{_ics_esc('Sake ' + batch['name'])}"]
+    today = dt.datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    for t in sched["tasks"]:
+        if t["ts"] is None or t["done_ts"] or t["ts"] < today:      # open tasks from today on
+            continue
+        loc = dt.datetime.fromtimestamp(t["ts"])
+        desc = "\n".join(x for x in (t["temp"] and "Temperature: " + t["temp"], t["amounts_text"], t["note"]) if x)
+        title = _title(t["name"])
+        lines += ["BEGIN:VEVENT", f"UID:batch{batch['id']}-{t['id']}@{uid_host}", f"DTSTAMP:{stamp}"]
+        if loc.hour == 0 and loc.minute == 0:
+            lines += [f"DTSTART;VALUE=DATE:{loc:%Y%m%d}",
+                      f"DTEND;VALUE=DATE:{loc + dt.timedelta(days=1):%Y%m%d}"]
+        else:
+            u = utc(t["ts"])
+            lines += [f"DTSTART:{u:%Y%m%dT%H%M%SZ}", f"DTEND:{u + dt.timedelta(minutes=30):%Y%m%dT%H%M%SZ}"]
+        lines += [f"SUMMARY:{_ics_esc(batch['name'] + ': ' + title)}",
+                  f"DESCRIPTION:{_ics_esc(t['name'] + (chr(10) + desc if desc else ''))}", "END:VEVENT"]
+    lines.append("END:VCALENDAR")
+    return "\r\n".join(_fold(x) for x in lines) + "\r\n"

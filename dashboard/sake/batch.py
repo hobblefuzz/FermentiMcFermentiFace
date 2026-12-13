@@ -11,6 +11,7 @@ web server.
                weight + tares after each handling stage
          kind "addition": what went into the batch at a stage: water,
                kakemai and koji (as weighed, optionally from a lot), extras
+         kind "task": a task of the schedule done (data.task = its id)
 
 Moromi day 1 is the logged addition of the Tomezoe stage, else its planned
 day. Once additions are logged, dissolution uses the water and dry rice
@@ -26,12 +27,13 @@ from . import analysis as A
 from . import forecast as F
 from . import koji as K
 from . import plan as P
+from . import schedule as S
 from . import recipe as R
 from . import rice as RICE
 from .analysis import DAY
 
-EVENT_KINDS = ("measurement", "note", "rice", "addition")
-EVENT_KINDS_BEFORE_START = ("rice",)       # koji is made before day 0
+EVENT_KINDS = ("measurement", "note", "rice", "addition", "task")
+EVENT_KINDS_BEFORE_START = ("rice", "task")   # koji is made before day 0
 
 RICE_KINDS = ("kakemai", "koji")
 RICE_STAGES = {"kakemai": ("soaked", "steamed"), "koji": RICE.STAGES}
@@ -47,7 +49,8 @@ MEASUREMENT_FIELDS = ("brix", "flask_empty_g", "flask_water_g", "flask_sample_g"
 # reaches its limit at about 4.99 mol/kg; plan to end at 0.9–1.0 × that.
 WARN_DEFAULTS = {"stall_below": 0.2, "stall_only_above_be": 1.0, "fast_above": 0.7,
                  "molality_warn": 4.5, "molality_limit": 5.0}
-BATCH_SETTINGS = {"tracker": "", "brix_offset": 0.0, "abv_offset": 0.0, **WARN_DEFAULTS}
+# moves: schedule anchors (stage name / "press") moved by hand -> unix time
+BATCH_SETTINGS = {"tracker": "", "brix_offset": 0.0, "abv_offset": 0.0, **WARN_DEFAULTS, "moves": {}}
 
 MAX_OFFSET = 5.0
 
@@ -108,6 +111,8 @@ def clean_data(kind: str, data) -> dict:
         if k == "koji" and K.link(data.get("run")):         # its stretch of the fermenter log
             out["run"] = K.link(data["run"])
         return out
+    if kind == "task":
+        return {"task": _text(data.get("task"), 20)}
     if kind == "addition":
         out = {"stage": _text(data.get("stage"))}
         for k in ("water_ml", "kakemai_g", "koji_g"):
@@ -139,6 +144,8 @@ def check_event(kind: str, data: dict, note: str) -> str | None:
             return "give the lot a name"
         if not data.get("input_g"):
             return "enter the dry input weight"
+    if kind == "task" and not data.get("task"):
+        return "which task?"
     if kind == "addition" and not (data.get("water_ml") or data.get("kakemai_g")
                                    or data.get("koji_g") or data.get("extras")):
         return "enter at least one amount"
@@ -158,6 +165,10 @@ def clean_settings(new, base=None) -> dict:
         v = num(new.get(k)) if k in new else None
         if v is not None:
             out[k] = min(max(v, -20.0 if k == "stall_only_above_be" else 0.0), 20.0)
+    if "moves" in new:                       # replaces the whole set
+        mv = new.get("moves") if isinstance(new.get("moves"), dict) else {}
+        out["moves"] = {str(k)[:60]: num(v) for k, v in mv.items() if num(v) is not None}
+    out["moves"] = dict(out.get("moves") or {})
     return out
 
 
@@ -528,3 +539,25 @@ def preview(batch: dict, events: list[dict], draft: dict) -> dict | None:
         if e is draft:
             return _finite(_row_dict(e, r))
     return None
+
+
+# --------------------------------------------------------------------------
+# Schedule
+# --------------------------------------------------------------------------
+
+def schedule(batch: dict, events: list[dict]) -> dict:
+    """The tasks of the plan on the batch's calendar (sake/schedule.py): stages
+    logged as additions and anchors moved by hand shift what follows."""
+    logged = {}
+    for e in events:
+        if e.get("kind") == "addition":
+            st = (e.get("data") or {}).get("stage")
+            if st and (st not in logged or e["ts"] < logged[st]):
+                logged[st] = e["ts"]
+    done = {}
+    for e in sorted((e for e in events if e.get("kind") == "task"), key=lambda e: e["ts"]):
+        done.setdefault((e.get("data") or {}).get("task"), (e.get("id"), e["ts"]))
+    moves = clean_settings(batch.get("settings"))["moves"]
+    start = batch.get("started")
+    return S.build(batch["plan"], batch["amounts"], start, logged if start else None,
+                   moves if start else None, done)

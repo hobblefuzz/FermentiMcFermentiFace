@@ -11,6 +11,7 @@ from __future__ import annotations
 import copy
 
 from . import recipe as R
+from . import schedule as S
 
 ADDITION_BASES = ("water_total", "water_stage", "rice_total", "fixed")
 
@@ -109,6 +110,8 @@ def normalize(plan: dict | None) -> dict:
     if out["yeast"]["stage"] not in names:
         out["yeast"]["stage"] = names[0] if names else None
     out["notes"] = str(p.get("notes") or "")
+    # brewing schedule: tasks hung on start / a stage / pressing (sake/schedule.py)
+    out["tasks"] = S.normalize_tasks(p.get("tasks"), names)
     return out
 
 
