@@ -14,7 +14,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from sake import batch as B, plan as P  # noqa: E402
+from sake import batch as B, costs as C, plan as P, pressing as PR  # noqa: E402
 from test_sake import B261107, DAY, EXPECTED, START, ts  # noqa: E402
 
 try:
@@ -137,7 +137,7 @@ class BatchAnalysis(unittest.TestCase):
                                          "flask": " Pyk 1 ", "acidity": float("nan")})
         self.assertEqual(d, {"sg": 1.04, "flask": "Pyk 1"})
         self.assertEqual(B.clean_settings({"brix_offset": 99}, {"tracker": "moromi"}),
-                         {"tracker": "moromi", "brix_offset": 5.0, "abv_offset": 0.0, **B.WARN_DEFAULTS, "moves": {}})
+                         {"tracker": "moromi", "brix_offset": 5.0, "abv_offset": 0.0, **B.WARN_DEFAULTS, "moves": {}, "prices": None})
         s = B.clean_settings({"fast_above": "0.9", "molality_warn": "", "stall_below": -1})
         self.assertEqual((s["fast_above"], s["molality_warn"], s["stall_below"]), (0.9, 4.5, 0.0))
 
@@ -199,8 +199,12 @@ class RiceAndAdditions(unittest.TestCase):
         self.assertAlmostEqual(a["lots"][0]["used_g"], 350 * 567 / 500)
         epsom = [m for m in a["minerals"] if m["name"].startswith("Epsom")][0]
         self.assertAlmostEqual(epsom["actual_per_l"], 0.075)
-        self.assertEqual(a["yodan"]["abv_now"], 16.4)
-        self.assertEqual(a["yodan"]["water_l"], 0.0)                # below the target ABV
+        y = a["yield"]
+        self.assertAlmostEqual(y["base_l"], 9.275)                 # spreadsheet Kostenkalkulation B22 / 50 %
+        self.assertAlmostEqual(y["expected"]["volume_l"], 4.6375)
+        self.assertEqual(y["basis"], "logged")
+        self.assertIsNone(y["pressed"])
+        self.assertEqual(a["costs"]["volume_basis"], "expected")
 
     def test_actual_tomezoe_and_dilution(self):
         b = batch_261107()
@@ -219,10 +223,10 @@ class RiceAndAdditions(unittest.TestCase):
         self.assertEqual(a["plan_vs_actual"]["other"][0]["water_ml"], 500)
         self.assertAlmostEqual(a["plan_vs_actual"]["actual"]["water_ml"], 5050)
 
-    def test_yodan_water(self):
-        self.assertAlmostEqual(B.water_for(9.275, 18, 16), 9.275 * 18 / 16 - 9.275)
-        self.assertEqual(B.water_for(9.275, 15, 16), 0.0)
-        self.assertIsNone(B.water_for(9.275, None, 16))
+    def test_water_to_bottling_abv(self):
+        self.assertAlmostEqual(PR.water_to(4.6375, 18, 16), 0.5796875)     # spreadsheet C23
+        self.assertEqual(PR.water_to(4.6375, 15, 16), 0.0)
+        self.assertIsNone(PR.water_to(4.6375, None, 16))
 
     def test_event_checks(self):
         self.assertEqual(B.check_event("rice", B.clean_data("rice", {"name": "x"}), ""), "enter the dry input weight")
@@ -332,7 +336,8 @@ class Api(unittest.TestCase):
         self.assertEqual(len(self.c.get(f"/api/batches/{bid}/events").get_json()), 6)
 
         b = self.c.put(f"/api/batches/{bid}", json={"settings": {"tracker": "", "abv_offset": 0.4}}).get_json()
-        self.assertEqual(b["settings"], {"tracker": "", "brix_offset": 0.0, "abv_offset": 0.4, **B.WARN_DEFAULTS, "moves": {}})
+        self.assertEqual(b["settings"], {"tracker": "", "brix_offset": 0.0, "abv_offset": 0.4, **B.WARN_DEFAULTS, "moves": {},
+                                        "prices": C.DEFAULT_PRICES})
         a = self.c.get(f"/api/batches/{bid}/analysis").get_json()
         self.assertIsNone(a["temp_source"])
         self.assertAlmostEqual(a["rows"][-1]["abv"], EXPECTED[5][4] + 0.4, places=9)
@@ -355,8 +360,6 @@ class Api(unittest.TestCase):
         self.c.post(f"/api/batches/{bid}/start", json={})
         b = self.c.put(f"/api/batches/{bid}/rice", json={"rice": {"steamed": 40}}).get_json()
         self.assertEqual(b["plan"]["rice"]["steamed"], 40.0)                   # also when started
-        y = self.c.post("/api/sake/yodan", json={"volume_l": 8, "abv_now": 18, "abv_target": 16}).get_json()
-        self.assertAlmostEqual(y["water_l"], 1.0)
 
     def test_instruments(self):
         i = self.c.get("/api/brewing/instruments").get_json()
@@ -517,6 +520,104 @@ class ScheduleTest(unittest.TestCase):
         csv_text = X.measurements_csv({"rows": [{"ts": START, "day": 13.0, "moromi_day": 3.0, "data": {"brix": 14.9},
                                                   "sg": 1.0391, "baume": 5.43, "excluded": False, "note": ""}]})
         self.assertIn(";14,9;", csv_text)
+
+
+class YieldAndCosts(unittest.TestCase):
+    def test_planned_costs_are_the_spreadsheet(self):
+        b = batch_261107()
+        r = B.production(b, [])
+        y, c = r["yield"], r["costs"]
+        self.assertEqual((y["basis"], y["expected"]["abv_source"]), ("plan", "plan"))
+        self.assertAlmostEqual(y["expected"]["water_l"], 4.6375 * (17 / 16 - 1))
+        cost = {ln["name"]: ln["cost"] for ln in c["lines"]}
+        self.assertAlmostEqual(cost["Rice (dry)"], 3.5 * 4.78)
+        self.assertAlmostEqual(cost["Water"], 4.55 * 0.29)
+        self.assertAlmostEqual(cost["Lactic acid 88 %"], 2.2022 * 0.0359)
+        self.assertIsNone(cost["Dry yeast"])                          # no price yet
+        self.assertEqual(c["missing"], ["Dry yeast"])
+        # spreadsheet sum D14 = 19.66 (without the filter paper listed below it)
+        self.assertAlmostEqual(c["total"] - 0.40, 19.6598, places=3)
+        self.assertAlmostEqual(c["per_l_genshu"], c["total"] / 4.6375)
+        # spreadsheet C22 with its 18 % genshu
+        s = PR.summary(b["plan"], {"water_ml": 4550, "koji_g": 875, "kakemai_g": 2625, "rice_g": 3500}, 18, "x")
+        self.assertAlmostEqual(s["expected"]["final_l"], 5.2171875)
+        own = batch_261107(prices={**C.DEFAULT_PRICES, "rice_kg": 5, "items": [{"name": "Dry yeast", "price": 200}]})
+        c2 = B.production(own, [], prices={"rice_kg": 1})["costs"]
+        self.assertTrue(c2["prices_own"])
+        cost = {ln["name"]: ln for ln in c2["lines"]}
+        self.assertAlmostEqual(cost["Rice (dry)"]["cost"], 17.5)
+        self.assertIsNone(cost["Lactic acid 88 %"]["cost"])
+        self.assertAlmostEqual(cost["Dry yeast"]["cost"], cost["Dry yeast"]["amount"] / 1000 * 200)
+
+    def test_pressing_and_dilution(self):
+        b = batch_261107()
+        evs = events_261107() + plan_additions(b["amounts"]) + [
+            {"id": 400, "ts": START + 33 * DAY, "kind": "press", "note": "", "excluded": False,
+             "data": {"volume_l": 3.0, "abv": 18.0, "kasu_g": 1800}},
+            {"id": 401, "ts": START + 33.2 * DAY, "kind": "press", "note": "", "excluded": False,
+             "data": {"volume_l": 1.2, "abv": 19.75}},
+            {"id": 402, "ts": START + 34 * DAY, "kind": "dilution", "note": "", "excluded": False,
+             "data": {"water_ml": 400, "target_abv": 16}}]
+        a = B.analyze(b, evs)
+        p, d = a["yield"]["pressed"], a["yield"]["dilution"]
+        self.assertAlmostEqual(p["volume_l"], 4.2)
+        self.assertAlmostEqual(p["abv"], 18.5)                         # volume-weighted
+        self.assertAlmostEqual(p["yield_pct"], 4.2 / 9.275 * 100)
+        self.assertAlmostEqual(p["l_per_kg_rice"], 1.2)
+        self.assertAlmostEqual(p["kasu_pct"], 1800 / 3500 * 100)
+        self.assertAlmostEqual(d["water_l"], 4.2 * (18.5 / 16 - 1))
+        self.assertAlmostEqual(d["open_l"], 4.2 * (18.5 / 16 - 1) - 0.4)
+        self.assertAlmostEqual(d["final_l"], 4.6)
+        self.assertAlmostEqual(d["final_abv"], 18.5 * 4.2 / 4.6)
+        c = a["costs"]
+        self.assertEqual((c["volume_basis"], c["dilution_l"]), ("pressed", 0.4))
+        self.assertAlmostEqual(c["per_l_bottled"], (c["total"] + 0.4 * 0.29) / 4.6)
+        self.assertEqual(a["forecast"]["press"]["source"], "logged")
+        self.assertAlmostEqual(a["forecast"]["press"]["day"], 33)
+        self.assertEqual(a["warnings"], [])                             # fermentation warnings end
+        press = [x for x in B.schedule(b, evs)["anchors"] if x["name"] == "press"][0]
+        self.assertEqual(press["source"], "logged")
+        self.assertAlmostEqual(press["day"], 33)
+
+    def test_event_and_price_checks(self):
+        self.assertEqual(B.check_event("press", B.clean_data("press", {"abv": 18}), ""), "enter the volume pressed")
+        self.assertEqual(B.check_event("dilution", B.clean_data("dilution", {}), ""), "enter the water added")
+        self.assertEqual(B.clean_data("press", {"volume_l": "4.2", "abv": 140, "kasu_g": -3}),
+                         {"volume_l": 4.2, "kasu_g": 0.0})
+        p = C.clean({"rice_kg": "x", "items": [{"name": " A ", "price": "2"}, {"name": "A"}, {"price": 1}]})
+        self.assertEqual((p["rice_kg"], p["items"], p["water_l"]), (None, [{"name": "A", "price": 2.0}], 0.29))
+        self.assertEqual(B.clean_settings({"prices": {}})["prices"], None)
+        self.assertEqual(B.clean_settings({"prices": {"currency": "CHF"}})["prices"]["currency"], "CHF")
+
+    @unittest.skipIf(flask is None, "needs Flask")
+    def test_price_list_and_yield_endpoints(self):
+        import io
+        import zipfile
+        import brewing
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        brewing.init(tmp.name)
+        app = flask.Flask(__name__)
+        app.register_blueprint(brewing.bp)
+        c = app.test_client()
+        self.assertEqual(c.get("/api/brewing/prices").get_json(), C.DEFAULT_PRICES)
+        c.put("/api/brewing/prices", json={**C.DEFAULT_PRICES, "rice_kg": 6})
+        bid = c.post("/api/batches", json={"name": "x", "template_id": 1}).get_json()["id"]
+        c.put("/api/brewing/prices", json={**C.DEFAULT_PRICES, "rice_kg": 9})      # changed later
+        r = c.get(f"/api/batches/{bid}/yield").get_json()
+        self.assertEqual(r["costs"]["prices"]["rice_kg"], 6)                       # copied at creation
+        self.assertAlmostEqual(r["costs"]["lines"][0]["cost"], 3.5 * 6)
+        c.put(f"/api/batches/{bid}", json={"settings": {"prices": None}})
+        self.assertEqual(c.get(f"/api/batches/{bid}/yield").get_json()["costs"]["prices"]["rice_kg"], 9)
+        r = c.post(f"/api/batches/{bid}/events", json={"kind": "press", "data": {"volume_l": 4}})
+        self.assertEqual(r.status_code, 409)                                       # not started
+        c.post(f"/api/batches/{bid}/start", json={"ts": START})
+        c.post(f"/api/batches/{bid}/events", json={"kind": "press", "ts": START + 30 * DAY,
+                                                   "data": {"volume_l": 4, "abv": 18}})
+        r = c.get(f"/api/batches/{bid}/yield").get_json()
+        self.assertAlmostEqual(r["yield"]["dilution"]["water_l"], 0.5)
+        z = zipfile.ZipFile(io.BytesIO(c.get(f"/api/batches/{bid}/export.xlsx").data))
+        self.assertIn("Yield &amp; costs", z.read("xl/workbook.xml").decode())
 
 
 if __name__ == "__main__":

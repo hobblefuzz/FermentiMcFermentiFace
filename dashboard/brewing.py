@@ -7,8 +7,8 @@ Stored in data/brewing.db (SQLite), separate from the high-volume telemetry.
              and its computed amounts (g / ml); status planned → running →
              finished
   batch_events  timeline of a batch: rice lots (also before the start),
-             additions, measurements, notes
-  meta       schema version, seeding flag, instrument settings
+             additions, measurements, notes, tasks done, pressing, dilution
+  meta       schema version, seeding flag, instrument settings, price list
 
 Endpoints (JSON):
   POST /api/sake/calc                 plan -> amounts (live preview)
@@ -33,14 +33,17 @@ Endpoints (JSON):
   GET  /api/brewing/links             which batch a tracker / fermenter run feeds
   GET  /api/batches/<id>/schedule     tasks on the calendar (sake/schedule.py)
   PUT  /api/batches/<id>/tasks        the batch's tasks (any status)
+  GET  /api/batches/<id>/yield        expected / pressed yield, dilution, costs
   GET  /api/batches/<id>/export.xlsx · export.csv (measurements) · schedule.ics
   POST /api/sake/rice                 draft rice lot -> net weights and gains
-  POST /api/sake/yodan                {volume_l, abv_now, abv_target} -> water_l
   GET/PUT /api/brewing/instruments    calibration defaults, flasks, tares
+  GET/PUT /api/brewing/prices         price list for new batches (sake/costs.py)
 
 PUT /api/batches/<id> also takes {settings: {tracker, brix_offset,
-abv_offset, warning limits, moves}}, editable in every state; moves =
-schedule anchors moved by hand {stage | "press": unix time}.
+abv_offset, warning limits, moves, prices}}, editable in every state; moves =
+schedule anchors moved by hand {stage | "press": unix time}; prices = the
+batch's own price list (copied from the current one when it is created;
+null = follow the current list).
 """
 
 from __future__ import annotations
@@ -55,6 +58,7 @@ from contextlib import contextmanager
 from flask import Blueprint, Response, jsonify, request
 
 from sake import batch as B
+from sake import costs as C
 from sake import export as X
 from sake import koji as K
 from sake import plan as P
@@ -190,6 +194,19 @@ def instruments():
         return jsonify(_instruments(c))
 
 
+def _prices(c) -> dict:
+    row = c.execute("SELECT value FROM meta WHERE key='prices'").fetchone()
+    return C.clean(json.loads(row["value"]) if row else None)
+
+
+@bp.route("/api/brewing/prices", methods=["GET", "PUT"])
+def prices():
+    with _conn() as c:
+        if request.method == "PUT":
+            c.execute("INSERT OR REPLACE INTO meta VALUES ('prices', ?)", (json.dumps(C.clean(_body())),))
+        return jsonify(_prices(c))
+
+
 def _default_tracker() -> str:
     """The tracker a new batch takes its temperature from."""
     try:
@@ -213,13 +230,6 @@ def rice_preview():
     b = _body()
     data = B.clean_data("rice", b.get("data"))
     return jsonify(B.lot({"ts": 0, "data": data}, B.rice_targets(P.normalize(b.get("plan")))))
-
-
-@bp.route("/api/sake/yodan", methods=["POST"])
-def yodan_calc():
-    b = _body()
-    return jsonify({"water_l": B.water_for(B.num(b.get("volume_l")), B.num(b.get("abv_now")),
-                                           B.num(b.get("abv_target")))})
 
 
 # ------------------------------------------------------------- templates
@@ -302,7 +312,8 @@ def batches():
             ins = _instruments(c)
             settings = B.clean_settings({"tracker": _default_tracker(),
                                          "brix_offset": ins["brix_offset"],
-                                         "abv_offset": ins["abv_offset"]})
+                                         "abv_offset": ins["abv_offset"],
+                                         "prices": _prices(c)})
             now = time.time()
             cur = c.execute("INSERT INTO batches (name, template_id, plan, settings, created, updated) "
                             "VALUES (?,?,?,?,?,?)",
@@ -489,8 +500,21 @@ def analysis(bid):
         batch, err = _started(c, bid)
         if err:
             return err
-        evs = _events(c, bid)
-    return jsonify(B.analyze(batch, evs, _tracker_temps(batch), now=time.time()))
+        evs, prices = _events(c, bid), _prices(c)
+    return jsonify(B.analyze(batch, evs, _tracker_temps(batch), now=time.time(), prices=prices))
+
+
+@bp.route("/api/batches/<int:bid>/yield")
+def batch_yield(bid):
+    with _conn() as c:
+        row = _get_batch(c, bid)
+        if not row:
+            return _err("no such batch", 404)
+        batch, evs, prices = _batch(row), _events(c, bid), _prices(c)
+    if batch["started"]:                 # with the forecast's ABV
+        an = B.analyze(batch, evs, _tracker_temps(batch), now=time.time(), prices=prices)
+        return jsonify({"yield": an["yield"], "costs": an["costs"]})
+    return jsonify(B._finite(B.production(batch, evs, prices)))
 
 
 @bp.route("/api/batches/<int:bid>/preview", methods=["POST"])
@@ -641,10 +665,11 @@ def _export_parts(bid):
         row = _get_batch(c, bid)
         if not row:
             return None
-        batch, evs = _batch(row), _events(c, bid)
+        batch, evs, prices = _batch(row), _events(c, bid), _prices(c)
         koji = _koji(c, batch, evs)["lots"]
-    an = B.analyze(batch, evs, _tracker_temps(batch), now=time.time()) if batch["started"] else None
-    return batch, an, B.lots(batch, evs), B.schedule(batch, evs), koji
+    an = B.analyze(batch, evs, _tracker_temps(batch), now=time.time(), prices=prices) if batch["started"] else None
+    prod = an if an else B._finite(B.production(batch, evs, prices))
+    return batch, an, B.lots(batch, evs), B.schedule(batch, evs), koji, prod
 
 
 def _fname(batch, ext):
@@ -658,11 +683,11 @@ def batch_export(bid, fmt):
     parts = _export_parts(bid)
     if not parts:
         return _err("no such batch", 404)
-    batch, an, lots, sched, koji = parts
+    batch, an, lots, sched, koji, prod = parts
     if fmt == "csv":
         return Response(X.measurements_csv(an), mimetype="text/csv; charset=utf-8",
                         headers={"Content-Disposition": f"attachment; filename={_fname(batch, '_measurements.csv')}"})
-    return Response(X.workbook(batch, an, lots, sched, koji),
+    return Response(X.workbook(batch, an, lots, sched, koji, prod),
                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f"attachment; filename={_fname(batch, '.xlsx')}"})
 

@@ -51,7 +51,39 @@ def schedule_rows(sched: dict) -> list[list]:
     return rows
 
 
-def sheets(batch: dict, an: dict | None, lots: list[dict], sched: dict, koji: list[dict]) -> list:
+def yield_rows(prod: dict | None) -> list[list]:
+    """Sheet "Yield & costs": expected and pressed yield, dilution, cost lines."""
+    if not prod:
+        return []
+    y, c = prod["yield"], prod["costs"]
+    e, p, d = y["expected"], y["pressed"], y["dilution"]
+    cur = c["currency"]
+    rows = [["Field", "Expected", "Actual"],
+            ["Reference volume [L] (water + koji × 1.2 + kakemai × 1.4)", _r(y["base_l"], 2), None],
+            ["Yield [%]", y["yield_pct_plan"], _r(p and p["yield_pct"], 1)],
+            ["Genshu [L]", _r(e["volume_l"], 2), _r(p and p["volume_l"], 2)],
+            ["Genshu ABV [%]", _r(e["abv"], 1), _r(p and p["abv"], 1)],
+            ["Pressed", None, _dt(p and p["ts"])],
+            ["Sake kasu [g]", None, _r(p and p["kasu_g"], 0)],
+            ["Litres per kg rice", None, _r(p and p["l_per_kg_rice"], 2)],
+            ["Bottling ABV [%]", y["bottling_abv"], d and d["target_abv"]],
+            ["Water to the bottling ABV [L]", _r(e["water_l"], 2), _r(d and d["water_l"], 2)],
+            ["Water added [L]", None, _r(d and d["added_l"], 2)],
+            ["Diluted sake [L]", _r(e["final_l"], 2), _r(d and d["final_l"], 2)],
+            ["ABV after dilution [%]", None, _r(d and d["final_abv"], 1)],
+            [],
+            ["Cost item", "Amount", "Unit", f"Price [{cur}]", "per", f"Cost [{cur}]", "Share [%]"]]
+    for ln in c["lines"]:
+        rows.append([ln["name"], _r(ln["amount"], 2), ln["unit"], ln["price"], ln["price_unit"],
+                     _r(ln["cost"], 2), _r(ln["share_pct"], 1)])
+    rows += [["Total", None, None, None, None, _r(c["total"], 2)],
+             [f"Per litre genshu ({c['volume_basis']}) [{cur}/L]", None, None, None, None, _r(c["per_l_genshu"], 2)],
+             [f"Per litre diluted ({c['volume_basis']}) [{cur}/L]", None, None, None, None, _r(c["per_l_bottled"], 2)]]
+    return rows
+
+
+def sheets(batch: dict, an: dict | None, lots: list[dict], sched: dict, koji: list[dict],
+           prod: dict | None = None) -> list:
     plan, am, st = batch["plan"], batch["amounts"], batch["settings"]
     info = [["Batch", batch["name"]], ["Status", batch["status"]], ["Start (day 0)", _dt(batch["started"])],
             ["Finished", _dt(batch["finished"])], ["Target SMV", plan["targets"]["smv"]],
@@ -109,11 +141,13 @@ def sheets(batch: dict, an: dict | None, lots: list[dict], sched: dict, koji: li
                        s["core_mean"], s["chamber_mean"], s["rh_mean"], s["heater_pct"]])
     if len(kr) > 1:
         out.append(("Koji runs", kr))
+    if prod:
+        out.append(("Yield & costs", yield_rows(prod)))
     return out
 
 
-def workbook(batch, an, lots, sched, koji) -> bytes:
-    return xlsx.write(sheets(batch, an, lots, sched, koji))
+def workbook(batch, an, lots, sched, koji, prod=None) -> bytes:
+    return xlsx.write(sheets(batch, an, lots, sched, koji, prod))
 
 
 def measurements_csv(an: dict | None) -> str:

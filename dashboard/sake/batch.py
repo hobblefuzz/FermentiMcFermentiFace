@@ -12,6 +12,8 @@ web server.
          kind "addition": what went into the batch at a stage: water,
                kakemai and koji (as weighed, optionally from a lot), extras
          kind "task": a task of the schedule done (data.task = its id)
+         kind "press": sake pressed {volume_l, abv?, kasu_g?} (sake/pressing.py)
+         kind "dilution": water added after pressing {water_ml, target_abv?, abv?}
 
 Moromi day 1 is the logged addition of the Tomezoe stage, else its planned
 day. Once additions are logged, dissolution uses the water and dry rice
@@ -24,15 +26,17 @@ import math
 from dataclasses import asdict
 
 from . import analysis as A
+from . import costs as C
 from . import forecast as F
 from . import koji as K
 from . import plan as P
+from . import pressing as PR
 from . import schedule as S
 from . import recipe as R
 from . import rice as RICE
 from .analysis import DAY
 
-EVENT_KINDS = ("measurement", "note", "rice", "addition", "task")
+EVENT_KINDS = ("measurement", "note", "rice", "addition", "task", "press", "dilution")
 EVENT_KINDS_BEFORE_START = ("rice", "task")   # koji is made before day 0
 
 RICE_KINDS = ("kakemai", "koji")
@@ -50,7 +54,9 @@ MEASUREMENT_FIELDS = ("brix", "flask_empty_g", "flask_water_g", "flask_sample_g"
 WARN_DEFAULTS = {"stall_below": 0.2, "stall_only_above_be": 1.0, "fast_above": 0.7,
                  "molality_warn": 4.5, "molality_limit": 5.0}
 # moves: schedule anchors (stage name / "press") moved by hand -> unix time
-BATCH_SETTINGS = {"tracker": "", "brix_offset": 0.0, "abv_offset": 0.0, **WARN_DEFAULTS, "moves": {}}
+# prices: the batch's own price list (sake/costs.py); None = the current list
+BATCH_SETTINGS = {"tracker": "", "brix_offset": 0.0, "abv_offset": 0.0, **WARN_DEFAULTS, "moves": {},
+                  "prices": None}
 
 MAX_OFFSET = 5.0
 
@@ -113,6 +119,10 @@ def clean_data(kind: str, data) -> dict:
         return out
     if kind == "task":
         return {"task": _text(data.get("task"), 20)}
+    if kind in ("press", "dilution"):
+        keys = ("volume_l", "abv", "kasu_g") if kind == "press" else ("water_ml", "target_abv", "abv")
+        out = {k: max(0.0, num(data.get(k))) for k in keys if num(data.get(k)) is not None}
+        return {k: v for k, v in out.items() if k not in ("abv", "target_abv") or 0 < v < 100}
     if kind == "addition":
         out = {"stage": _text(data.get("stage"))}
         for k in ("water_ml", "kakemai_g", "koji_g"):
@@ -146,6 +156,10 @@ def check_event(kind: str, data: dict, note: str) -> str | None:
             return "enter the dry input weight"
     if kind == "task" and not data.get("task"):
         return "which task?"
+    if kind == "press" and not data.get("volume_l"):
+        return "enter the volume pressed"
+    if kind == "dilution" and not data.get("water_ml"):
+        return "enter the water added"
     if kind == "addition" and not (data.get("water_ml") or data.get("kakemai_g")
                                    or data.get("koji_g") or data.get("extras")):
         return "enter at least one amount"
@@ -169,6 +183,8 @@ def clean_settings(new, base=None) -> dict:
         mv = new.get("moves") if isinstance(new.get("moves"), dict) else {}
         out["moves"] = {str(k)[:60]: num(v) for k, v in mv.items() if num(v) is not None}
     out["moves"] = dict(out.get("moves") or {})
+    if "prices" in new:                      # None / {} = follow the current price list
+        out["prices"] = C.clean(new["prices"]) if new.get("prices") else None
     return out
 
 
@@ -292,26 +308,70 @@ def minerals(batch: dict, adds: list[dict]) -> list[dict]:
     return out
 
 
-def yodan(batch: dict, adds: list[dict], rows) -> dict:
-    """Water that brings the moromi from its last ABV to the target ABV.
-    Volume from the logged additions once every stage is logged, else the plan."""
+def totals(batch: dict, adds: list[dict], lots_: list[dict]) -> dict:
+    """What went (or goes) into the moromi: per stage the logged amounts, else
+    the plan, plus additions outside the plan. Koji and kakemai as dry rice.
+    rice_bought_g: the dry input of the rice lots per kind (else as above),
+    the rice the costs count."""
     pva = plan_vs_actual(batch, adds)
-    tot = pva["actual"] if adds and pva["done"] else {}
-    am = batch["amounts"]
-    water_ml = tot.get("water_ml") or am["water_ml"]
-    koji_g = tot.get("koji_g") or am["koji_g"]
-    kakemai_g = tot.get("kakemai_g") or am["kakemai_g"]
-    volume = R.expected_yield_l(100, water_ml / 1000, koji_g / 1000, kakemai_g / 1000)
-    last = next((r for r in reversed(rows) if not r.excluded and r.abv is not None), None)
-    target = batch["plan"]["targets"]["abv"]
-    return {"volume_l": volume, "abv_now": last.abv if last else None, "abv_target": target,
-            "water_l": water_for(volume, last.abv if last else None, target)}
+    t = {"water_ml": 0.0, "koji_g": 0.0, "kakemai_g": 0.0}
+    extras, logged, planned = [], False, False
+    for r in pva["stages"]:
+        src = r["actual"] or r["planned"]
+        logged, planned = logged or bool(r["actual"]), planned or not r["actual"]
+        for k in t:
+            t[k] += src[k] or 0
+        extras += src["extras"]
+    for a in pva["other"]:
+        logged = True
+        t["water_ml"] += a["water_ml"] or 0
+        t["koji_g"] += a["koji_dry_g"] or 0
+        t["kakemai_g"] += a["kakemai_dry_g"] or 0
+        extras += a["extras"]
+    bought, from_lots = 0.0, []
+    for kind in ("koji", "kakemai"):
+        got = [x["input_g"] for x in lots_ if x["kind"] == kind and x["input_g"]]
+        bought += sum(got) if got else t[kind + "_g"]
+        if got:
+            from_lots.append(kind)
+    return {**t, "rice_g": t["koji_g"] + t["kakemai_g"], "rice_bought_g": bought, "rice_lots": from_lots,
+            "extras": extras, "source": "logged + plan" if logged and planned else "logged" if logged else "plan"}
 
 
-def water_for(volume_l, abv_now, abv_target):
-    if not volume_l or abv_now is None or not abv_target or abv_now <= abv_target:
-        return 0.0 if abv_now is not None else None
-    return R.water_for_abv(volume_l, abv_now, abv_target)
+def batch_prices(batch: dict, prices=None) -> dict:
+    """The batch's own price list, else the current one (prices)."""
+    own = clean_settings(batch.get("settings"))["prices"]
+    return own if own else C.clean(prices)
+
+
+def production(batch: dict, events: list[dict], prices=None, lots_=None, adds=None,
+               abv=None, abv_source=None, abv_last=None) -> dict:
+    """Yield (expected / pressed, dilution) and costs of a batch.
+
+    abv: genshu ABV expected at pressing (forecast); abv_last: last measured.
+    """
+    if lots_ is None:
+        lots_ = lots(batch, events)
+    if adds is None:
+        adds = additions(events, lots_, batch.get("started"))
+    t = totals(batch, adds, lots_)
+
+    def of(kind):
+        return sorted((e for e in events if e.get("kind") == kind), key=lambda e: (e["ts"], e.get("id") or 0))
+    y = PR.summary(batch["plan"], t, abv, abv_source, of("press"), of("dilution"), abv_last)
+    pr, dl = y["pressed"], y["dilution"]
+    if pr:
+        vol = pr["volume_l"]
+        dil = dl["added_l"] if dl["added_l"] else (dl["water_l"] or 0.0)
+        basis = "pressed"
+    else:
+        vol, dil, basis = y["expected"]["volume_l"], y["expected"]["water_l"] or 0.0, "expected"
+    prices_ = batch_prices(batch, prices)
+    costs = C.summary(prices_, t["rice_bought_g"], t["water_ml"], t["extras"], dil, vol, vol + dil)
+    costs.update(volume_basis=basis, genshu_l=vol, final_l=vol + dil, dilution_l=dil,
+                 rice_lots=t["rice_lots"], amounts_source=t["source"], prices=prices_,
+                 prices_own=bool(clean_settings(batch.get("settings"))["prices"]))
+    return {"yield": y, "costs": costs}
 
 
 def moromi_marks(plan: dict, adds: list[dict], start_ts: float) -> dict:
@@ -441,11 +501,13 @@ def _row_dict(ev, row):
     return d
 
 
-def analyze(batch: dict, events: list[dict], temps=None, now: float | None = None) -> dict:
-    """Everything the batch view shows: rows, forecast, temperatures, warnings.
+def analyze(batch: dict, events: list[dict], temps=None, now: float | None = None, prices=None) -> dict:
+    """Everything the batch view shows: rows, forecast, temperatures, warnings,
+    yield and costs.
 
     temps: moromi temperature as [(ts, °C)] from the linked tracker; without
-    it, temperatures entered with the measurements are used.
+    it, temperatures entered with the measurements are used. prices: the
+    current price list (for a batch without its own).
     """
     plan = batch["plan"]
     meas, rows, temps, source, s, lots_, adds = evaluate(batch, events, temps)
@@ -457,13 +519,16 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
     press_day = P.press_day(plan, None if s.tomezoe_ts is None else (s.tomezoe_ts - s.start_ts) / DAY)
     fc = F.forecast(rows, target_be, from_day=from_day, planned_press_day=press_day)
     press = {"plan_day": press_day, "day": press_day, "source": "plan"}
-    if fc.decay and fc.decay.end_day:
+    pressed = [e["ts"] for e in events if e.get("kind") == "press"]
+    if pressed:
+        press.update(day=(min(pressed) - s.start_ts) / DAY, source="logged")
+    elif fc.decay and fc.decay.end_day:
         press.update(day=fc.decay.end_day.value, source="forecast")
 
     last_day = max((r.day for r in rows), default=0.0)
     if now is not None and not batch.get("finished"):
         last_day = max(last_day, (now - s.start_ts) / DAY)
-    ends = [last_day] + ([press_day] if press_day is not None else [])
+    ends = [last_day] + [d for d in (press_day, press["day"]) if d is not None]
     for est in (fc.decay.end_day if fc.decay else None, fc.linear.end_day if fc.linear else None):
         if est:
             ends += [v for v in (est.value, est.high) if v is not None]
@@ -471,7 +536,7 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
 
     warnings = []
     valid = [r for r in rows if not r.excluded and r.baume is not None]
-    if valid:
+    if valid and not pressed:                    # fermentation warnings end with pressing
         r = valid[-1]
         if r.stall_suspected:
             warnings.append(f"Possible stall: Baumé dropped less than {s.stall_below:g} per day "
@@ -481,18 +546,20 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
                             f"(more than {s.fast_above:g}).")
     bs = clean_settings(batch.get("settings"))
     mol = next((r for r in reversed(valid) if r.molality is not None), None)
-    if mol and mol.molality >= bs["molality_limit"]:
+    if pressed:
+        pass
+    elif mol and mol.molality >= bs["molality_limit"]:
         warnings.append(f"Molality {mol.molality:.2f} mol/kg is at the yeast's limit "
                         f"({bs['molality_limit']:g}): fermentation may stop — consider adding water.")
     elif mol and mol.molality >= bs["molality_warn"]:
         warnings.append(f"Molality {mol.molality:.2f} mol/kg is close to the yeast's limit "
                         f"(caution above {bs['molality_warn']:g}).")
-    if fc.decay and fc.decay.end_day is None:
+    if fc.decay and fc.decay.end_day is None and not pressed:
         warnings.append(f"At this pace Baumé levels out at {fc.decay.floor_be:.2f}, "
                         f"above the target {target_be:.2f}.")
 
     tome_logged = any(a["stage"] == plan["tome_stage"] for a in adds)
-    if adds and not tome_logged and valid and valid[-1].moromi_day and valid[-1].moromi_day >= 1:
+    if adds and not tome_logged and not pressed and valid and valid[-1].moromi_day and valid[-1].moromi_day >= 1:
         warnings.append(f"{plan['tome_stage']} is not logged yet: moromi days count from its planned day.")
 
     return _finite({
@@ -505,7 +572,10 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
         "additions": adds,
         "plan_vs_actual": plan_vs_actual(batch, adds),
         "minerals": minerals(batch, adds),
-        "yodan": yodan(batch, adds, rows),
+        **production(batch, events, prices, lots_, adds,
+                     abv=fc.ab.abv_at_target.value if fc.ab and fc.ab.abv_at_target else None,
+                     abv_source="forecast",
+                     abv_last=next((r.abv for r in reversed(rows) if not r.excluded and r.abv is not None), None)),
         "rows": [_row_dict(e, r) for e, r in zip(meas, rows)],
         "notes": [{"id": e.get("id"), "ts": e["ts"], "note": e.get("note") or ""}
                   for e in events if e.get("kind") == "note"],
@@ -554,6 +624,9 @@ def schedule(batch: dict, events: list[dict]) -> dict:
             st = (e.get("data") or {}).get("stage")
             if st and (st not in logged or e["ts"] < logged[st]):
                 logged[st] = e["ts"]
+    pressed = [e["ts"] for e in events if e.get("kind") == "press"]
+    if pressed:
+        logged[S.ANCHOR_PRESS] = min(pressed)
     done = {}
     for e in sorted((e for e in events if e.get("kind") == "task"), key=lambda e: e["ts"]):
         done.setdefault((e.get("data") or {}).get("task"), (e.get("id"), e["ts"]))

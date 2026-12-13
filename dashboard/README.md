@@ -78,7 +78,7 @@ the setpoints.
 | GET/POST | `/api/batches` · `/api/batches/<id>` | batches; `…/start`, `…/finish`, `…/template` |
 | POST | `/api/sake/calc` | plan → amounts in g / ml |
 | GET/POST | `/api/batches/<id>/events` · `…/events/<eid>` | rice lots (any time), additions, measurements, notes (started batch) |
-| GET | `/api/batches/<id>/analysis` | evaluated measurements, forecast, temperatures, plan vs. actual additions, Yodan |
+| GET | `/api/batches/<id>/analysis` | evaluated measurements, forecast, temperatures, plan vs. actual additions, yield, costs |
 | POST | `/api/batches/<id>/preview` | draft measurement → computed values |
 | GET | `/api/batches/<id>/lots` | rice lots with net weights and gains |
 | PUT | `/api/batches/<id>/rice` | rice guide values and gain targets (also after the start) |
@@ -86,9 +86,11 @@ the setpoints.
 | GET | `/api/brewing/links` | which batch a tracker or a fermenter run belongs to |
 | GET | `/api/batches/<id>/schedule` | tasks with dates; stages logged or moved shift what follows |
 | PUT | `/api/batches/<id>/tasks` | the batch's tasks (any status) |
+| GET | `/api/batches/<id>/yield` | expected / pressed yield, dilution to the bottling ABV, costs |
 | GET | `/api/batches/<id>/export.xlsx` · `export.csv` · `schedule.ics` | workbook · measurements · open tasks as calendar |
-| POST | `/api/sake/rice` · `/api/sake/yodan` | draft rice lot → gains · ABV → Yodan water |
+| POST | `/api/sake/rice` | draft rice lot → net weights and gains |
 | GET/PUT | `/api/brewing/instruments` | calibration defaults, pycnometer flasks, tares for weighing rice |
+| GET/PUT | `/api/brewing/prices` | price list, copied into each new batch |
 
 ## Tests
 

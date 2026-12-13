@@ -37,6 +37,9 @@ DEFAULT_PLAN = {
     # Planning, not a target: pressing follows the fermentation. Counted from
     # the Tomezoe stage, so a late Tomezoe shifts it (spreadsheet: 22 days).
     "schedule": {"press_after_tome": 22.0},
+    # Expected genshu in % of water + koji × 1.2 + kakemai × 1.4 (sake/pressing.py)
+    # and the ABV it is diluted to for bottling (spreadsheet "Kostenkalkulation").
+    "yield": {"pct": 50.0, "bottling_abv": 16.0},
     # warning limits live in the batch settings (batch.WARN_DEFAULTS)
     "analysis": {"bound_water_pct": 35.0, "regression_from_day": 10.0},
     # Rice handling: guide values and the expected weight gain over the dry
@@ -104,7 +107,7 @@ def normalize(plan: dict | None) -> dict:
         tome_day = next((s["day"] for s in stages if s["name"] == out["tome_stage"]), 0.0)
         sched["press_after_tome"] = max(0.0, _f(old, 0.0) - tome_day)
     p["schedule"] = sched
-    for group in ("yeast", "targets", "analysis", "rice", "schedule"):
+    for group in ("yeast", "targets", "analysis", "rice", "schedule", "yield"):
         g = {**d[group], **(p.get(group) or {})}
         out[group] = {k: (g[k] if k == "stage" else _f(g[k], d[group][k])) for k in d[group]}
     if out["yeast"]["stage"] not in names:

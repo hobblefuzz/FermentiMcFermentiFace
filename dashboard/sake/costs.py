@@ -1,0 +1,121 @@
+"""Ingredient costs of a batch and the price per litre.
+
+A price list (global default for new batches; each batch keeps its own copy):
+  currency
+  rice_kg    price per kg dry rice (koji rice and kakemai)
+  water_l    price per litre of brewing water (moromi and dilution)
+  items      [{name, price}] per kg (amounts in g) or per L (amounts in ml),
+             matched by name to the additions of the plan and the dry yeast
+  fixed      [{name, cost}] per batch: disinfectant, filter paper, ...
+
+Defaults: the spreadsheet "Kostenkalkulation".
+"""
+
+from __future__ import annotations
+
+import copy
+import math
+
+DEFAULT_PRICES = {
+    "currency": "€",
+    "rice_kg": 4.78,
+    "water_l": 0.29,
+    "items": [
+        {"name": "Lactic acid 88 %", "price": 35.9},
+        {"name": "Epsom salt MgSO4·7H2O", "price": 55.0},
+        {"name": "Yeast nutrient", "price": 25.0},
+    ],
+    "fixed": [
+        {"name": "Disinfectant", "cost": 1.45},
+        {"name": "Filter paper (5×)", "cost": 0.40},
+    ],
+}
+
+
+def _num(v):
+    if v is None or v == "" or isinstance(v, bool):
+        return None
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return x if math.isfinite(x) and x >= 0 else None
+
+
+def _named(rows, key, n=60) -> list:
+    out, seen = [], set()
+    for r in rows if isinstance(rows, list) else []:
+        if not isinstance(r, dict):
+            continue
+        name = str(r.get("name") or "").strip()[:n]
+        if name and name not in seen:
+            seen.add(name)
+            out.append({"name": name, key: _num(r.get(key))})
+    return out
+
+
+def clean(d) -> dict:
+    """A type-clean price list; missing parts from the defaults."""
+    if not isinstance(d, dict):
+        return copy.deepcopy(DEFAULT_PRICES)
+    out = {"currency": str(d.get("currency") or DEFAULT_PRICES["currency"]).strip()[:5] or "€"}
+    for k in ("rice_kg", "water_l"):
+        out[k] = _num(d[k]) if k in d else DEFAULT_PRICES[k]
+    out["items"] = _named(d["items"], "price") if "items" in d else copy.deepcopy(DEFAULT_PRICES["items"])
+    out["fixed"] = _named(d["fixed"], "cost") if "fixed" in d else copy.deepcopy(DEFAULT_PRICES["fixed"])
+    return out
+
+
+def _per(unit: str) -> float:
+    """Amount units per price unit: g → kg, ml → L, anything else as is."""
+    return 1000.0 if unit in ("g", "ml") else 1.0
+
+
+def price_unit(unit: str) -> str:
+    return {"g": "kg", "ml": "L"}.get(unit, unit or "unit")
+
+
+def summary(prices: dict, rice_g: float, water_ml: float, extras: list[dict],
+            dilution_l: float | None = None, genshu_l: float | None = None,
+            final_l: float | None = None) -> dict:
+    """Cost lines, total and price per litre.
+
+    extras: [{name, amount, unit}] (summed by name here); dilution_l: water
+    added (or to add) after pressing, counted for the diluted sake only.
+    """
+    p = prices
+    lines = [{"name": "Rice (dry)", "amount": rice_g, "unit": "g", "price": p["rice_kg"], "price_unit": "kg",
+              "key": "rice_kg"},
+             {"name": "Water", "amount": water_ml, "unit": "ml", "price": p["water_l"], "price_unit": "L",
+              "key": "water_l"}]
+    summed = {}
+    for x in extras:
+        if x.get("amount") is None:
+            continue
+        k = (x["name"], x.get("unit") or "g")
+        summed[k] = summed.get(k, 0.0) + x["amount"]
+    items = {i["name"]: i["price"] for i in p["items"]}
+    for (name, unit), amount in summed.items():
+        lines.append({"name": name, "amount": amount, "unit": unit, "price": items.get(name),
+                      "price_unit": price_unit(unit), "key": "item"})
+    for f in p["fixed"]:
+        lines.append({"name": f["name"], "amount": None, "unit": "", "price": f["cost"], "price_unit": "batch",
+                      "key": "fixed"})
+    for ln in lines:
+        if ln["price"] is None:
+            ln["cost"] = None
+        elif ln["amount"] is None:
+            ln["cost"] = ln["price"]
+        else:
+            ln["cost"] = ln["amount"] / _per(ln["unit"]) * ln["price"]
+    total = sum(ln["cost"] for ln in lines if ln["cost"] is not None)
+    for ln in lines:
+        ln["share_pct"] = None if ln["cost"] is None or not total else 100 * ln["cost"] / total
+    dil_cost = (dilution_l or 0) * (p["water_l"] or 0)
+    return {
+        "currency": p["currency"], "lines": lines, "total": total,
+        "missing": [ln["name"] for ln in lines if ln["price"] is None],
+        "dilution_cost": dil_cost,
+        "per_l_genshu": total / genshu_l if genshu_l else None,
+        "per_l_bottled": (total + dil_cost) / final_l if final_l else None,
+    }

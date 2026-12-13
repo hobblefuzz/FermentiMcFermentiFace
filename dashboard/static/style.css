@@ -251,9 +251,6 @@ h3.subhead { font-size:.78rem; text-transform:uppercase; letter-spacing:.04em; c
 .exrow input[type=number] { width:64px; background:#0f1216; border:1px solid var(--line); color:var(--fg);
   border-radius:6px; padding:.3rem; }
 .mgroup input.txt { background:#0f1216; min-width:0; }
-.yodan { margin-top:.9rem; font-size:.85rem; color:var(--dim); display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; }
-.yodan b { color:var(--fg); }
-.yodan input { width:64px; background:#0c0f13; border:1px solid var(--line); color:var(--fg); border-radius:6px; padding:.25rem; }
 table.mtable tfoot th { color:var(--fg); }
 button.x.log { color:var(--accent); }
 
@@ -357,4 +354,14 @@ table.sched td.temp { min-width:84px; max-width:120px; white-space:normal; text-
   table.sched th:nth-child(5), table.sched td:nth-child(5) { display:none; }   /* anchor: in the chips above */
   table.sched td.task { min-width:170px; }
   table.sched td.nm { white-space:normal; min-width:72px; }
+}
+tr.dimrow td { color:var(--dim); }
+table.costs td, table.ytable td { white-space:nowrap; }
+table.ptable.prices { width:auto; }
+table.ptable.prices input.pname { width:280px; max-width:60vw; }
+table.ptable.prices { width:auto; }
+table.ptable.prices input.pname { width:280px; max-width:60vw; }
+@media (max-width:600px) {
+  table.costs th:nth-child(5), table.costs td:nth-child(5) { display:none; }   /* share */
+  table.costs td { white-space:normal; }
 }

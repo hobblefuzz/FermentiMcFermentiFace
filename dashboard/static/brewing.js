@@ -149,16 +149,18 @@
 
         <section class="card">
           <div class="card-head"><div class="htitle"><h2>Targets &amp; analysis</h2>
-            <span class="help" data-tip="Used by the measurements and forecasts of a batch. Bound water: water taken up by the rice when soaking and steaming, in % of the dry rice — enters the dissolution value. Rice gains: expected weight over the dry input after each step; rice lots are compared against them (a batch has them in its rice lots card). Warning limits for the measurements are set per batch.">?</span></div></div>
+            <span class="help" data-tip="Used by the measurements and forecasts of a batch. Bound water: water taken up by the rice when soaking and steaming, in % of the dry rice — enters the dissolution value. Expected yield: genshu in % of water + koji × 1.2 + kakemai × 1.4 (litres, as the spreadsheet); a pressed batch shows its real value to set this. Bottling ABV: what the genshu is diluted to. Rice gains: expected weight over the dry input after each step; rice lots are compared against them (a batch has them in its rice lots card). Warning limits for the measurements are set per batch.">?</span></div></div>
           <div class="mgroups">
             <div class="mgroup"><h3>Targets</h3>
               <label>Target SMV (+ dry, − sweet)${numIn("targets.smv", p.targets.smv, "0.5")}</label>
               <label>Target ABV [%]${numIn("targets.abv", p.targets.abv, "0.5")}</label>
               <div class="sub">Target Baumé: <b data-out="target_be"></b></div>
             </div>
-            <div class="mgroup"><h3>Schedule</h3>
+            <div class="mgroup"><h3>Pressing</h3>
               <label>Pressing [days after ${esc(p.tome_stage || "Tomezoe")}]${numIn("schedule.press_after_tome", p.schedule.press_after_tome, "1")}</label>
-              <div class="sub">Pressing on day <b data-out="press_day"></b> (plan). Once the forecast knows when the target is reached, that date is used.</div>
+              <label>Expected yield [%]${numIn("yield.pct", p.yield.pct, "1")}</label>
+              <label>Bottling ABV [%]${numIn("yield.bottling_abv", p.yield.bottling_abv, "0.5")}</label>
+              <div class="sub">Pressing on day <b data-out="press_day"></b> (plan); the forecast's date is shown next to it. Expected genshu <b data-out="genshu"></b>.</div>
             </div>
             <div class="mgroup"><h3>Analysis</h3>
               <label>Bound water [% of dry rice]${numIn("analysis.bound_water_pct", p.analysis.bound_water_pct, "1")}</label>
@@ -285,6 +287,8 @@
       out("yeast", grams(am.yeast.dry_g) + " g");
       out("target_be", fx(am.target_baume, 2) + " Bé");
       out("press_day", am.press_day == null ? "–" : fx(am.press_day, 0));
+      const base = (am.water_ml + am.koji_g * 1.2 + am.kakemai_g * 1.4) / 1000;   // sake/pressing.py
+      out("genshu", `${fx(base * p.yield.pct / 100, 2)} L`);
     }
 
     render();
@@ -384,7 +388,7 @@
         const label = started ? when(a.ts) : `day ${fx(a.day, 0)}`;
         const can = started && a.source !== "logged";
         const fc = a.name === "press" ? pressForecast() : null;
-        return `<span class="anc src-${a.source}${can ? " can" : ""}" data-a="${esc(a.name)}" title="${a.source === "logged" ? "logged as an addition"
+        return `<span class="anc src-${a.source}${can ? " can" : ""}" data-a="${esc(a.name)}" title="${a.source === "logged" ? (a.name === "press" ? "pressing logged" : "logged as an addition")
           : a.source === "moved" ? "moved by hand — click to change" : a.source === "shifted" ? "follows an earlier delay — click to move" : "as planned — click to move"}">
           <b>${esc(ALBL(a.name))}</b> ${label}<small>${SRC[a.source]}${shift}</small>${fc ? `<small class="fc">· forecast ${when(fc)}</small>` : ""}</span>`;
       }).join("");
@@ -582,7 +586,7 @@
       </section>
       ${started ? `<div id="bAnalysis"></div>
       <details class="plandetails"><summary>Plan · frozen at the start</summary><div id="bEditor"></div></details>`
-      : '<div id="bEditor"></div><div id="bLots"></div><div id="bKoji"></div><div id="bSched"></div>'}`;
+      : '<div id="bEditor"></div><div id="bLots"></div><div id="bKoji"></div><div id="bSched"></div><div id="bCosts"></div>'}`;
     const ed = planEditor($("bEditor"), b.plan, b.amounts, { readonly: !planned, batch: true, onChange: () => setDirty(true) });
     const av = started ? analysisView($("bAnalysis"), b) : null;
     ["bName", "bTracker", "bBrixOff", "bAbvOff"].forEach(k => $(k) && $(k).addEventListener("input", () => setDirty(true)));
@@ -593,8 +597,9 @@
       b = await api("PUT", "/api/batches/" + id, body);
       setDirty(false);
     };
+    let refreshCosts = null;                         // planned: the costs card follows the saved plan
     $("bSave").onclick = async () => {
-      try { await save(); flash($("bSave")); if (av) await av.load(); } catch (e) { fail(e); }
+      try { await save(); flash($("bSave")); if (av) await av.load(); if (refreshCosts) await refreshCosts(); } catch (e) { fail(e); }
     };
     if (!started) (async () => {                       // koji is often made before day 0
       const [ins, lots0] = await Promise.all([api("GET", "/api/brewing/instruments"), api("GET", `/api/batches/${id}/lots`)]);
@@ -603,7 +608,10 @@
       const lc = lotsCard($("bLots"), b, ins, () => lots, async () => {
         lots = await api("GET", `/api/batches/${id}/lots`); lc.render(); await kc.load(); });
       lc.render();
-      await Promise.all([kc.load(), scheduleCard($("bSched"), b).load()]);
+      let prod = null;
+      const cc = costsCard($("bCosts"), b, () => prod, async () => { await refreshCosts(); });
+      refreshCosts = async () => { prod = await api("GET", `/api/batches/${id}/yield`); cc.render(); };
+      await Promise.all([kc.load(), scheduleCard($("bSched"), b).load(), refreshCosts()]);
     })().catch(fail);
     if (planned) {
       $("bStart").onclick = () => { $("bStartForm").hidden = false; };
@@ -721,8 +729,10 @@
           <div class="${h ? "val2" : "val"}">${days(s0)} <small>since ${esc(A.stages[0] ? A.stages[0].name : "start")}</small></div></div>`);
       }
       tiles.push(tile("Target", `Bé ${fx(f.target_be, 2)}`, `SMV ${signed(-10 * f.target_be, 1)} · ABV ${fx(f.target_abv, 1)} %`));
-      const dc = f.decay, ab = f.ab;
-      if (dc && dc.end_day) {
+      const dc = f.decay, ab = f.ab, pr = A.yield.pressed;
+      if (pr) {
+        tiles.push(tile("Pressed", fmtWhen(pr.ts), `day ${fx((pr.ts - s0) / 86400, 1)} · ${fx(pr.volume_l, 2)} L`));
+      } else if (dc && dc.end_day) {
         const e = dc.end_day;
         tiles.push(tile("Target reached", fmtWhen(s0 + e.value * 86400), pmDays(e)));
       } else if (dc) {
@@ -850,6 +860,7 @@
             <span class="help" data-tip="${esc(forecastHelp())}">?</span></div></div>
           ${forecastHtml()}
         </section>
+        <div id="yieldBox"></div>
         <section class="card" id="measCard">
           <div class="card-head"><h2>Measurements</h2>
             <div class="headbtns">${colPicker()}<button id="mAdd" class="go">+ Measurement</button><button id="nAdd">+ Note</button></div></div>
@@ -861,8 +872,11 @@
           <div class="chartgrid">${[["cAB", "A/B line · Baumé over ABV"], ["cBMD", "BMD · Baumé × moromi day"],
             ["cDis", "Dissolution · per kg rice"], ["cMol", "Molality (estimate)"]].map(([id, t]) =>
             `<div><div class="ctitle">${t}</div><div class="chart-wrap"><canvas id="${id}"></canvas><div class="tip" id="${id}T" hidden></div></div></div>`).join("")}
-          </div></section>` : ""}`;
+          </div></section>` : ""}
+        <div id="costBox"></div>`;
       ac = additionsCard($("addBox"), b, A, load);
+      yieldCard($("yieldBox"), b, A, load);
+      costsCard($("costBox"), b, () => A, load);
       scheduleCard($("schedBox"), b, () => A.forecast.press).load().catch(fail);
       lotsCard($("lotBox"), b, ins, () => A.lots, load).render();
       kojiCard($("kojiBox"), b, () => A.lots, load).load().catch(fail);
@@ -966,7 +980,8 @@
         ? { x: logged.get(st.name), label: st.name, color: "rgba(230,233,238,.5)", dash: [1, 0] }
         : { x: st.day, label: st.name + " (plan)" });
       A.plan_vs_actual.other.forEach(a => markers.push({ x: a.day, label: a.stage, color: "rgba(90,169,255,.75)", dash: [1, 0] }));
-      if (f.press.day != null) markers.push({ x: f.press.day, label: `pressing (${f.press.source})`, color: c.press });
+      if (f.press.day != null) markers.push({ x: f.press.day, label: f.press.source === "logged" ? "pressed" : `pressing (${f.press.source})`,
+        color: c.press, dash: f.press.source === "logged" ? [1, 0] : undefined });
       if (now != null) markers.push({ x: now, label: "now", color: "rgba(230,233,238,.6)", dash: [1, 0] });
       const hover = rows.map(r => ({ x: r.day, html: tipHtml(r), prio: true }));
       const step = Math.max(1, Math.floor(temps.length / 400));
@@ -1584,7 +1599,6 @@
       : `${fx(act, d)} <span class="dim">/ ${fx(plan, d)}${plan != null && Math.abs(act - plan) >= 0.5 ? ` (${signed(act - plan, d)})` : ""}</span>`;
 
     function render() {
-      const y = A.yodan;
       box.innerHTML = `
         <section class="card">
           <div class="card-head"><div class="htitle"><h2>Stages &amp; additions</h2>
@@ -1614,26 +1628,12 @@
           </table></div>
           ${A.minerals.length ? `<p class="hint">Per litre of the water added: ${A.minerals.map(m =>
             `${esc(m.name)} <b>${m.actual_per_l == null ? "–" : fx(m.actual_per_l, 3)}</b> ${esc(m.unit)}/L (plan ${fx(m.planned_per_l, 3)})`).join(" · ")}</p>` : ""}
-          <div class="yodan">
-            <b>Yodan</b> · moromi <input type="number" step="0.1" id="yVol" value="${y.volume_l == null ? "" : y.volume_l.toFixed(2)}"> L
-            at <input type="number" step="0.1" id="yNow" value="${y.abv_now ?? ""}"> % ABV → target
-            <input type="number" step="0.1" id="yTgt" value="${y.abv_target ?? ""}"> % : <span id="yOut"></span>
-            <span class="help" data-tip="Water that brings the moromi from its ABV to the target ABV. Volume: water + koji × 1.2 + kakemai × 1.4 (litres per kg), from the logged additions or the plan. ABV: the last valid measurement.">?</span>
-          </div>
         </section>`;
       $("aAdd").onclick = () => open({ stage: null });
       box.querySelectorAll("tr[data-stage], tr[data-add]").forEach(tr => tr.onclick = () => {
         if (tr.dataset.add) open(A.additions.find(a => a.id === +tr.dataset.add));
         else open({ stage: tr.dataset.stage });
       });
-      const yo = () => {
-        const out = $("yOut");
-        api("POST", "/api/sake/yodan", { volume_l: $("yVol").value, abv_now: $("yNow").value, abv_target: $("yTgt").value })
-          .then(r => { out.innerHTML = r.water_l == null ? "–" : r.water_l > 0 ? `<b>${fx(r.water_l * 1000, 0)} ml</b> water` : "no water needed"; })
-          .catch(() => { out.textContent = "–"; });
-      };
-      ["yVol", "yNow", "yTgt"].forEach(id => $(id).oninput = () => { clearTimeout(window._yT); window._yT = setTimeout(yo, 250); });
-      yo();
       if (form) open(form.a, true);
     }
 
@@ -1755,10 +1755,229 @@
     return { open: st => open({ stage: st ?? null }) };
   }
 
+  // ───────────────────────────────────────── pressing, yield, dilution (sake/pressing.py)
+  const LTR = v => v == null ? "–" : `${fx(v, 2)} L`;
+  const YIELD_HELP = "Expected genshu: the plan's yield % of water + koji × 1.2 + kakemai × 1.4 in litres (the spreadsheet's reference volume), "
+    + "amounts as logged, else the plan. Its ABV: the A/B line at the target Baumé, else the target ABV of the plan. "
+    + "Log the pressed sake with its volume and ABV; several entries add up (e.g. free run and pressed), the ABV is averaged by volume. "
+    + "The yield then shows against the plan, so you can adjust the template. "
+    + "Dilution: water that brings the genshu to the bottling ABV; log it when added. Fermentation warnings end with pressing.";
+
+  function yieldCard(box, b, A, reload) {
+    let form = null;
+    const Y = A.yield, P = Y.pressed, D = Y.dilution, E = Y.expected;
+    const lastAbv = (() => { const r = [...A.rows].reverse().find(x => !x.excluded && x.abv != null); return r ? r.abv : null; })();
+    const tile = (lbl, val, sub) => `<div class="stat"><div class="lbl">${lbl}</div><div class="val">${val}</div><div class="sub">${sub}</div></div>`;
+
+    function tiles() {
+      const t = [];
+      if (!P) {
+        t.push(tile("Genshu · expected", LTR(E.volume_l), `${fx(Y.yield_pct_plan, 0)} % of ${LTR(Y.base_l)}`));
+        t.push(tile("ABV at pressing", E.abv == null ? "–" : `${fx(E.abv, 1)} %`,
+          E.abv_source === "forecast" ? "forecast (A/B line)" : "target ABV of the plan"));
+        t.push(tile(`Water to ${fx(Y.bottling_abv, 1)} %`, LTR(E.water_l), E.final_l == null ? "" : `→ ${LTR(E.final_l)} diluted`));
+      } else {
+        t.push(tile("Genshu", LTR(P.volume_l), `${fx(P.yield_pct, 0)} % yield (plan ${fx(Y.yield_pct_plan, 0)} %)`
+          + (P.l_per_kg_rice != null ? ` · ${fx(P.l_per_kg_rice, 2)} L per kg rice` : "")));
+        t.push(tile("ABV", P.abv == null ? "–" : `${fx(P.abv, 1)} %`, P.abv_source === "measured" ? "measured at pressing"
+          : P.abv_source ? "last measurement (none entered at pressing)" : "enter it with the pressing"));
+        if (P.kasu_g != null) t.push(tile("Sake kasu", `${fx(P.kasu_g / 1000, 2)} kg`, P.kasu_pct != null ? `${fx(P.kasu_pct, 0)} % of the rice` : ""));
+        const tgt = `${fx(D.target_abv, 1)} %`;
+        if (D.added_l > 0) t.push(tile(`Diluted to ${tgt}`, LTR(D.final_l), `${LTR(D.added_l)} water added`
+          + (D.final_abv != null ? ` · ${fx(D.final_abv, 1)} % ${D.final_abv_source}` : "")
+          + (D.open_l > 0.02 ? ` · ${LTR(D.open_l)} still to add` : "")));
+        else t.push(tile(`Water to ${tgt}`, LTR(D.water_l), D.water_l == null ? "needs the ABV" : `→ ${LTR(P.volume_l + D.water_l)} diluted`));
+      }
+      return `<div class="stats">${t.join("")}</div>`;
+    }
+
+    function table() {
+      if (!Y.events.length) return "";
+      return `<div class="tablewrap"><table class="list mtable ytable">
+        <thead><tr><th>Time</th><th>Logged</th><th>Amount</th><th>ABV [%]</th><th>Kasu [g]</th><th>Note</th></tr></thead>
+        <tbody>${Y.events.map(e => { const d = e.data || {}; const pr = e.kind === "press";
+          return `<tr data-ev="${e.id}"><td>${fmtDate(e.ts)}</td>
+            <td class="nm">${pr ? "Pressing" : `Dilution${d.target_abv ? ` to ${fx(d.target_abv, 1)} %` : ""}`}</td>
+            <td>${pr ? LTR(d.volume_l) : `${fx(d.water_ml, 0)} ml water`}</td><td>${fx(d.abv, 1)}</td>
+            <td>${pr ? fx(d.kasu_g, 0) : ""}</td><td class="nm">${esc(e.note || "")}</td></tr>`; }).join("")}</tbody></table></div>`;
+    }
+
+    function render() {
+      box.innerHTML = `<section class="card">
+        <div class="card-head"><div class="htitle"><h2>Pressing &amp; yield</h2><span class="help" data-tip="${esc(YIELD_HELP)}">?</span></div>
+          <div class="headbtns"><button id="yPress">+ Pressing</button>${P ? '<button id="yDil">+ Dilution</button>' : ""}</div></div>
+        <div id="yForm"></div>
+        ${tiles()}
+        ${table()}
+      </section>`;
+      $("yPress").onclick = () => open({ kind: "press" });
+      if ($("yDil")) $("yDil").onclick = () => open({ kind: "dilution" });
+      box.querySelectorAll("tr[data-ev]").forEach(tr => tr.onclick = () => open(Y.events.find(e => e.id === +tr.dataset.ev)));
+      if (form) open(form.ev, true);
+    }
+
+    function open(ev, keep) {
+      form = { ev };
+      const fb = $("yForm"), isNew = ev.id == null, press = ev.kind === "press";
+      const v = x => x == null ? "" : x;
+      const x = isNew ? (press ? {} : { water_ml: D && D.open_l ? Math.round(D.open_l * 1000) : null,
+                                       target_abv: D ? D.target_abv : Y.bottling_abv }) : ev.data || {};
+      fb.innerHTML = `<div class="mform"><div class="mgroups"><div class="mgroup">
+          <h3>${press ? "Pressing" : "Dilution"}</h3>
+          <label>Date &amp; time<input type="datetime-local" id="yTs" value="${localInput(ev.ts || Date.now() / 1000)}"></label>
+          ${press ? `<label>Pressed sake [L]<input type="number" step="0.01" id="yVol" value="${v(x.volume_l)}"></label>
+            <label>ABV [%]<input type="number" step="0.1" id="yAbv" value="${v(x.abv)}"></label>
+            <label>Sake kasu [g]<input type="number" step="1" id="yKasu" value="${v(x.kasu_g)}"></label>
+            <div class="sub">${lastAbv != null ? `Last measured ABV ${fx(lastAbv, 1)} %. ` : ""}Several pressings add up.</div>`
+          : `<label>Water added [ml]<input type="number" step="1" id="yWater" value="${v(x.water_ml)}"></label>
+            <label>Bottling ABV [%]<input type="number" step="0.1" id="yTgt" value="${v(x.target_abv)}"></label>
+            <label>ABV measured afterwards [%]<input type="number" step="0.1" id="yAbv" value="${v(x.abv)}"></label>
+            <div class="sub" id="yCalc"></div>`}
+        </div></div>
+        <label class="notes">Note<textarea id="yNote" rows="2">${esc(ev.note || "")}</textarea></label>
+        <div class="btns"><button id="ySave" class="go">Save</button><button id="yCancel">Cancel</button>
+          ${isNew ? "" : '<button id="yDel" class="stop">Delete</button>'}</div></div>`;
+      const calc = () => {                              // water for the whole genshu to the chosen ABV
+        if (press || !$("yCalc")) return;
+        const t = +$("yTgt").value;
+        $("yCalc").innerHTML = P && P.abv != null && t > 0
+          ? `${fx(P.volume_l, 2)} L at ${fx(P.abv, 1)} % → ${fx(t, 1)} %: <b>${fx(Math.max(0, P.volume_l * (P.abv / t - 1)) * 1000, 0)} ml</b> water in total` : "";
+      };
+      fb.querySelectorAll("input, textarea").forEach(el => el.addEventListener("input", () => { setDirty(true); calc(); }));
+      calc();
+      const close = () => { form = null; fb.innerHTML = ""; setDirty(false); };
+      $("yCancel").onclick = close;
+      $("ySave").onclick = async () => {
+        const ts = new Date($("yTs").value).getTime() / 1000;
+        if (isNaN(ts)) { alert("Pick a date and time."); return; }
+        const data = press ? { volume_l: $("yVol").value, abv: $("yAbv").value, kasu_g: $("yKasu").value }
+          : { water_ml: $("yWater").value, target_abv: $("yTgt").value, abv: $("yAbv").value };
+        const body = { ts, kind: ev.kind, data, note: $("yNote").value };
+        try {
+          if (isNew) await api("POST", `/api/batches/${b.id}/events`, body);
+          else await api("PUT", `/api/batches/${b.id}/events/${ev.id}`, body);
+          close(); await reload();
+        } catch (e) { fail(e); }
+      };
+      if ($("yDel")) $("yDel").onclick = async () => {
+        if (!confirm(`Delete this ${press ? "pressing" : "dilution"}?`)) return;
+        try { await api("DELETE", `/api/batches/${b.id}/events/${ev.id}`); close(); await reload(); } catch (e) { fail(e); }
+      };
+      if (!keep) fb.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    render();
+  }
+
+  // ───────────────────────────────────────── costs (sake/costs.py)
+  const amountText = (v, unit) => v == null ? "" : unit === "g" ? (v >= 1000 ? `${fx(v / 1000, 2)} kg` : `${fx(v, v < 10 ? 2 : 0)} g`)
+    : unit === "ml" ? (v >= 1000 ? `${fx(v / 1000, 2)} L` : `${fx(v, 0)} ml`) : `${fx(v, 2)} ${esc(unit)}`;
+
+  // editable price list (a batch's own copy or the list for new batches); edits P in place
+  function pricesEditor(el, P, onChange, names) {
+    const dl = "pl" + Math.random().toString(36).slice(2, 8);
+    const num = x => x == null ? "" : x;
+    function render() {
+      el.innerHTML = `
+        <div class="mgroups"><div class="mgroup"><h3>Basics</h3>
+          <label>Currency<input class="txt" data-p="currency" value="${esc(P.currency)}"></label>
+          <label>Rice, dry [per kg]<input type="number" step="0.01" data-p="rice_kg" value="${num(P.rice_kg)}"></label>
+          <label>Water [per L]<input type="number" step="0.01" data-p="water_l" value="${num(P.water_l)}"></label>
+        </div></div>
+        <h3 class="subhead">Additions · price per kg (amounts in g) or per L (in ml), matched by name</h3>
+        <div class="tablewrap"><table class="ptable prices"><thead><tr><th>Name</th><th>Price</th><th></th></tr></thead>
+          <tbody>${P.items.map((x, i) => `<tr><td><input class="nm wide pname" list="${dl}" data-pi="${i}.name" value="${esc(x.name)}"></td>
+            <td><input type="number" step="0.01" data-pi="${i}.price" value="${num(x.price)}" style="width:90px"></td>
+            <td><button class="x" data-pidel="${i}" title="Remove">✕</button></td></tr>`).join("")
+            || '<tr><td colspan="3" class="hint">None yet.</td></tr>'}</tbody></table></div>
+        <datalist id="${dl}">${(names || []).map(n => `<option value="${esc(n)}">`).join("")}</datalist>
+        <div class="btns"><button data-piadd>+ Addition</button></div>
+        <h3 class="subhead">Per batch · disinfectant, filter paper, …</h3>
+        <div class="tablewrap"><table class="ptable prices"><thead><tr><th>Name</th><th>Cost</th><th></th></tr></thead>
+          <tbody>${P.fixed.map((x, i) => `<tr><td><input class="nm wide pname" data-pf="${i}.name" value="${esc(x.name)}"></td>
+            <td><input type="number" step="0.01" data-pf="${i}.cost" value="${num(x.cost)}" style="width:90px"></td>
+            <td><button class="x" data-pfdel="${i}" title="Remove">✕</button></td></tr>`).join("")
+            || '<tr><td colspan="3" class="hint">None yet.</td></tr>'}</tbody></table></div>
+        <div class="btns"><button data-pfadd>+ Item</button></div>`;
+      const val = (inp, key) => key === "name" || key === "currency" ? inp.value : (inp.value === "" ? null : +inp.value);
+      el.querySelectorAll("[data-p]").forEach(i => i.oninput = () => { P[i.dataset.p] = val(i, i.dataset.p); onChange(); });
+      [["pi", "items"], ["pf", "fixed"]].forEach(([k, list]) => {
+        el.querySelectorAll(`[data-${k}]`).forEach(i => i.oninput = () => {
+          const [n, key] = i.dataset[k].split("."); P[list][+n][key] = val(i, key); onChange(); });
+        el.querySelectorAll(`[data-${k}del]`).forEach(bt => bt.onclick = () => { P[list].splice(+bt.dataset[k + "del"], 1); onChange(); render(); });
+      });
+      el.querySelector("[data-piadd]").onclick = () => { P.items.push({ name: "", price: null }); onChange(); render(); };
+      el.querySelector("[data-pfadd]").onclick = () => { P.fixed.push({ name: "", cost: null }); onChange(); render(); };
+    }
+    render();
+  }
+
+  // getData(): {yield, costs} (analysis or /yield); reload(): fetch again and re-render
+  function costsCard(box, b, getData, reload) {
+    let edit = null;                                   // working copy of the batch's prices
+    function render() {
+      const data = getData();
+      if (!data) return;
+      const c = data.costs, y = data.yield, cur = esc(c.currency);
+      const money = v => v == null ? "–" : `${fx(v, 2)} ${cur}`;
+      const bott = y.dilution ? y.dilution.target_abv : y.bottling_abv, basis = c.volume_basis;
+      const tile = (lbl, val, sub) => `<div class="stat"><div class="lbl">${lbl}</div><div class="val">${val}</div><div class="sub">${sub}</div></div>`;
+      const src = c.amounts_source === "plan" ? "from the plan" : c.amounts_source === "logged" ? "as logged" : "as logged, else the plan";
+      const rice = c.rice_lots.length ? `rice: dry input of the ${c.rice_lots.join(" and ")} lots` : "";
+      box.innerHTML = `<section class="card">
+        <div class="card-head"><div class="htitle"><h2>Costs</h2>
+          <span class="help" data-tip="Ingredients × prices, plus the per-batch items. Per litre: the genshu, and the sake diluted to the bottling ABV (its water counted too) — expected until pressing is logged. Each batch keeps its own prices, copied from the price list under Instruments when the batch is created.">?</span></div></div>
+        <div class="stats">
+          ${tile("Total", money(c.total), c.missing.length ? `<span class="warnc">${c.missing.length} without a price</span>` : `${c.lines.length} items`)}
+          ${tile("Per litre genshu", money(c.per_l_genshu), `${LTR(c.genshu_l)} ${basis}`)}
+          ${tile(`Per litre at ${fx(bott, 1)} %`, money(c.per_l_bottled), `${LTR(c.final_l)} ${basis}`)}
+        </div>
+        <div class="tablewrap"><table class="list mtable costs">
+          <thead><tr><th>Item</th><th>Amount</th><th>Price</th><th>Cost [${cur}]</th><th>Share [%]</th></tr></thead>
+          <tbody>${c.lines.map(l => `<tr><td class="nm">${esc(l.name)}</td><td>${amountText(l.amount, l.unit)}</td>
+            <td>${l.price == null ? '<span class="warnc">no price</span>' : `${fx(l.price, 2)} ${cur}/${esc(l.price_unit)}`}</td>
+            <td>${fx(l.cost, 2)}</td><td>${fx(l.share_pct, 0)}</td></tr>`).join("")}
+            ${c.dilution_l ? `<tr class="dimrow"><td class="nm">Water for the dilution</td><td>${amountText(c.dilution_l * 1000, "ml")}</td>
+              <td></td><td>${fx(c.dilution_cost, 2)}</td><td></td></tr>` : ""}</tbody>
+          <tfoot><tr><th class="nm">Total</th><th></th><th></th><th>${fx(c.total, 2)}</th><th></th></tr></tfoot>
+        </table></div>
+        <p class="hint">Amounts ${src}${rice ? "; " + rice : ""}. Prices: ${c.prices_own ? "this batch's own" : "the current price list"}.
+          The water for the dilution only counts for the price per litre at ${fx(bott, 1)} %.</p>
+        <details class="bset" id="cpDet"${edit ? " open" : ""}><summary>Prices of this batch</summary>
+          <div id="cpEd"></div>
+          <div class="btns"><button id="cpSave" class="go">Save prices</button><button id="cpCopy">Copy the current price list</button></div>
+        </details>
+      </section>`;
+      const det = $("cpDet");
+      const mount = () => {
+        if (!edit) edit = structuredClone(c.prices);
+        pricesEditor($("cpEd"), edit, () => setDirty(true), c.lines.filter(l => l.key === "item").map(l => l.name));
+      };
+      if (edit) mount();
+      det.ontoggle = () => { if (det.open && !$("cpEd").children.length) mount(); };
+      const put = async prices => {
+        try {
+          const nb = await api("PUT", "/api/batches/" + b.id, { settings: { prices } });
+          b.settings = nb.settings; edit = null; setDirty(false); await reload();
+        } catch (e) { fail(e); }
+      };
+      $("cpSave").onclick = () => { if (!edit) mount(); put(edit); };
+      $("cpCopy").onclick = async () => {
+        if (!confirm("Replace this batch's prices with the current price list?")) return;
+        try { await put(await api("GET", "/api/brewing/prices")); } catch (e) { fail(e); }
+      };
+    }
+    render();
+    return { render };
+  }
+
   // ───────────────────────────────────────── instruments
   async function instrumentsView() {
     const vi = $("view-instruments");
-    const ins = await api("GET", "/api/brewing/instruments");
+    const [ins, prices, tpls] = await Promise.all([api("GET", "/api/brewing/instruments"), api("GET", "/api/brewing/prices"),
+      templatesCache.length ? templatesCache : loadTemplates()]);
+    const full = await Promise.all(tpls.map(t => api("GET", "/api/templates/" + t.id).catch(() => null)));
+    const addNames = [...new Set(full.filter(Boolean).flatMap(t => t.plan.additions.map(a => a.name)).concat(["Dry yeast"]))];
     const render = () => {
       vi.innerHTML = `
         <section class="card">
@@ -1793,7 +2012,18 @@
               || '<tr><td colspan="3" class="hint">No tares yet: cloth, bowl, baskets, steamer insert, …</td></tr>'}</tbody>
           </table></div>
           <div class="btns"><button id="iTAdd">+ Tare</button><button id="iSave" class="go">Save</button></div>
+        </section>
+        <section class="card">
+          <div class="card-head"><div class="htitle"><h2>Prices</h2>
+            <span class="help" data-tip="Copied into each new batch, where the costs card can change its copy or take this list again. Additions are matched by name: the additions of the plan and the dry yeast.">?</span></div></div>
+          <div id="iPrices"></div>
+          <div class="btns"><button id="iPSave" class="go">Save prices</button></div>
         </section>`;
+      pricesEditor($("iPrices"), prices, () => setDirty(true), addNames);
+      $("iPSave").onclick = async () => {
+        try { Object.assign(prices, await api("PUT", "/api/brewing/prices", prices)); setDirty(false); render(); flash($("iPSave")); }
+        catch (e) { fail(e); }
+      };
       vi.querySelectorAll("[data-k]").forEach(el => el.oninput = () => { ins[el.dataset.k] = el.value; setDirty(true); });
       vi.querySelectorAll("[data-f]").forEach(el => el.oninput = () => {
         const [i, k] = el.dataset.f.split(".");

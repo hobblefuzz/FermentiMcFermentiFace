@@ -108,7 +108,7 @@ def anchors(plan: dict, logged: dict | None = None, moves: dict | None = None) -
     """[{name, plan_day, day, source}] for start, the stages and pressing.
 
     logged / moves: {anchor: day} — logged stages (first addition) and
-    anchors moved by hand. source: "logged", "moved", "shifted" (follows an
+    pressing, anchors moved by hand. source: "logged", "moved", "shifted" (follows an
     earlier delay) or "plan".
     """
     logged, moves = logged or {}, moves or {}
@@ -128,7 +128,9 @@ def anchors(plan: dict, logged: dict | None = None, moves: dict | None = None) -
     tome = next((a for a in out if a["name"] == plan.get("tome_stage")), None)
     after = plan["schedule"]["press_after_tome"]
     pd = (tome["plan_day"] + after) if tome else None
-    if ANCHOR_PRESS in moves:
+    if ANCHOR_PRESS in logged:
+        out.append({"name": ANCHOR_PRESS, "plan_day": pd, "day": logged[ANCHOR_PRESS], "source": "logged"})
+    elif ANCHOR_PRESS in moves:
         out.append({"name": ANCHOR_PRESS, "plan_day": pd, "day": moves[ANCHOR_PRESS], "source": "moved"})
     elif tome:
         out.append({"name": ANCHOR_PRESS, "plan_day": pd, "day": tome["day"] + after,
