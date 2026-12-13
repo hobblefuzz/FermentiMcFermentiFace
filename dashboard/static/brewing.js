@@ -385,7 +385,7 @@
       </section>
       ${started ? `<div id="bAnalysis"></div>
       <details class="plandetails"><summary>Plan · frozen at the start</summary><div id="bEditor"></div></details>`
-      : '<div id="bEditor"></div><div id="bLots"></div>'}`;
+      : '<div id="bEditor"></div><div id="bLots"></div><div id="bKoji"></div>'}`;
     const ed = planEditor($("bEditor"), b.plan, b.amounts, { readonly: !planned, batch: true, onChange: () => setDirty(true) });
     const av = started ? analysisView($("bAnalysis"), b) : null;
     ["bName", "bTracker", "bBrixOff", "bAbvOff"].forEach(k => $(k) && $(k).addEventListener("input", () => setDirty(true)));
@@ -402,8 +402,11 @@
     if (!started) (async () => {                       // koji is often made before day 0
       const [ins, lots0] = await Promise.all([api("GET", "/api/brewing/instruments"), api("GET", `/api/batches/${id}/lots`)]);
       let lots = lots0;
-      const lc = lotsCard($("bLots"), b, ins, () => lots, async () => { lots = await api("GET", `/api/batches/${id}/lots`); lc.render(); });
+      const kc = kojiCard($("bKoji"), b, () => lots);
+      const lc = lotsCard($("bLots"), b, ins, () => lots, async () => {
+        lots = await api("GET", `/api/batches/${id}/lots`); lc.render(); await kc.load(); });
       lc.render();
+      await kc.load();
     })().catch(fail);
     if (planned) {
       $("bStart").onclick = () => { $("bStartForm").hidden = false; };
@@ -636,6 +639,7 @@
       root.innerHTML = `
         <div class="problems"${A.warnings.length ? "" : " hidden"}>${A.warnings.map(w => "⚠ " + esc(w)).join("<br>")}</div>
         <div id="lotBox"></div>
+        <div id="kojiBox"></div>
         <div id="addBox"></div>
         <section class="card">
           <div class="card-head"><div class="htitle"><h2>Course</h2>
@@ -662,6 +666,7 @@
           </div></section>` : ""}`;
       ac = additionsCard($("addBox"), b, A, load);
       lotsCard($("lotBox"), b, ins, () => A.lots, load).render();
+      kojiCard($("kojiBox"), b, () => A.lots, load).load().catch(fail);
       $("mAdd").onclick = () => openForm(null);
       $("nAdd").onclick = () => openForm({ kind: "note" });
       wireTable();
@@ -949,7 +954,7 @@
     }
 
     // the lot as stored (the API adds net weights and the report)
-    const raw = x => ({ kind: x.kind, name: x.name, input_g: x.input_g, soak_h: x.soak_h, steam_min: x.steam_min,
+    const raw = x => ({ kind: x.kind, name: x.name, input_g: x.input_g, soak_h: x.soak_h, steam_min: x.steam_min, run: x.run,
       weights: Object.fromEntries(Object.entries(x.weights).map(([st, w]) =>
         [st, { gross_g: w.gross_g, tares: w.tares, ...(w.ts ? { ts: w.ts } : {}) }])) });
 
@@ -1139,7 +1144,7 @@
           weights[st] = { gross_g: +g.value, tares: readTares(fb, st),
                           ts: old && old.gross_g === +g.value && old.ts ? old.ts : Date.now() / 1000 };
         });
-        const d = { kind: kind(), name: $("lName").value, input_g: $("lInput").value === "" ? null : +$("lInput").value, weights };
+        const d = { kind: kind(), name: $("lName").value, input_g: $("lInput").value === "" ? null : +$("lInput").value, weights, run: x.run };
         readTime(fb, d);
         return d;
       };
@@ -1181,6 +1186,156 @@
     }
 
     return { render };
+  }
+
+  // ───────────────────────────────────────── koji runs
+  // A koji lot linked to its stretch of the fermenter log (sake/koji.py):
+  // chart of core / chamber / RH with the profile steps, key figures.
+  const kojiCharts = [];
+  window.addEventListener("resize", () => {
+    clearTimeout(window._kcT);
+    window._kcT = setTimeout(() => kojiCharts.forEach(c => document.body.contains(c.canvas) && c.chart.redraw()), 150);
+  });
+
+  function kojiCard(box, b, getLots, reloadAll) {
+    let K = null, pick = null;                       // pick: lot id whose run is being chosen
+    const when = ts => { const d = new Date(ts * 1000);
+      return `${WD[d.getDay()]} ${pad(d.getDate())}.${pad(d.getMonth() + 1)}., ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+    const span = r => `${when(r.t0)} → ${when(r.t1)} · ${fx((r.t1 - r.t0) / 3600, 1)} h`;
+    const runLbl = r => {
+      // first … last step; a run often begins with the last step of the previous profile run
+      const st = r.steps.map(x => x.name), last = st[st.length - 1];
+      const first = st.find(n => n !== last) || last;
+      const used = r.lots.length ? ` · used by ${r.lots.map(l => `${l.lot} (${l.batch})`).join(", ")}` : "";
+      return `${span(r)}${r.ongoing ? " · running" : ""}${st.length ? " · " + first + (first !== last ? " … " + last : "") : ""}${used}`;
+    };
+    const help = "Each koji lot can be linked to its run in the fermenter: a stretch of the fermenter log without a pause "
+      + "of more than 2 hours (logging runs while a profile runs). The chart shows core and chamber temperature, "
+      + "humidity and the heater, the dotted lines the profile steps. A run that is still going grows with the log.";
+
+    async function load() {
+      K = await api("GET", `/api/batches/${b.id}/koji`);
+      render();
+    }
+
+    async function setRun(lotId, run) {
+      const x = getLots().find(l => l.id === lotId);
+      if (!x) return;
+      const data = { kind: x.kind, name: x.name, input_g: x.input_g, soak_h: x.soak_h, steam_min: x.steam_min, run,
+        weights: Object.fromEntries(Object.entries(x.weights).map(([st, w]) =>
+          [st, { gross_g: w.gross_g, tares: w.tares, ...(w.ts ? { ts: w.ts } : {}) }])) };
+      try {
+        await api("PUT", `/api/batches/${b.id}/events/${lotId}`, { data });
+        pick = null;
+        if (reloadAll) await reloadAll(); else await load();
+      } catch (e) { fail(e); }
+    }
+
+    function chooser(k) {
+      const runs = [...K.runs].reverse();
+      if (!runs.length) return '<p class="hint">No fermenter runs in the log yet.</p>';
+      const sel = k.link ? k.link.t0 : k.suggest;
+      return `<div class="kpick" data-k="${k.id}">
+        <select class="kSel">${runs.map(r => `<option value="${r.t0}"${Math.abs(r.t0 - (sel || 0)) < 1 ? " selected" : ""}>${esc(runLbl(r))}</option>`).join("")}</select>
+        <button class="go kLink">Link</button>${k.link ? '<button class="kCancel">Cancel</button>' : ""}
+      </div>`;
+    }
+
+    const legend = () => {
+      const c = COL(), it = (color, label) => `<span class="lgi"><i style="--c:${color}"></i>${label}</span>`;
+      return it(c.t, "core") + it(c.be, "chamber") + it(c.abv, "humidity") + it(c.heat, "heater") + '<span class="lgi">┊ profile step</span>';
+    };
+
+    function runHtml(k) {
+      const r = k.run, st = r.stats, lot = getLots().find(l => l.id === k.id);
+      const dk = lot && lot.report && lot.report.dekoji;
+      const tile = (lbl, val, sub = "") => `<div class="stat"><div class="lbl">${lbl}</div><div class="val">${val}</div><div class="sub">${sub}</div></div>`;
+      return `<div class="stats fc">
+          ${tile("Duration", `${fx(st.hours, 1)} h`, r.ongoing ? "still running" : "")}
+          ${tile("Core max", st.core_max == null ? "–" : `${fx(st.core_max, 1)} °C`, st.core_max_h == null ? "" : `after ${fx(st.core_max_h, 1)} h`)}
+          ${tile("Core mean", st.core_mean == null ? "–" : `${fx(st.core_mean, 1)} °C`, st.chamber_mean == null ? "" : `chamber ${fx(st.chamber_mean, 1)} °C`)}
+          ${tile("Humidity", st.rh_mean == null ? "–" : `${fx(st.rh_mean, 0)} %`, "mean")}
+          ${tile("Heater on", st.heater_pct == null ? "–" : `${fx(st.heater_pct, 0)} %`, "of the time")}
+          ${dk ? tile("Dekoji gain", `${signed(dk.gain_pct, 1)} %`, `target ${signed(b.plan.rice.dekoji, 0)} %`) : ""}
+        </div>
+        ${r.series.length ? `<div class="chart-wrap"><canvas id="kc${k.id}"></canvas><div class="tip" id="kc${k.id}T" hidden></div></div>
+          <div class="legend">${legend()}</div>`
+          : '<p class="hint">No log values in this run.</p>'}`;
+    }
+
+    // mean per started hour, plotted at the middle of the hour
+    const hourly = pts => {
+      const m = new Map();
+      pts.forEach(([x, v]) => { if (v == null) return; const k = Math.floor(x), a = m.get(k) || [0, 0]; a[0] += v; a[1]++; m.set(k, a); });
+      return [...m].map(([k, [s, n]]) => [k + 0.5, s / n]);
+    };
+
+    function chart(k) {
+      const r = k.run, c = COL(), h = t => (t - r.t0) / 3600;
+      const pts = i => r.series.map(p => [h(p[0]), p[i]]);
+      const tR = miniChart.range(r.series.flatMap(p => [p[1], p[2]]), 0.1, 4) || [20, 45];
+      const xmax = Math.max(1, h(r.t1));
+      const panels = [{
+        weight: 3,
+        y: { min: tR[0], max: tR[1], fmt: v => v.toFixed(0), color: c.t, label: "Temperature [°C]" },
+        y2: { min: 0, max: 100, fmt: v => v.toFixed(0), color: c.abv, label: "Humidity [%]" },
+        layers: [
+          { type: "line", axis: "y2", pts: pts(3), color: c.abv, width: 1.2 },
+          { type: "line", pts: pts(2), color: c.be, width: 1.4 },
+          { type: "line", pts: pts(1), color: c.t, width: 1.8 },
+        ],
+      }, {
+        weight: 0.7, title: "Heater on [%] · per hour",
+        y: { min: 0, max: 100, fmt: v => v.toFixed(0), color: c.heat },
+        layers: [{ type: "bars", w: 0.85, pts: hourly(r.series.map(p => [h(p[0]), p[4]]))
+          .map(([x, v]) => [x, 100 * v, "rgba(255,179,71,.6)"]) }],
+      }];
+      const markers = r.steps.map(x => ({ x: h(x.ts), label: x.name }));
+      const step = Math.max(1, Math.floor(r.series.length / 300));
+      const hover = r.series.filter((p, i) => i % step === 0).map(p => ({ x: h(p[0]), html:
+        `<div class="t">${fmtDate(p[0])} · ${fx(h(p[0]), 1)} h</div>
+         <div class="trow"><span>Core</span><b class="core">${fx(p[1], 1)} °C</b></div>
+         <div class="trow"><span>Chamber</span><b class="cham">${fx(p[2], 1)} °C</b></div>
+         <div class="trow"><span>RH</span><b class="rh">${fx(p[3], 0)} %</b></div>
+         <div class="trow"><span>Heater</span><b>${fx(100 * (p[4] || 0), 0)} %</b></div>` }));
+      const canvas = $(`kc${k.id}`);
+      kojiCharts.push({ canvas, chart: miniChart(canvas, $(`kc${k.id}T`), {
+        height: 300, x: { min: 0, max: xmax, label: "Hours since the start of the run [h]" }, panels, markers, hover }) });
+    }
+
+    function render() {
+      const lots = K.lots;
+      if (!lots.length) { box.innerHTML = ""; return; }
+      box.innerHTML = `<section class="card">
+        <div class="card-head"><div class="htitle"><h2>Koji runs</h2><span class="help" data-tip="${esc(help)}">?</span></div></div>
+        ${lots.map(k => `<div class="krun">
+          <div class="khead"><b>${esc(k.name)}</b>
+            ${k.run ? `<span class="dim">${esc(span(k.run))}</span>
+              <span class="kbtns"><button class="kChange" data-k="${k.id}">Change</button><button class="kUnlink" data-k="${k.id}">Unlink</button></span>`
+              : `<span class="dim">no fermenter run linked${k.suggest ? " · suggestion below" : ""}</span>`}
+          </div>
+          ${!k.run || pick === k.id ? chooser(k) : ""}
+          ${k.run ? runHtml(k) : ""}
+        </div>`).join("")}
+      </section>`;
+      kojiCharts.length = 0;
+      lots.filter(k => k.run && k.run.series.length).forEach(chart);
+      box.querySelectorAll(".kpick").forEach(el => {
+        const id = +el.dataset.k;
+        el.querySelector(".kLink").onclick = () => {
+          const r = K.runs.find(x => Math.abs(x.t0 - +el.querySelector(".kSel").value) < 1);
+          if (r) setRun(id, { t0: r.t0, t1: r.ongoing ? null : r.t1 });
+        };
+        const cancel = el.querySelector(".kCancel");
+        if (cancel) cancel.onclick = () => { pick = null; render(); };
+      });
+      box.querySelectorAll(".kChange").forEach(bt => bt.onclick = () => { pick = +bt.dataset.k; render(); });
+      box.querySelectorAll(".kUnlink").forEach(bt => bt.onclick = () => {
+        if (confirm("Unlink this fermenter run from the lot? The log itself stays.")) setRun(+bt.dataset.k, null);
+      });
+    }
+
+    return { load };
   }
 
   // ───────────────────────────────────────── stages & additions (plan vs actual)

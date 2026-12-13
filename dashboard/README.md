@@ -82,6 +82,8 @@ the setpoints.
 | POST | `/api/batches/<id>/preview` | draft measurement → computed values |
 | GET | `/api/batches/<id>/lots` | rice lots with net weights and gains |
 | PUT | `/api/batches/<id>/rice` | rice guide values and gain targets (also after the start) |
+| GET | `/api/batches/<id>/koji` | koji lots with their fermenter run (chart data, key figures) and the detected runs |
+| GET | `/api/brewing/links` | which batch a tracker or a fermenter run belongs to |
 | POST | `/api/sake/rice` · `/api/sake/yodan` | draft rice lot → gains · ABV → Yodan water |
 | GET/PUT | `/api/brewing/instruments` | calibration defaults, pycnometer flasks, tares for weighing rice |
 

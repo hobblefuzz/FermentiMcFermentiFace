@@ -292,3 +292,17 @@ table.lots tr.qrow td { padding:.3rem 0 .6rem; text-align:left; background:trans
 .qbtns button { background:#222a33; color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:.4rem .8rem; cursor:pointer; }
 .qbtns button.go { background:var(--go); border-color:var(--go); color:#04140a; font-weight:600; }
 table.list tbody tr.qrow, table.list tbody tr.qrow:hover { background:transparent; cursor:default; }
+
+/* koji runs */
+.krun { border-top:1px solid var(--line); padding:.8rem 0 .4rem; }
+.krun:first-of-type { border-top:none; padding-top:0; }
+.khead { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem .9rem; margin-bottom:.6rem; }
+.khead .kbtns { margin-left:auto; display:flex; gap:.5rem; }
+.kpick { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; margin-bottom:.7rem; }
+.kpick select { flex:1 1 280px; min-width:0; background:#0f1216; color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:.4rem .5rem; }
+.khead button, .kpick button { background:#222a33; color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:.35rem .75rem; cursor:pointer; }
+.kpick button.go { background:var(--go); border-color:var(--go); color:#04140a; font-weight:600; }
+.krun .stats { margin-bottom:.7rem; }
+.devlinks { display:flex; flex-wrap:wrap; gap:.4rem; margin:-.3rem 0 .7rem; }
+.devlinks a { font-size:.8rem; color:var(--fg); background:#1d2a38; border:1px solid var(--line); border-radius:999px; padding:.15rem .6rem; text-decoration:none; }
+.devlinks a:hover { border-color:var(--accent); }

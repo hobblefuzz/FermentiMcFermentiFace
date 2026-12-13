@@ -138,6 +138,7 @@ async function pollLog() {
     lastRows = rows;
     lastEvents = events;
     drawChart(rows);
+    showLinks();
   } catch (e) { /* keep last frame */ }
 }
 
@@ -460,6 +461,7 @@ async function pollMoromi() {
     ]);
     mRows = rows;
     drawMoromi(rows);
+    showLinks();
     // USB nodes have no battery — drop the then-meaningless legend entry.
     const bl = document.querySelector(".legend label.lg.batt");
     if (bl) bl.hidden = !rows.some(r => r.batt != null);
@@ -511,6 +513,31 @@ async function pollMoromi() {
   } catch (e) {
     mLive.className = "stats off";
     mLive.innerHTML = '<div class="stat"><div class="val">offline</div></div>';
+  }
+}
+
+// ─────────────────────────────────────── links to the batches
+// Which batch the visible log belongs to: koji lots linked to a fermenter run,
+// batches taking their moromi temperature from a tracker (brewing.py /links).
+let links = null, linksAt = 0;
+async function showLinks() {
+  if (Date.now() - linksAt > 60000) {
+    try { links = await (await fetch("/api/brewing/links")).json(); linksAt = Date.now(); } catch (e) { /* keep last */ }
+  }
+  if (!links) return;
+  const now = Date.now() / 1000, esc = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+  const chips = (el, items) => {
+    el.hidden = !items.length;
+    el.innerHTML = items.map(([href, text]) => `<a href="${href}">🍶 ${esc(text)}</a>`).join("");
+  };
+  if (activeView === "fermenter") {
+    const since = now - rangeMin * 60;
+    chips($("fLinks"), links.koji.filter(k => k.t1 >= since && k.t0 <= now)
+      .map(k => [`#batches/${k.batch_id}`, `${k.batch} · ${k.lot}${k.ongoing ? "" : " (run ended)"}`]));
+  } else if (activeView === "tracker") {
+    const since = now - mRangeMin * 60;
+    chips($("mLinks"), (links.trackers[mDevice] || []).filter(x => x.t1 >= since && x.t0 <= now)
+      .map(x => [`#batches/${x.batch_id}`, `${x.batch} · ${x.status === "finished" ? "finished" : "day " + Math.floor((now - x.t0) / 86400)}`]));
   }
 }
 

@@ -389,5 +389,66 @@ class Api(unittest.TestCase):
         self.assertAlmostEqual(r.get_json()["amounts"]["water_ml"], 1300)
 
 
+
+
+class KojiRunTest(unittest.TestCase):
+    """Koji lots linked to stretches of the fermenter log (sake/koji.py)."""
+
+    H = 3600.0
+    RUNS = [{"t0": 1_000_000.0, "t1": 1_000_000.0 + 45 * 3600, "ongoing": False, "steps": []},
+            {"t0": 1_900_000.0, "t1": 1_900_000.0 + 50 * 3600, "ongoing": True, "steps": []}]
+
+    def test_link_resolve_suggest_stats(self):
+        from sake import koji as K
+        self.assertIsNone(K.link({"t0": "x"}))
+        self.assertEqual(K.link({"t0": 5, "t1": 3}), {"t0": 5.0, "t1": None})    # end before start: open
+        r0, r1 = self.RUNS
+        self.assertEqual(K.resolve({"t0": r1["t0"], "t1": None}, self.RUNS, 9e9), (r1["t0"], r1["t1"], True))
+        self.assertEqual(K.resolve({"t0": 5.0, "t1": 9.0}, self.RUNS, 9e9), (5.0, 9.0, False))
+        # a koji lot made 7 h before the run starts
+        self.assertIs(K.suggest(r0["t0"] - 7 * self.H, self.RUNS, set()), r0)
+        self.assertIsNone(K.suggest(r0["t0"] - 7 * self.H, self.RUNS, {r0["t0"]}))
+        self.assertIsNone(K.suggest(r0["t0"] - 5 * 86400, self.RUNS, set()))
+        series = [(r0["t0"] + i * self.H, 30 + i, 28.0, 90.0, 1.0 if i < 2 else 0.0) for i in range(4)]
+        st = K.stats(series, r0["t0"], r0["t1"])
+        self.assertEqual((st["hours"], st["core_max"], st["core_max_h"], st["heater_pct"], st["rh_mean"]),
+                         (45.0, 33, 3.0, 50.0, 90.0))
+
+    @unittest.skipIf(flask is None, "Flask not installed")
+    def test_koji_endpoint_and_links(self):
+        import brewing
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        r0 = self.RUNS[0]
+        series = [(r0["t0"] + i * self.H, 30.0 + i, 28.0, 88.0, 0.5) for i in range(46)]
+        brewing.init(tmp.name, runs=lambda: [dict(r) for r in self.RUNS],
+                     series=lambda t0, t1: ([p for p in series if t0 <= p[0] <= t1],
+                                            [{"ts": r0["t0"], "name": "Toko-momi"}]),
+                     temps=lambda dev, t0, t1: [], devices=lambda: ["moromi"])
+        app = flask.Flask(__name__)
+        app.register_blueprint(brewing.bp)
+        c = app.test_client()
+        bid = c.post("/api/batches", json={"name": "k", "template_id": 1}).get_json()["id"]
+        lot = {"kind": "koji", "name": "Koji 1", "input_g": 500, "weights": {}}
+        ev = c.post(f"/api/batches/{bid}/events", json={"ts": r0["t0"] - 7 * self.H, "kind": "rice", "data": lot}).get_json()
+        k = c.get(f"/api/batches/{bid}/koji").get_json()
+        self.assertEqual((len(k["runs"]), k["lots"][0]["suggest"], k["lots"][0]["run"]), (2, r0["t0"], None))
+        # link it: the run is kept with the lot, also through a later weighing
+        c.put(f"/api/batches/{bid}/events/{ev['id']}", json={"data": {**lot, "run": {"t0": r0["t0"], "t1": r0["t1"]}}})
+        k = c.get(f"/api/batches/{bid}/koji").get_json()
+        run = k["lots"][0]["run"]
+        self.assertEqual((run["stats"]["hours"], run["stats"]["core_max"], run["steps"][0]["name"]), (45.0, 75.0, "Toko-momi"))
+        self.assertEqual(k["runs"][0]["lots"][0]["lot"], "Koji 1")
+        self.assertIsNone(k["lots"][0]["suggest"])
+        # a kakemai lot does not keep a run
+        d = B.clean_data("rice", {**lot, "kind": "kakemai", "run": {"t0": 1}})
+        self.assertNotIn("run", d)
+        # reverse links: the run, and the tracker once the batch is started
+        c.post(f"/api/batches/{bid}/start", json={"ts": 2_000_000})
+        L = c.get("/api/brewing/links").get_json()
+        self.assertEqual((L["koji"][0]["batch"], L["koji"][0]["t1"]), ("k", r0["t1"]))
+        self.assertEqual(L["trackers"]["moromi"][0]["t0"], 2_000_000)
+
+
 if __name__ == "__main__":
     unittest.main()

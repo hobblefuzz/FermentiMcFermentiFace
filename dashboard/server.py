@@ -12,7 +12,8 @@ Endpoints:
   GET/POST /api/manual       get/set the manual setpoints
   GET/POST /api/profile      get/set the profile points
   POST /api/profile/start|stop
-  /api/templates, /api/batches, /api/sake/calc   recipes + batch log (see brewing.py)
+  /api/templates, /api/batches, /api/sake/calc   recipes + batch log (see brewing.py);
+                             koji runs = stretches of this log (_ferm_runs)
   GET  /                     live status page
 """
 
@@ -46,7 +47,8 @@ app.jinja_env.auto_reload = True
 
 # recipe templates + batches (data/brewing.db); batch temperatures come from the tracker log
 brewing.init(DATA, temps=lambda dev, t0, t1: _tracker_temps(dev, t0, t1),
-             devices=lambda: _tracker_device_ids())
+             devices=lambda: _tracker_device_ids(),
+             runs=lambda: _ferm_runs(), series=lambda t0, t1: _ferm_series(t0, t1))
 app.register_blueprint(brewing.bp)
 
 profile = Profile()
@@ -526,6 +528,54 @@ def _tracker_temps(dev, t0, t1, max_points=1500):
         (dev, t0, t1, t0, bucket)).fetchall()
     c.close()
     return [(r[0], r[1]) for r in rows]
+
+
+RUN_GAP_S = 2 * 3600     # a pause in the fermenter log longer than this ends a run
+RUN_MIN_S = 3600         # shorter stretches (tests, a quick look) are no runs
+
+
+def _ferm_runs():
+    """Stretches of the fermenter log without a gap longer than RUN_GAP_S, with
+    the profile steps logged in them: [{t0, t1, ongoing, steps}], oldest first."""
+    c = _db()
+    try:
+        edges = c.execute(
+            "SELECT ts, gp, gn FROM (SELECT ts, ts - LAG(ts) OVER w AS gp, LEAD(ts) OVER w - ts AS gn "
+            "FROM telemetry WINDOW w AS (ORDER BY ts)) "
+            "WHERE gp IS NULL OR gp > ? OR gn IS NULL OR gn > ?", (RUN_GAP_S, RUN_GAP_S)).fetchall()
+        runs, t0 = [], None
+        for ts, gp, gn in edges:
+            if gp is None or gp > RUN_GAP_S:
+                t0 = ts
+            if t0 is not None and (gn is None or gn > RUN_GAP_S):
+                if ts - t0 >= RUN_MIN_S:
+                    runs.append({"t0": t0, "t1": ts, "ongoing": gn is None and time.time() - ts < 600})
+                t0 = None
+        for r in runs:
+            r["steps"] = [{"ts": t, "name": n} for t, n in c.execute(
+                "SELECT ts, name FROM events WHERE ts>=? AND ts<=? ORDER BY ts", (r["t0"], r["t1"]))]
+        return runs
+    finally:
+        c.close()
+
+
+def _ferm_series(t0, t1, max_points=600):
+    """The fermenter log between t0 and t1 as bucket averages
+    [(ts, core, chamber, rh, heater share)], plus the profile steps."""
+    bucket = max(60.0, (t1 - t0) / max_points)
+    c = _db()
+    try:
+        rows = c.execute(
+            "SELECT AVG(ts), AVG(CASE WHEN core > 0 AND core < 80 THEN core END), "
+            "AVG(CASE WHEN chamber > -20 AND chamber < 80 THEN chamber END), "
+            "AVG(CASE WHEN rh >= 0 AND rh <= 100 THEN rh END), AVG(heater) "
+            "FROM telemetry WHERE ts>=? AND ts<=? GROUP BY CAST((ts - ?) / ? AS INTEGER) ORDER BY 1",
+            (t0, t1, t0, bucket)).fetchall()
+        steps = [{"ts": t, "name": n} for t, n in c.execute(
+            "SELECT ts, name FROM events WHERE ts>=? AND ts<=? ORDER BY ts", (t0, t1))]
+        return [tuple(r) for r in rows], steps
+    finally:
+        c.close()
 
 
 @app.route("/api/track/devices")

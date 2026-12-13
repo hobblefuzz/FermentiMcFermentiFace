@@ -28,6 +28,9 @@ Endpoints (JSON):
   POST /api/batches/<id>/preview      draft measurement -> its analysis row
   GET  /api/batches/<id>/lots         rice lots with net weights and gains
   PUT  /api/batches/<id>/rice         rice guide values + gain targets (any status)
+  GET  /api/batches/<id>/koji         koji lots with their fermenter run (chart,
+                                      key figures), detected runs to link
+  GET  /api/brewing/links             which batch a tracker / fermenter run feeds
   POST /api/sake/rice                 draft rice lot -> net weights and gains
   POST /api/sake/yodan                {volume_l, abv_now, abv_target} -> water_l
   GET/PUT /api/brewing/instruments    calibration defaults, flasks, tares
@@ -47,12 +50,15 @@ from contextlib import contextmanager
 from flask import Blueprint, jsonify, request
 
 from sake import batch as B
+from sake import koji as K
 from sake import plan as P
 
 bp = Blueprint("brewing", __name__)
 DB = None        # set by init()
 TEMPS = None     # (device, t0, t1) -> [(ts, °C)]: tracker temperatures, set by init()
 DEVICES = None   # () -> [device ids]: known trackers, set by init()
+RUNS = None      # () -> [{t0, t1, ongoing, steps}]: fermenter runs, set by init()
+SERIES = None    # (t0, t1) -> ([(ts, core, chamber, rh, heater)], steps): fermenter log
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
@@ -105,14 +111,15 @@ def _conn():
         c.close()
 
 
-def init(data_dir: str, temps=None, devices=None):
+def init(data_dir: str, temps=None, devices=None, runs=None, series=None):
     """Create / migrate the database and seed the default template once.
 
-    temps, devices: access to the tracker log in the telemetry database.
+    temps, devices: access to the tracker log in the telemetry database;
+    runs, series: the same for the fermenter log (koji runs).
     """
-    global DB, TEMPS, DEVICES
+    global DB, TEMPS, DEVICES, RUNS, SERIES
     DB = os.path.join(data_dir, "brewing.db")
-    TEMPS, DEVICES = temps, devices
+    TEMPS, DEVICES, RUNS, SERIES = temps, devices, runs, series
     with _conn() as c:
         c.executescript(SCHEMA)
         cols = {r["name"] for r in c.execute("PRAGMA table_info(batches)")}
@@ -512,3 +519,82 @@ def batch_rice(bid):
         plan = P.normalize({**plan, "rice": {**plan["rice"], **(_body().get("rice") or {})}})
         c.execute("UPDATE batches SET plan=?, updated=? WHERE id=?", (json.dumps(plan), time.time(), bid))
         return jsonify(_batch(_get_batch(c, bid)))
+
+
+# ------------------------------------------------------------------ links
+def _runs() -> list:
+    try:
+        return list(RUNS()) if RUNS else []
+    except Exception as e:             # the batch view must not fail on the fermenter log
+        print("[brewing] fermenter runs:", e)
+        return []
+
+
+def _koji_links(c) -> list[dict]:
+    """Every koji lot linked to a fermenter run: [{batch_id, batch, lot_id, lot, link}]."""
+    out = []
+    for r in c.execute("SELECT e.id, e.data, b.id AS bid, b.name FROM batch_events e "
+                       "JOIN batches b ON b.id = e.batch_id WHERE e.kind='rice'"):
+        d = json.loads(r["data"] or "{}")
+        lnk = K.link(d.get("run")) if d.get("kind") == "koji" else None
+        if lnk:
+            out.append({"batch_id": r["bid"], "batch": r["name"], "lot_id": r["id"],
+                        "lot": d.get("name") or "", "link": lnk})
+    return out
+
+
+@bp.route("/api/batches/<int:bid>/koji")
+def batch_koji(bid):
+    """The koji lots of a batch with their run: key figures, chart data, and a
+    suggestion for lots not linked yet."""
+    now = time.time()
+    with _conn() as c:
+        row = _get_batch(c, bid)
+        if not row:
+            return _err("no such batch", 404)
+        lots = [x for x in B.lots(_batch(row), _events(c, bid)) if x["kind"] == "koji"]
+        links = _koji_links(c)
+    runs = _runs()
+    for r in runs:                                      # who already uses a run
+        r["lots"] = [{"batch_id": l["batch_id"], "batch": l["batch"], "lot_id": l["lot_id"], "lot": l["lot"]}
+                     for l in links if r["t0"] - 60 <= l["link"]["t0"] <= r["t1"]]
+    taken = {r["t0"] for r in runs if r["lots"]}
+    out = []
+    for x in lots:
+        item = {"id": x["id"], "name": x["name"], "ts": x["ts"], "link": None, "run": None, "suggest": None}
+        lnk = K.link(x.get("run"))
+        if lnk:
+            t0, t1, ongoing = K.resolve(lnk, runs, now)
+            try:
+                series, steps = SERIES(t0, t1) if SERIES else ([], [])
+            except Exception as e:
+                print("[brewing] fermenter series:", e)
+                series, steps = [], []
+            item["link"] = lnk
+            item["run"] = {"t0": t0, "t1": t1, "ongoing": ongoing, "steps": steps,
+                           "stats": K.stats(series, t0, t1),
+                           "series": [[round(v, 3) if v is not None else None for v in p] for p in series]}
+        else:
+            s = K.suggest(x["ts"], runs, taken)
+            item["suggest"] = s["t0"] if s else None
+        out.append(item)
+    return jsonify({"lots": out, "runs": runs})
+
+
+@bp.route("/api/brewing/links")
+def links():
+    """Reverse links for the device views: batches fed by a tracker (time
+    window = start .. finish or now) and koji lots linked to fermenter runs."""
+    now = time.time()
+    with _conn() as c:
+        trackers = {}
+        for r in c.execute("SELECT * FROM batches WHERE started IS NOT NULL ORDER BY started"):
+            dev = B.clean_settings(json.loads(r["settings"] or "{}"))["tracker"]
+            if dev:
+                trackers.setdefault(dev, []).append({"batch_id": r["id"], "batch": r["name"], "status": r["status"],
+                                                     "t0": r["started"], "t1": r["finished"] or now})
+        koji = _koji_links(c)
+    runs = _runs() if any(l["link"]["t1"] is None for l in koji) else []
+    for l in koji:
+        l["t0"], l["t1"], l["ongoing"] = K.resolve(l.pop("link"), runs, now)
+    return jsonify({"trackers": trackers, "koji": koji})

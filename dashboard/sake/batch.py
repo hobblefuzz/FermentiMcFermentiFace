@@ -24,6 +24,7 @@ from dataclasses import asdict
 
 from . import analysis as A
 from . import forecast as F
+from . import koji as K
 from . import plan as P
 from . import recipe as R
 from . import rice as RICE
@@ -104,6 +105,8 @@ def clean_data(kind: str, data) -> dict:
         for t in ("soak_h", "steam_min"):                  # how long it was actually soaked / steamed
             if num(data.get(t)) is not None:
                 out[t] = max(0.0, num(data[t]))
+        if k == "koji" and K.link(data.get("run")):         # its stretch of the fermenter log
+            out["run"] = K.link(data["run"])
         return out
     if kind == "addition":
         out = {"stage": _text(data.get("stage"))}
@@ -179,7 +182,7 @@ def lot(ev: dict, targets: dict | None = None) -> dict:
     return {
         "id": ev.get("id"), "ts": ev["ts"], "kind": d.get("kind"), "name": d.get("name"),
         "input_g": inp, "weights": weights, "note": ev.get("note") or "",
-        "soak_h": d.get("soak_h"), "steam_min": d.get("steam_min"),
+        "soak_h": d.get("soak_h"), "steam_min": d.get("steam_min"), "run": d.get("run"),
         "report": RICE.stage_report(inp, nets, targets) if inp else {},
         "latest_stage": latest, "latest_g": latest_g,
         # dry rice per gram of the lot as last weighed (rice.dry_equivalent)
