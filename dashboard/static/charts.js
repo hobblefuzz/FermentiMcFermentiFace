@@ -5,8 +5,9 @@
 //
 // spec = {
 //   height,                                   CSS pixels
-//   x: { min, max, fmt, label, integer },     shared by all panels
-//   panels: [{ weight, title, y: {min, max, fmt, color}, y2?: {...}, layers: [...] }],
+//   x: { min, max, fmt, label, integer },     shared by all panels; label = axis title
+//   panels: [{ weight, title, y: {min, max, fmt, color, label}, y2?: {...}, layers: [...] }],
+//                                             y.label / y2.label: axis title along the side
 //   markers: [{ x, label, color, dash }],     vertical lines through all panels
 //   hover: [{ x, html, prio }],               nearest one (by x) is shown as tooltip;
 //                                             prio entries win when close (measurements over log points)
@@ -46,7 +47,9 @@ window.miniChart = (() => {
     let W = 600, geo = null, hover = null;
     const H = spec.height || 300;
     const hasY2 = spec.panels.some(p => p.y2);
-    const pad = { l: 48, r: hasY2 ? 44 : 16, t: spec.markers && spec.markers.length ? 14 : 8, b: 30 };
+    const yLbl = spec.panels.some(p => p.y.label), y2Lbl = spec.panels.some(p => p.y2 && p.y2.label);
+    const pad = { l: yLbl ? 62 : 48, r: hasY2 ? (y2Lbl ? 58 : 44) : 16,
+                  t: spec.markers && spec.markers.length ? 14 : 8, b: spec.x.label ? 40 : 26 };
 
     function fit() {
       const dpr = window.devicePixelRatio || 1;
@@ -106,7 +109,7 @@ window.miniChart = (() => {
       const { min: xmin, max: xmax } = spec.x;
       const sx = v => x0 + (v - xmin) / ((xmax - xmin) || 1) * (x1 - x0);
       // space above each panel: room for its title, else a small gap
-      const above = spec.panels.map((p, i) => p.title ? 18 : i ? 12 : 0), n = spec.panels.length;
+      const above = spec.panels.map((p, i) => p.title ? 22 : i ? 14 : 0), n = spec.panels.length;
       const total = H - pad.t - pad.b - above.reduce((a, v) => a + v, 0);
       const wsum = spec.panels.reduce((s, p) => s + (p.weight || 1), 0);
       let top = pad.t;
@@ -121,8 +124,8 @@ window.miniChart = (() => {
         const b = boxes[i];
         const mk = ax => ax ? (v => b.bot - (v - ax.min) / ((ax.max - ax.min) || 1) * (b.bot - b.top)) : null;
         const sy = mk(p.y), sy2 = mk(p.y2);
-        ctx.strokeStyle = css("--line"); ctx.lineWidth = 1; ctx.setLineDash([]);
-        ctx.strokeRect(x0, b.top, x1 - x0, b.bot - b.top);
+        ctx.fillStyle = "rgba(255,255,255,.025)";             // each panel its own framed area
+        ctx.fillRect(x0, b.top, x1 - x0, b.bot - b.top);
         ctx.textBaseline = "middle";
         const nT = Math.max(2, Math.min(5, Math.round((b.bot - b.top) / 40)));
         ticks(p.y.min, p.y.max, nT).forEach(v => {
@@ -140,10 +143,20 @@ window.miniChart = (() => {
         ctx.beginPath(); ctx.rect(x0, b.top, x1 - x0, b.bot - b.top); ctx.clip();
         (p.layers || []).forEach(L => layer(ctx, L, sx, L.axis === "y2" ? sy2 : sy, b, x0, x1));
         ctx.restore();
+        ctx.strokeStyle = "#46515e"; ctx.lineWidth = 1.5; ctx.setLineDash([]);
+        ctx.strokeRect(x0, b.top, x1 - x0, b.bot - b.top);
         if (p.title) {
           ctx.fillStyle = css("--dim"); ctx.textAlign = "left"; ctx.textBaseline = "bottom";
-          ctx.fillText(p.title, x0 + 2, b.top - 3);
+          ctx.fillText(p.title, x0 + 2, b.top - 4);
         }
+        const side = (ax, x, rot) => {                       // axis title, centred on the panel
+          if (!ax || !ax.label) return;
+          ctx.save(); ctx.translate(x, (b.top + b.bot) / 2); ctx.rotate(rot);
+          ctx.fillStyle = ax.color || css("--dim"); ctx.textAlign = "center"; ctx.textBaseline = "middle";
+          ctx.fillText(ax.label, 0, 0); ctx.restore();
+        };
+        side(p.y, 10, -Math.PI / 2);
+        side(p.y2, W - 10, Math.PI / 2);
       });
       const yTop = boxes[0].top, yBot = boxes[n - 1].bot;
       (spec.markers || []).forEach(m => {
@@ -161,7 +174,7 @@ window.miniChart = (() => {
       ctx.fillStyle = css("--dim"); ctx.textBaseline = "top"; ctx.textAlign = "center";
       const nx = Math.max(3, Math.min(12, Math.round((x1 - x0) / 60)));
       ticks(xmin, xmax, nx, spec.x.integer).forEach(v => ctx.fillText((spec.x.fmt || String)(v), sx(v), yBot + 6));
-      if (spec.x.label) { ctx.textAlign = "right"; ctx.fillText(spec.x.label, x1, yBot + 18); }
+      if (spec.x.label) { ctx.textAlign = "center"; ctx.fillText(spec.x.label, (x0 + x1) / 2, yBot + 22); }
       geo = { x0, x1, sx, yTop, yBot };
       if (hover) {
         const x = sx(hover.x);

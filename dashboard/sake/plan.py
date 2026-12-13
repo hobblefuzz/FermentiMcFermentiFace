@@ -32,7 +32,10 @@ DEFAULT_PLAN = {
         {"name": "Yeast nutrient", "dose": 0.55, "basis": "water_total", "unit": "g", "stage": "Moto"},
     ],
     "yeast": {"factor": 4.0, "cells_per_g": 1e10, "stage": "Moto"},
-    "targets": {"smv": 5.0, "abv": 17.0, "press_day": 33},
+    "targets": {"smv": 5.0, "abv": 17.0},
+    # Planning, not a target: pressing follows the fermentation. Counted from
+    # the Tomezoe stage, so a late Tomezoe shifts it (spreadsheet: 22 days).
+    "schedule": {"press_after_tome": 22.0},
     "analysis": {"bound_water_pct": 35.0, "regression_from_day": 10.0,
                  "stall_below": 0.2, "stall_only_above_be": 1.0, "fast_above": 0.7},
     # Rice handling: guide values and the expected weight gain over the dry
@@ -94,13 +97,27 @@ def normalize(plan: dict | None) -> dict:
                      "unit": str(a.get("unit") or "g"), "stage": stage})
     out["additions"] = adds
 
-    for group in ("yeast", "targets", "analysis", "rice"):
+    sched = dict(p.get("schedule") or {})
+    old = (p.get("targets") or {}).get("press_day")      # plans before 2026-12: press day as a target
+    if "press_after_tome" not in sched and old is not None:
+        tome_day = next((s["day"] for s in stages if s["name"] == out["tome_stage"]), 0.0)
+        sched["press_after_tome"] = max(0.0, _f(old, 0.0) - tome_day)
+    p["schedule"] = sched
+    for group in ("yeast", "targets", "analysis", "rice", "schedule"):
         g = {**d[group], **(p.get(group) or {})}
         out[group] = {k: (g[k] if k == "stage" else _f(g[k], d[group][k])) for k in d[group]}
     if out["yeast"]["stage"] not in names:
         out["yeast"]["stage"] = names[0] if names else None
     out["notes"] = str(p.get("notes") or "")
     return out
+
+
+def press_day(plan: dict, tome_day: float | None = None) -> float | None:
+    """Planned pressing day (days after the start): Tomezoe + the planned
+    moromi duration; tome_day overrides the planned day of the Tomezoe stage."""
+    if tome_day is None:
+        tome_day = next((s["day"] for s in plan["stages"] if s["name"] == plan["tome_stage"]), None)
+    return None if tome_day is None else tome_day + plan["schedule"]["press_after_tome"]
 
 
 def rice_g(plan: dict) -> float:
@@ -155,5 +172,6 @@ def compute(plan: dict) -> dict:
         "additions": adds,
         "yeast": {"cells": cells, "dry_g": R.yeast_grams(cells, p["yeast"]["cells_per_g"])},
         "target_baume": -p["targets"]["smv"] / 10,
+        "press_day": press_day(p),
         "problems": problems,
     }

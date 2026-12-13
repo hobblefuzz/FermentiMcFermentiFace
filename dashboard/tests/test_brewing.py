@@ -54,7 +54,12 @@ class Plans(unittest.TestCase):
         self.assertEqual(p["additions"][0]["basis"], "water_total")
         self.assertEqual(p["additions"][0]["stage"], "A")
         self.assertEqual(p["targets"]["smv"], P.DEFAULT_PLAN["targets"]["smv"])
-        self.assertEqual(p["targets"]["press_day"], 33)
+        self.assertEqual(p["schedule"]["press_after_tome"], 22)
+        self.assertNotIn("press_day", p["targets"])
+        old = P.normalize({"targets": {"press_day": 35}})            # stored before the change
+        self.assertEqual(old["schedule"]["press_after_tome"], 24)
+        self.assertEqual(P.press_day(old), 35)
+        self.assertEqual(P.compute(P.normalize(None))["press_day"], 33)
 
     def test_problems(self):
         p = P.normalize(None)
@@ -88,6 +93,9 @@ class BatchAnalysis(unittest.TestCase):
         fc = a["forecast"]
         self.assertAlmostEqual(fc["linear"]["end_day"]["value"], 22.91745383371628, places=9)
         self.assertAlmostEqual(fc["deviation_vs_plan"], -10.08254616628372, places=9)
+        self.assertEqual(fc["press"]["plan_day"], 33)
+        self.assertEqual(fc["press"]["source"], "forecast")
+        self.assertAlmostEqual(fc["press"]["day"], fc["decay"]["end_day"]["value"])
         self.assertEqual(fc["target_be"], -0.5)
         self.assertIsNotNone(fc["decay"])
         self.assertEqual(len(fc["curves"]["linear"]), 2)
@@ -190,6 +198,9 @@ class RiceAndAdditions(unittest.TestCase):
                  "data": {"stage": "Yodan", "water_ml": 500, "extras": []}}
         a = B.analyze(b, events_261107() + adds + [yodan])
         self.assertEqual(a["settings"]["tomezoe_ts"], START + 11.5 * DAY)
+        self.assertEqual(a["forecast"]["press"]["plan_day"], 33.5)            # moves with Tomezoe
+        self.assertEqual(a["moromi"]["tome"], {"name": "Tomezoe", "ts": START + 11.5 * DAY, "planned": False})
+        self.assertEqual(a["moromi"]["hatsu"]["ts"], START + 8 * DAY)
         self.assertAlmostEqual(a["rows"][0]["moromi_day"], 2.5)
         self.assertEqual([r["diluted"] for r in a["rows"]], [False, False, False, False, True, False])
         self.assertGreater(a["rows"][4]["dissolution"], EXPECTED[4][9])   # more water counted

@@ -256,3 +256,20 @@ h3.subhead { font-size:.78rem; text-transform:uppercase; letter-spacing:.04em; c
 .yodan input { width:64px; background:#0c0f13; border:1px solid var(--line); color:var(--fg); border-radius:6px; padding:.25rem; }
 table.mtable tfoot th { color:var(--fg); }
 button.x.log { color:var(--accent); }
+
+/* batch view: moromi tile, measurement table */
+.stat .val small, .stat .val2 small { font-size:.72rem; font-weight:400; color:var(--dim); }
+.stat .val2 { font-size:1rem; font-weight:600; color:#fff; margin-top:.15rem; }
+table.mtable th.sep, table.mtable td.sep { border-left:2px solid #46515e; }
+table.mtable td.hasnote { box-shadow:inset 3px 0 0 var(--batt); cursor:help; }
+.nmark { color:var(--batt); font-size:.8rem; }
+details.colpick { position:relative; }
+details.colpick summary { list-style:none; cursor:pointer; background:#222a33; border:1px solid var(--line);
+  border-radius:8px; padding:.4rem .7rem; font-size:.85rem; color:var(--fg); }
+details.colpick summary::-webkit-details-marker { display:none; }
+.colmenu { position:absolute; right:0; top:calc(100% + 4px); z-index:5; background:#0c0f13; border:1px solid var(--line);
+  border-radius:10px; padding:.5rem .7rem; display:grid; grid-template-columns:repeat(2, max-content); gap:.2rem 1rem;
+  box-shadow:0 6px 18px rgba(0,0,0,.45); }
+.colmenu label.chk { font-size:.8rem; white-space:nowrap; }
+details.calib { margin:.2rem 0 .6rem; }
+@media (max-width: 700px) { .colmenu { left:0; right:auto; } }

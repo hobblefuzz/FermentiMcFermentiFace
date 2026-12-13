@@ -15,6 +15,7 @@
   const grams = v => (v === null || v === undefined || isNaN(v)) ? "–"
     : Math.abs(v) >= 100 ? Number(v).toFixed(0) : Math.abs(v) >= 10 ? Number(v).toFixed(1) : Number(v).toFixed(2);
   const pad = n => ("0" + n).slice(-2);
+  const g3 = v => v == null || v === "" || isNaN(v) ? "" : Number(v).toFixed(3);   // pycnometer weights
   const fmtDate = ts => { if (!ts) return "–"; const d = new Date(ts * 1000);
     return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
   const localInput = ts => { const d = new Date(ts * 1000);
@@ -79,14 +80,14 @@
           <div class="mgroups">
             <div class="mgroup"><h3>Batch size</h3>
               <label class="chk"><input type="radio" name="sm-${uid}" value="vessel" data-path="size.mode"${sizeVessel ? " checked" : ""}${dis}> From the vessel</label>
-              <label>Vessel volume L${numIn("size.vessel_l", p.size.vessel_l, "0.1")}</label>
-              <label>Dry rice in % of the vessel volume${numIn("size.rice_pct_of_vessel", +(+p.size.rice_pct_of_vessel || 0).toFixed(2), "0.1")}</label>
+              <label>Vessel volume [L]${numIn("size.vessel_l", p.size.vessel_l, "0.1")}</label>
+              <label>Dry rice [% of the vessel volume]${numIn("size.rice_pct_of_vessel", +(+p.size.rice_pct_of_vessel || 0).toFixed(2), "0.1")}</label>
               <label class="chk"><input type="radio" name="sm-${uid}" value="rice" data-path="size.mode"${sizeVessel ? "" : " checked"}${dis}> Fixed rice amount</label>
-              <label>Dry rice g${numIn("size.rice_g", p.size.rice_g, "10")}</label>
+              <label>Dry rice [g]${numIn("size.rice_g", p.size.rice_g, "10")}</label>
             </div>
             <div class="mgroup"><h3>Ratios</h3>
-              <label>Koji rice in % of the rice${numIn("koji_pct", p.koji_pct, "0.5")}</label>
-              <label>Water in % of the rice (kumimizu)${numIn("water_pct", p.water_pct, "1")}</label>
+              <label>Koji rice [% of the rice]${numIn("koji_pct", p.koji_pct, "0.5")}</label>
+              <label>Water, kumimizu [% of the rice]${numIn("water_pct", p.water_pct, "1")}</label>
             </div>
           </div>
           <div class="stats totals" data-out="totals"></div>
@@ -96,9 +97,9 @@
           <div class="card-head"><div class="htitle"><h2>Stages</h2>
             <span class="help" data-tip="Shares of the total rice, koji rice and water per stage; each column has to add up to 100 %. Day = planned day after the start (day 0). The marked stage starts moromi day 1 (usually Tomezoe).">?</span></div></div>
           <div class="tablewrap"><table class="ptable">
-            <thead><tr><th>Stage</th><th>Day</th><th>Rice %</th><th>Koji %</th><th>Water %</th>
-              <th>Rice g</th><th>Koji g</th><th>Kakemai g</th><th>Water ml</th>
-              <th title="Koji rice in % of the stage's rice">Koji-buai</th><th title="Water in % of the stage's rice">Kumimizu</th>
+            <thead><tr><th>Stage</th><th>Day [d]</th><th>Rice [%]</th><th>Koji [%]</th><th>Water [%]</th>
+              <th>Rice [g]</th><th>Koji [g]</th><th>Kakemai [g]</th><th>Water [ml]</th>
+              <th title="Koji rice in % of the stage's rice">Koji-buai [%]</th><th title="Water in % of the stage's rice">Kumimizu [%]</th>
               <th title="Moromi day 1">Day 1</th>${ro ? "" : "<th></th>"}</tr></thead>
             <tbody>${p.stages.map((s, i) => `<tr>
               <td>${inp(`stages.${i}.name`, s.name, ' class="nm"')}</td>
@@ -139,7 +140,7 @@
           <div class="mgroups" style="margin-top:.9rem">
             <div class="mgroup"><h3>Yeast (dry)</h3>
               <label>Pitch factor ×${numIn("yeast.factor", p.yeast.factor, "0.5")}</label>
-              <label>Cells per g${numIn("yeast.cells_per_g", p.yeast.cells_per_g, "any")}</label>
+              <label>Cells [per g]${numIn("yeast.cells_per_g", p.yeast.cells_per_g, "any")}</label>
               <label>Added at<select data-path="yeast.stage"${dis}>${stageOpts(p.yeast.stage)}</select></label>
               <div class="sub">Dry yeast: <b data-out="yeast"></b></div>
             </div>
@@ -152,26 +153,29 @@
           <div class="mgroups">
             <div class="mgroup"><h3>Targets</h3>
               <label>Target SMV (+ dry, − sweet)${numIn("targets.smv", p.targets.smv, "0.5")}</label>
-              <label>Target ABV %${numIn("targets.abv", p.targets.abv, "0.5")}</label>
-              <label>Pressing on day${numIn("targets.press_day", p.targets.press_day, "1")}</label>
+              <label>Target ABV [%]${numIn("targets.abv", p.targets.abv, "0.5")}</label>
               <div class="sub">Target Baumé: <b data-out="target_be"></b></div>
             </div>
+            <div class="mgroup"><h3>Schedule</h3>
+              <label>Pressing [days after ${esc(p.tome_stage || "Tomezoe")}]${numIn("schedule.press_after_tome", p.schedule.press_after_tome, "1")}</label>
+              <div class="sub">Pressing on day <b data-out="press_day"></b> (plan). Once the forecast knows when the target is reached, that date is used.</div>
+            </div>
             <div class="mgroup"><h3>Analysis</h3>
-              <label>Bound water % of dry rice${numIn("analysis.bound_water_pct", p.analysis.bound_water_pct, "1")}</label>
-              <label>Forecast from day${numIn("analysis.regression_from_day", p.analysis.regression_from_day, "1")}</label>
+              <label>Bound water [% of dry rice]${numIn("analysis.bound_water_pct", p.analysis.bound_water_pct, "1")}</label>
+              <label>Forecast from [day]${numIn("analysis.regression_from_day", p.analysis.regression_from_day, "1")}</label>
             </div>
             <div class="mgroup"><h3>Rice</h3>
-              <label>Soak h${numIn("rice.soak_h", p.rice.soak_h, "0.5")}</label>
-              <label>Steam min${numIn("rice.steam_min", p.rice.steam_min, "5")}</label>
-              <label>Gain soaked %${numIn("rice.soaked", p.rice.soaked, "1")}</label>
-              <label>Gain steamed %${numIn("rice.steamed", p.rice.steamed, "1")}</label>
-              <label>Gain koji after dekoji %${numIn("rice.dekoji", p.rice.dekoji, "1")}</label>
-              <label>Gain koji dried %${numIn("rice.dried", p.rice.dried, "1")}</label>
+              <label>Soak [h]${numIn("rice.soak_h", p.rice.soak_h, "0.5")}</label>
+              <label>Steam [min]${numIn("rice.steam_min", p.rice.steam_min, "5")}</label>
+              <label>Gain soaked [%]${numIn("rice.soaked", p.rice.soaked, "1")}</label>
+              <label>Gain steamed [%]${numIn("rice.steamed", p.rice.steamed, "1")}</label>
+              <label>Gain koji after dekoji [%]${numIn("rice.dekoji", p.rice.dekoji, "1")}</label>
+              <label>Gain koji dried [%]${numIn("rice.dried", p.rice.dried, "1")}</label>
             </div>
             <div class="mgroup"><h3>ΔBé warnings</h3>
-              <label>Stall below Bé/day${numIn("analysis.stall_below", p.analysis.stall_below, "0.05")}</label>
-              <label>… only while Baumé above${numIn("analysis.stall_only_above_be", p.analysis.stall_only_above_be, "0.1")}</label>
-              <label>Very fast above Bé/day${numIn("analysis.fast_above", p.analysis.fast_above, "0.05")}</label>
+              <label>Stall below [°Bé/day]${numIn("analysis.stall_below", p.analysis.stall_below, "0.05")}</label>
+              <label>… only while Baumé above [°Bé]${numIn("analysis.stall_only_above_be", p.analysis.stall_only_above_be, "0.1")}</label>
+              <label>Very fast above [°Bé/day]${numIn("analysis.fast_above", p.analysis.fast_above, "0.05")}</label>
             </div>
           </div>
           <label class="notes">Notes<textarea data-path="notes" rows="3"${dis}>${esc(p.notes)}</textarea></label>
@@ -274,6 +278,7 @@
       am.additions.forEach((x, i) => out(`add.${i}`, x.amount == null ? "–" : `${grams(x.amount)} ${x.unit}`));
       out("yeast", grams(am.yeast.dry_g) + " g");
       out("target_be", fx(am.target_baume, 2) + " Bé");
+      out("press_day", am.press_day == null ? "–" : fx(am.press_day, 0));
     }
 
     render();
@@ -303,7 +308,7 @@
           <button id="nbCreate">+ New batch</button>
         </div>
         ${list.length ? `<div class="tablewrap"><table class="list">
-          <thead><tr><th>Name</th><th>Status</th><th>Template</th><th>Start</th><th>Day</th></tr></thead>
+          <thead><tr><th>Name</th><th>Status</th><th>Template</th><th>Start</th><th>Day [d]</th></tr></thead>
           <tbody>${list.map(b => `<tr data-href="#batches/${b.id}">
             <td class="nm">${esc(b.name)}</td>
             <td><span class="pill st-${b.status}">${STATUS[b.status] || b.status}</span></td>
@@ -339,7 +344,7 @@
     if (b.started) {
       const day = (Date.now() / 1000 - b.started) / 86400;
       meta += ` · started ${fmtDate(b.started)}`;
-      if (running) meta += ` · <b>day ${Math.floor(day)}</b><span id="bMoromi"></span>`;
+      if (running) meta += ` · <b>day ${Math.floor(day)}</b>`;
     }
     if (b.finished) meta += ` · finished ${fmtDate(b.finished)}`;
     vb.innerHTML = `
@@ -354,7 +359,6 @@
         </div>
         <p class="hint">${meta}</p>
         <div class="btns">
-          ${started ? '<button id="bMeas" class="go">+ Measurement</button><button id="bAddn">+ Addition</button>' : ""}
           <button id="bSave">Save</button>
           ${planned ? '<button id="bStart" class="go">▶ Start …</button>' : ""}
           ${running ? '<button id="bFinish">■ Finish</button>' : ""}
@@ -376,10 +380,11 @@
                 ${devices.map(d => `<option${d === st.tracker ? " selected" : ""}>${esc(d)}</option>`).join("")}</select></label>
               <div class="sub">Without a tracker, temperatures entered with the measurements are used.</div>
             </div>
-            <div class="mgroup"><h3>Calibration</h3>
-              <label>Brix offset (added to each reading)<input type="number" step="0.1" id="bBrixOff" value="${st.brix_offset}"></label>
-              <label>ABV offset % (added to the result)<input type="number" step="0.1" id="bAbvOff" value="${st.abv_offset}"></label>
-            </div>
+            ${planned ? `<div class="mgroup"><h3>Calibration</h3>
+              <label>Brix offset [°Bx] (added to each reading)<input type="number" step="0.1" id="bBrixOff" value="${st.brix_offset}"></label>
+              <label>ABV offset [%] (added to the result)<input type="number" step="0.1" id="bAbvOff" value="${st.abv_offset}"></label>
+              <div class="sub">After the start you find these with the measurements.</div>
+            </div>` : ""}
           </div>
         </details>
       </section>
@@ -388,10 +393,10 @@
       : '<div id="bEditor"></div><div id="bLots"></div>'}`;
     const ed = planEditor($("bEditor"), b.plan, b.amounts, { readonly: !planned, onChange: () => setDirty(true) });
     const av = started ? analysisView($("bAnalysis"), b) : null;
-    ["bName", "bTracker", "bBrixOff", "bAbvOff"].forEach(k => $(k).addEventListener("input", () => setDirty(true)));
+    ["bName", "bTracker", "bBrixOff", "bAbvOff"].forEach(k => $(k) && $(k).addEventListener("input", () => setDirty(true)));
     const save = async () => {
-      const body = { name: $("bName").value, settings: {
-        tracker: $("bTracker").value, brix_offset: $("bBrixOff").value, abv_offset: $("bAbvOff").value } };
+      const body = { name: $("bName").value, settings: { tracker: $("bTracker").value } };
+      if (planned) Object.assign(body.settings, { brix_offset: $("bBrixOff").value, abv_offset: $("bAbvOff").value });
       if (planned) body.plan = ed.plan();
       b = await api("PUT", "/api/batches/" + id, body);
       setDirty(false);
@@ -399,10 +404,7 @@
     $("bSave").onclick = async () => {
       try { await save(); flash($("bSave")); if (av) await av.load(); } catch (e) { fail(e); }
     };
-    if (started) {
-      $("bMeas").onclick = () => av.openForm(null);
-      $("bAddn").onclick = () => av.openAddition();
-    } else (async () => {                       // koji is often made before day 0
+    if (!started) (async () => {                       // koji is often made before day 0
       const [ins, lots0] = await Promise.all([api("GET", "/api/brewing/instruments"), api("GET", `/api/batches/${id}/lots`)]);
       let lots = lots0;
       const lc = lotsCard($("bLots"), b, ins, () => lots, async () => { lots = await api("GET", `/api/batches/${id}/lots`); lc.render(); });
@@ -451,7 +453,26 @@
   const signed = (v, d) => v == null ? "–" : (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(d);
   const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const fmtDay = ts => { const d = new Date(ts * 1000); return `${WD[d.getDay()]} ${pad(d.getDate())}.${pad(d.getMonth() + 1)}.`; };
-  const span = (lo, hi, d) => lo == null ? "–" : `${fx(lo, d)} – ${hi == null ? "open" : fx(hi, d)}`;
+  const fmtWhen = ts => {                            // "Mon 07.12., 14:00" (to the hour)
+    const d = new Date(Math.round(ts / 3600) * 3600 * 1000);
+    return `${WD[d.getDay()]} ${pad(d.getDate())}.${pad(d.getMonth() + 1)}., ${pad(d.getHours())}:00`; };
+  // a 90 % interval around v as "± x", or "−a / +b" when it is clearly lopsided
+  const pm = (v, lo, hi, d, unit = "") => {
+    if (lo == null) return "";
+    if (hi == null) return `−${fx(v - lo, d)}${unit} / no upper limit`;
+    const a = v - lo, c = hi - v;
+    return Math.abs(a - c) > 0.25 * Math.max(a, c) ? `−${fx(a, d)} / +${fx(c, d)}${unit}` : `± ${fx((a + c) / 2, d)}${unit}`;
+  };
+  const pmDays = e => {                               // in hours below two days
+    if (e.low == null) return "";
+    const big = Math.max(e.value - e.low, e.high == null ? 99 : e.high - e.value) >= 2;
+    const k = big ? 1 : 24;
+    return pm(e.value * k, e.low * k, e.high == null ? null : e.high * k, big ? 1 : 0, big ? " d" : " h");
+  };
+  const MCOLS_KEY = "fmcff_mcols_hidden";
+  document.addEventListener("click", e => {          // close the column picker on a click elsewhere
+    document.querySelectorAll("details.colpick[open]").forEach(d => { if (!d.contains(e.target)) d.open = false; });
+  });
   let redrawCharts = null;
   window.addEventListener("resize", () => {
     clearTimeout(window._bcT); window._bcT = setTimeout(() => redrawCharts && redrawCharts(), 150);
@@ -482,66 +503,116 @@
         ${r.excluded ? '<div class="t">excluded</div>' : ""}${note ? `<div class="t">${note}</div>` : ""}`;
     }
 
-    // ── forecast tiles
+    // ── forecast tiles (first: where the moromi stands)
+    const forecastHelp = () => {
+      const f = A.forecast, dc = f.decay, n = dc ? dc.n : f.linear ? f.linear.n : 0;
+      return "When Baumé reaches the target (from the target SMV) and the ABV it will have then. "
+        + (n ? `Based on ${n} measurements since day ${fx(dc ? dc.first_day : f.from_day, 1)}` : `Uses the measurements from day ${fx(f.from_day, 0)} of the plan on`)
+        + "; excluded ones are left out. ± is the 90 % confidence interval: with 90 % probability the value lies in this range. "
+        + "Final Baumé: where Baumé levels out if the moromi is left to ferment (decay model, which follows a slowing fermentation). The grey dotted line in the course chart is the straight line of the spreadsheet; it tends to call the end too early. "
+        + "Moromi day: days since the Moto (day 0, as the Day column) and since the Hatsuzoe (day 0) — logged additions, else the plan.";
+    };
+
     function forecastHtml() {
       const f = A.forecast, s0 = A.settings.start_ts;
       const tile = (lbl, val, sub) => `<div class="stat"><div class="lbl">${lbl}</div><div class="val">${val}</div><div class="sub">${sub}</div></div>`;
-      const tiles = [tile("Target", `Bé ${fx(f.target_be, 2)}`, `SMV ${signed(-10 * f.target_be, 1)} · ABV ${fx(f.target_abv, 1)} %`)];
-      const dc = f.decay, ln = f.linear, ab = f.ab;
+      const tiles = [];
+      const ref = b.finished || Date.now() / 1000, m = A.moromi;
+      if (ref >= s0) {
+        const days = ts => Math.floor((ref - ts) / 86400);
+        const h = m.hatsu && ref >= m.hatsu.ts ? m.hatsu : null;
+        tiles.push(`<div class="stat"><div class="lbl">Moromi day</div>
+          ${h ? `<div class="val">${days(h.ts)} <small>since ${esc(h.name)}${h.planned ? " (plan)" : ""}</small></div>` : ""}
+          <div class="${h ? "val2" : "val"}">${days(s0)} <small>since ${esc(A.stages[0] ? A.stages[0].name : "start")}</small></div></div>`);
+      }
+      tiles.push(tile("Target", `Bé ${fx(f.target_be, 2)}`, `SMV ${signed(-10 * f.target_be, 1)} · ABV ${fx(f.target_abv, 1)} %`));
+      const dc = f.decay, ab = f.ab;
       if (dc && dc.end_day) {
         const e = dc.end_day;
-        tiles.push(tile("Target reached", fmtDay(s0 + e.value * 86400),
-          `day ${fx(e.value, 1)} · 90 %: day ${span(e.low, e.high, 1)}`));
+        tiles.push(tile("Target reached", fmtWhen(s0 + e.value * 86400), pmDays(e)));
       } else if (dc) {
         tiles.push(tile("Target reached", "not at this pace", "Baumé levels out above the target"));
       } else {
         tiles.push(tile("Target reached", "–", `needs 3 measurements from day ${fx(f.from_day, 0)} with a slowing drop`));
       }
-      if (dc) tiles.push(tile("Levels out at", `Bé ${fx(dc.floor_be, 2)}`, `90 %: ${span(dc.floor_low, dc.floor_high, 2)}`));
+      if (dc) tiles.push(tile("Final Baumé", `Bé ${fx(dc.floor_be, 2)}`,
+        `${pm(dc.floor_be, dc.floor_low, dc.floor_high, 2)} · SMV ${signed(-10 * dc.floor_be, 1)}`));
       if (ab && ab.abv_at_target) {
         const e = ab.abv_at_target;
-        tiles.push(tile("ABV at the target", `${fx(e.value, 1)} %`, `A/B line · 90 %: ${span(e.low, e.high, 1)} %`));
+        tiles.push(tile("ABV at the target", `${fx(e.value, 1)} %`, `A/B line · ${pm(e.value, e.low, e.high, 1, " %")}`));
       }
-      if (ln && ln.end_day) {
-        const e = ln.end_day;
-        tiles.push(tile("Straight line", `day ${fx(e.value, 1)}`,
-          `90 %: ${span(e.low, e.high, 1)} · ${signed(f.deviation_vs_plan, 1)} d vs. pressing day ${fx(f.press_day, 0)}`));
-      }
-      const n = dc ? dc.n : ln ? ln.n : 0;
-      return `<div class="stats fc">${tiles.join("")}</div>
-        <p class="hint">${n ? `From ${n} measurements since day ${fx(dc ? dc.first_day : f.from_day, 1)}. ` : ""}Ranges are 90 % intervals.
-        The decay model follows a slowing fermentation; the straight line (as in the spreadsheet) tends to call the end too early.</p>`;
+      return `<div class="stats fc">${tiles.join("")}</div>`;
     }
 
-    // ── measurement table (newest first, notes in between)
+    // ── measurement table (oldest first, notes in between). Columns left of the
+    // line are what was entered, right of it what is computed; any can be hidden.
+    const MCOLS = [
+      { k: "day", h: "Day [d]", t: "Days since the start (Moto = day 0)", c: r => fx(r.day, 1) },
+      { k: "mday", h: "M-day [d]", t: "Moromi day as in the spreadsheet: Tomezoe = day 1 (logged, else planned); basis of BMD",
+        c: r => mday(r) ? fx(mday(r), 1) : "–" },
+      { k: "brix", h: "Brix [°Bx]", c: r => fx(r.data.brix, 1) },
+      { k: "empty", h: "Flask [g]", t: "Pycnometer, empty", c: r => g3(r.data.flask_empty_g) || "–" },
+      { k: "water", h: "+ Water [g]", t: "Pycnometer filled with water", c: r => g3(r.data.flask_water_g) || "–" },
+      { k: "sample", h: "+ Sample [g]", t: "Pycnometer filled with the sample", c: r => g3(r.data.flask_sample_g) || "–" },
+      { k: "acid", h: "Acid [ml]", t: "Acidity (titration)", c: r => fx(r.data.acidity, 1) },
+      { k: "amino", h: "Amino [ml]", t: "Amino acidity (titration)", c: r => fx(r.data.amino, 1) },
+      { k: "sg", h: "SG", t: "Specific gravity", out: true, c: r => r.sg == null ? "–" : r.sg.toFixed(4) },
+      { k: "baume", h: "Baumé [°Bé]", c: r => `<b>${fx(r.baume, 2)}</b>` },
+      { k: "smv", h: "SMV", t: "Sake meter value (nihonshu-do)", c: r => fx(r.smv, 1) },
+      { k: "abv", h: "ABV [%]", c: r => `<b>${fx(r.abv, 1)}</b>` },
+      { k: "dbe", h: "ΔBé [°Bé/d]", t: "Baumé drop per day since the previous measurement",
+        cls: r => r.rate === "stall" ? "bad" : r.rate === "fast" ? "warnc" : "",
+        c: r => `${fx(r.delta_be, 2)}${r.stall_suspected ? " ⚠" : ""}${r.diluted ? ' <span title="addition since the previous measurement (dilutes Baumé)">💧</span>' : ""}` },
+      { k: "temp", h: "Temp [°C]", t: "Moromi temperature: tracker mean since the previous measurement, else the value entered",
+        tip: r => r.temp_mean != null ? `${fx(r.temp_min, 1)} – ${fx(r.temp_max, 1)} °C` : "",
+        c: r => fx(r.temp_mean != null ? r.temp_mean : r.data.temp_c, 1) },
+      { k: "extract", h: "Extract [g/100 ml]", c: r => fx(r.extract, 2) },
+      { k: "oe", h: "Orig. ext. [°P]", t: "Original extract", c: r => fx(r.orig_extract, 1) },
+      { k: "dis", h: "Dissol. [kg/kg]", t: "Dissolved kg per kg rice", c: r => fx(r.dissolution, 3) },
+      { k: "mol", h: "Molality [mol/kg]", t: "Estimate", c: r => fx(r.molality, 2) },
+      { k: "bmd", h: "BMD [°Bé·d]", t: "Baumé × moromi day", c: r => fx(r.bmd, 1) },
+    ];
+    const hiddenCols = () => { try { return new Set(JSON.parse(localStorage.getItem(MCOLS_KEY) || "[]")); } catch (e) { return new Set(); } };
+
     function tableHtml() {
       const items = A.rows.map(r => ({ ts: r.ts, r })).concat(A.notes.map(n => ({ ts: n.ts, n })))
-        .sort((a, b2) => b2.ts - a.ts);
+        .sort((a, b2) => a.ts - b2.ts);
       if (!items.length) return '<p class="hint">No measurements yet.</p>';
-      const cols = 18;
+      const hid = hiddenCols(), cols = MCOLS.filter(c => !hid.has(c.k));
+      const sep = cols.find(c => c.out || MCOLS.indexOf(c) > MCOLS.findIndex(x => x.out));
+      const th = c => `<th${c === sep ? ' class="sep"' : ""}${c.t ? ` title="${esc(c.t)}"` : ""}>${c.h}</th>`;
       return `<div class="tablewrap"><table class="list mtable">
-        <thead><tr><th>When</th><th>Day</th><th title="Moromi day (planned Tomezoe = 1)">M-day</th><th>Brix</th><th>SG</th>
-          <th>Baumé</th><th>SMV</th><th>ABV %</th><th>ΔBé/d</th><th>Temp °C</th>
-          <th title="Extract g/100 ml">Extract</th><th title="Original extract °P">Orig. ext.</th>
-          <th title="Dissolved kg per kg rice">Dissol.</th><th title="mol/kg">Molality</th><th>BMD</th>
-          <th title="Acidity ml">Acid</th><th title="Amino acidity ml">Amino</th><th>Note</th></tr></thead>
+        <thead><tr><th>Time</th>${cols.map(th).join("")}</tr></thead>
         <tbody>${items.map(({ r, n }) => {
-          if (n) return `<tr data-note="${n.id}" class="noterow"><td>${fmtDate(n.ts)}</td><td>${fx(day(n.ts), 1)}</td>
-            <td colspan="${cols - 2}" class="nm">📝 ${esc(n.note)}</td></tr>`;
-          const d = r.data;
-          const rate = r.rate === "stall" ? "bad" : r.rate === "fast" ? "warnc" : "";
-          const temp = r.temp_mean != null
-            ? `${fx(r.temp_mean, 1)} <span class="dim">${fx(r.temp_min, 1)}–${fx(r.temp_max, 1)}</span>`
-            : fx(d.temp_c, 1);
+          if (n) return `<tr data-note="${n.id}" class="noterow"><td>${fmtDate(n.ts)}</td>
+            <td colspan="${cols.length}" class="nm">📝 ${esc(n.note)}</td></tr>`;
+          const note = r.note ? ` class="hasnote" title="${esc(r.note)}"` : "";
           return `<tr data-ev="${r.id}"${r.excluded ? ' class="excl" title="excluded from ΔBé and forecast"' : ""}>
-            <td>${fmtDate(r.ts)}</td><td>${fx(r.day, 1)}</td><td>${mday(r) ? fx(mday(r), 1) : "–"}</td>
-            <td>${fx(d.brix, 1)}</td><td>${r.sg == null ? "–" : r.sg.toFixed(4)}</td>
-            <td><b>${fx(r.baume, 2)}</b></td><td>${fx(r.smv, 1)}</td><td><b>${fx(r.abv, 1)}</b></td>
-            <td class="${rate}">${fx(r.delta_be, 2)}${r.stall_suspected ? " ⚠" : ""}${r.diluted ? ' <span title="addition since the previous measurement (dilutes Baumé)">💧</span>' : ""}</td><td>${temp}</td>
-            <td>${fx(r.extract, 2)}</td><td>${fx(r.orig_extract, 1)}</td><td>${fx(r.dissolution, 3)}</td>
-            <td>${fx(r.molality, 2)}</td><td>${fx(r.bmd, 1)}</td><td>${fx(d.acidity, 1)}</td><td>${fx(d.amino, 1)}</td>
-            <td class="nm">${esc(r.note)}</td></tr>`;
+            <td${note}>${fmtDate(r.ts)}${r.note ? ' <span class="nmark">✎</span>' : ""}</td>
+            ${cols.map(c => {
+              const cl = [c === sep ? "sep" : "", c.cls ? c.cls(r) : ""].filter(Boolean).join(" ");
+              const tip = c.tip ? c.tip(r) : "";
+              return `<td${cl ? ` class="${cl}"` : ""}${tip ? ` title="${esc(tip)}"` : ""}>${c.c(r)}</td>`;
+            }).join("")}</tr>`;
         }).join("")}</tbody></table></div>`;
+    }
+
+    function colPicker() {
+      const hid = hiddenCols();
+      return `<details class="colpick"><summary>Columns</summary><div class="colmenu">
+        ${MCOLS.map(c => `<label class="chk"><input type="checkbox" data-col="${c.k}"${hid.has(c.k) ? "" : " checked"}> ${c.h}</label>`).join("")}
+        </div></details>`;
+    }
+
+    function calibration() {
+      const st = b.settings;
+      const lbl = `Brix ${signed(st.brix_offset, 1)} · ABV ${signed(st.abv_offset, 1)}`;
+      return `<details class="bset calib"><summary>Calibration · ${lbl}</summary>
+        <div class="mgroups"><div class="mgroup">
+          <label>Brix offset [°Bx] (added to each reading)<input type="number" step="0.1" id="cBrixOff" value="${st.brix_offset}"></label>
+          <label>ABV offset [%] (added to the result)<input type="number" step="0.1" id="cAbvOff" value="${st.abv_offset}"></label>
+          <div class="btns"><button id="cSave">Save calibration</button></div>
+        </div></div></details>`;
     }
 
     function render() {
@@ -550,41 +621,50 @@
         <div class="problems"${A.warnings.length ? "" : " hidden"}>${A.warnings.map(w => "⚠ " + esc(w)).join("<br>")}</div>
         <section class="card">
           <div class="card-head"><div class="htitle"><h2>Course</h2>
-            <span class="help" data-tip="Days since the start (day 0). Dashed lines: planned stages and pressing day. The shaded range is the 90 % interval for the day the target Baumé is reached.">?</span></div></div>
+            <span class="help" data-tip="Days since the start (day 0). Solid lines: logged additions; dashed: stages not logged yet and the pressing day (forecast once the target date is known, else the plan). Blue dashed: forecast (decay model); grey dotted: straight line as in the spreadsheet. The shaded range is the 90 % confidence interval for reaching the target Baumé.">?</span></div></div>
           ${has || A.temps.length ? `<div class="chart-wrap"><canvas id="cTime"></canvas><div class="tip" id="tTime" hidden></div></div>
           <div class="legend">${legend()}</div>` : '<p class="hint">The chart starts with the first measurement.</p>'}
         </section>
         <section class="card">
           <div class="card-head"><div class="htitle"><h2>Forecast</h2>
-            <span class="help" data-tip="When Baumé reaches the target (from the target SMV), and the ABV it will have then. Uses the measurements from the 'forecast from day' of the plan on; excluded measurements are left out.">?</span></div></div>
+            <span class="help" data-tip="${esc(forecastHelp())}">?</span></div></div>
           ${forecastHtml()}
         </section>
         <div id="addBox"></div>
         <section class="card" id="measCard">
           <div class="card-head"><h2>Measurements</h2>
-            <div class="headbtns"><button id="mAdd" class="go">+ Measurement</button><button id="nAdd">+ Note</button></div></div>
+            <div class="headbtns">${colPicker()}<button id="mAdd" class="go">+ Measurement</button><button id="nAdd">+ Note</button></div></div>
+          ${calibration()}
           <div id="mForm"></div>
-          ${tableHtml()}
+          <div id="mTable">${tableHtml()}</div>
         </section>
         <div id="lotBox"></div>
         ${has ? `<section class="card"><div class="card-head"><h2>Analysis</h2></div>
           <div class="chartgrid">${[["cAB", "A/B line · Baumé over ABV"], ["cBMD", "BMD · Baumé × moromi day"],
-            ["cDis", "Dissolution · kg per kg rice"], ["cMol", "Molality · mol/kg (estimate)"]].map(([id, t]) =>
+            ["cDis", "Dissolution · per kg rice"], ["cMol", "Molality (estimate)"]].map(([id, t]) =>
             `<div><div class="ctitle">${t}</div><div class="chart-wrap"><canvas id="${id}"></canvas><div class="tip" id="${id}T" hidden></div></div></div>`).join("")}
           </div></section>` : ""}`;
       ac = additionsCard($("addBox"), b, A, load);
       lotsCard($("lotBox"), b, ins, () => A.lots, load).render();
-      const mEl = $("bMoromi"), tz = A.settings.tomezoe_ts;
-      if (mEl && tz) {
-        const md = (Date.now() / 1000 - tz) / 86400 + 1;
-        mEl.innerHTML = md >= 1 ? ` · moromi day ${Math.floor(md)}${A.settings.tomezoe_planned ? " (planned Tomezoe)" : ""}` : "";
-      }
       $("mAdd").onclick = () => openForm(null);
       $("nAdd").onclick = () => openForm({ kind: "note" });
-      root.querySelectorAll("tr[data-ev]").forEach(tr => tr.onclick = () =>
-        openForm({ kind: "measurement", ...A.rows.find(r => r.id === +tr.dataset.ev) }));
-      root.querySelectorAll("tr[data-note]").forEach(tr => tr.onclick = () =>
-        openForm({ kind: "note", ...A.notes.find(n => n.id === +tr.dataset.note) }));
+      wireTable();
+      root.querySelectorAll("[data-col]").forEach(cb => cb.onchange = () => {
+        const hid = hiddenCols();
+        if (cb.checked) hid.delete(cb.dataset.col); else hid.add(cb.dataset.col);
+        localStorage.setItem(MCOLS_KEY, JSON.stringify([...hid]));
+        $("mTable").innerHTML = tableHtml();
+        wireTable();
+      });
+      $("cSave").onclick = async () => {
+        try {
+          const nb = await api("PUT", "/api/batches/" + b.id, { settings: { brix_offset: $("cBrixOff").value, abv_offset: $("cAbvOff").value } });
+          b.settings = nb.settings;
+          setDirty(false);
+          await load();
+        } catch (e) { fail(e); }
+      };
+      ["cBrixOff", "cAbvOff"].forEach(k => $(k).addEventListener("input", () => setDirty(true)));
       const charts = [];
       if (has || A.temps.length) charts.push(courseChart());
       if (has) charts.push(...smallCharts());
@@ -592,9 +672,16 @@
       if (form) openForm(form.ev, true);
     }
 
+    function wireTable() {
+      root.querySelectorAll("tr[data-ev]").forEach(tr => tr.onclick = () =>
+        openForm({ kind: "measurement", ...A.rows.find(r => r.id === +tr.dataset.ev) }));
+      root.querySelectorAll("tr[data-note]").forEach(tr => tr.onclick = () =>
+        openForm({ kind: "note", ...A.notes.find(n => n.id === +tr.dataset.note) }));
+    }
+
     function legend() {
       const c = COL(), it = (color, label, kind = "dot") => `<span class="lgi ${kind}"><i style="--c:${color}"></i>${label}</span>`;
-      return [it(c.be, "Baumé"), it(c.abv, "ABV %"), it(c.tgt, "target", "dash"), it(c.be, "forecast", "dash"),
+      return [it(c.be, "Baumé"), it(c.abv, "ABV [%]"), it(c.tgt, "target", "dash"), it(c.be, "forecast", "dash"),
               it("#8b97a6", "straight line", "dash"), it(c.t, "temperature", "line"),
               '<span class="lgi">○ excluded</span>'].join("");
     }
@@ -615,8 +702,8 @@
       const end = f.decay && f.decay.end_day ? f.decay.end_day : f.linear && f.linear.end_day ? f.linear.end_day : null;
       const panels = [{
         weight: 3,
-        y: { min: beR[0], max: beR[1], fmt: v => v.toFixed(1), color: c.be },
-        y2: { min: 0, max: abvMax, fmt: v => v.toFixed(0), color: c.abv },
+        y: { min: beR[0], max: beR[1], fmt: v => v.toFixed(1), color: c.be, label: "Baumé [°Bé]" },
+        y2: { min: 0, max: abvMax, fmt: v => v.toFixed(0), color: c.abv, label: "ABV [%]" },
         layers: [
           end && end.low != null && { type: "vband", x0: end.low, x1: end.high ?? xmax, color: "rgba(90,169,255,.12)" },
           { type: "hline", y: f.target_be, color: c.tgt, dash: [5, 4], label: `target ${fx(f.target_be, 2)}` },
@@ -629,7 +716,7 @@
         ].filter(Boolean),
       }];
       if (dR) panels.push({
-        weight: 1, title: "ΔBé / day",
+        weight: 1, title: "ΔBé [°Bé/d]",
         y: { min: Math.min(dR[0], 0), max: dR[1], fmt: v => v.toFixed(1) },
         layers: [
           { type: "hline", y: s.stall_below, color: "rgba(255,138,128,.55)", dash: [3, 3] },
@@ -639,7 +726,7 @@
         ],
       });
       if (tR) panels.push({
-        weight: 1.3, title: A.temp_source === "tracker" ? `Temperature °C · ${b.settings.tracker}` : "Temperature °C",
+        weight: 1.3, title: A.temp_source === "tracker" ? `Temperature [°C] · ${b.settings.tracker}` : "Temperature [°C]",
         y: { min: tR[0], max: tR[1], fmt: v => v.toFixed(1), color: c.t },
         layers: [
           { type: "line", pts: temps, color: c.t, width: 1.4 },
@@ -653,14 +740,14 @@
         ? { x: logged.get(st.name), label: st.name, color: "rgba(230,233,238,.5)", dash: [1, 0] }
         : { x: st.day, label: st.name + " (plan)" });
       A.plan_vs_actual.other.forEach(a => markers.push({ x: a.day, label: a.stage, color: "rgba(90,169,255,.75)", dash: [1, 0] }));
-      markers.push({ x: f.press_day, label: "pressing (plan)", color: c.press });
+      if (f.press.day != null) markers.push({ x: f.press.day, label: `pressing (${f.press.source})`, color: c.press });
       if (now != null) markers.push({ x: now, label: "now", color: "rgba(230,233,238,.6)", dash: [1, 0] });
       const hover = rows.map(r => ({ x: r.day, html: tipHtml(r), prio: true }));
       const step = Math.max(1, Math.floor(temps.length / 400));
       temps.forEach((p, i) => { if (i % step === 0) hover.push({ x: p[0],
         html: `<div class="t">${fmtDate(A.temps[i][0])} · day ${fx(p[0], 1)}</div><div class="trow"><span>Temp</span><b class="core">${fx(p[1], 2)} °C</b></div>` }); });
       return miniChart($("cTime"), $("tTime"), {
-        height: tR ? 430 : 340, x: { min: 0, max: xmax, integer: true, label: "day" }, panels, markers, hover });
+        height: tR ? 450 : 350, x: { min: 0, max: xmax, integer: true, label: "Day [d]" }, panels, markers, hover });
     }
 
     // ── A/B line, BMD, dissolution, molality
@@ -671,8 +758,8 @@
         const xr = miniChart.range(xs, 0.08, extra.xmin || 2), yr = miniChart.range(ys, 0.1, extra.ymin || 0.2);
         if (!xr || !pts.length) { $(id).closest(".chart-wrap").innerHTML = '<p class="hint">No values yet.</p>'; return; }
         out.push(miniChart($(id), $(id + "T"), {
-          height: 210, x: { min: xr[0], max: xr[1], integer: !!extra.integer, fmt: extra.xfmt || (v => String(v)), label: extra.xlabel },
-          panels: [{ y: { min: yr[0], max: yr[1], fmt: ycfg.fmt, color: ycfg.color }, layers: (extra.layers || []).concat([
+          height: 230, x: { min: xr[0], max: xr[1], integer: !!extra.integer, fmt: extra.xfmt || (v => String(v)), label: extra.xlabel },
+          panels: [{ y: { min: yr[0], max: yr[1], fmt: ycfg.fmt, color: ycfg.color, label: ycfg.label }, layers: (extra.layers || []).concat([
             { type: "line", pts: pts.filter(p => !p[2].hollow), color: ycfg.color, width: 1.4 },
             { type: "points", pts, color: ycfg.color }]) }],
           hover: pts.map(p => ({ x: p[0], html: tipHtml(p[3]) })),
@@ -680,17 +767,17 @@
       };
       const ab = rows.filter(r => r.abv != null && r.baume != null).map(r => [r.abv, r.baume, { hollow: r.excluded }, r]);
       const abt = f.ab && f.ab.abv_at_target;
-      small("cAB", ab, { fmt: v => v.toFixed(1), color: c.be }, {
-        xlabel: "ABV %", xs: abt ? [abt.value, abt.low, abt.high].filter(v => v != null) : [], ys: [f.target_be], ymin: 2,
+      small("cAB", ab, { fmt: v => v.toFixed(1), color: c.be, label: "Baumé [°Bé]" }, {
+        xlabel: "ABV [%]", xs: abt ? [abt.value, abt.low, abt.high].filter(v => v != null) : [], ys: [f.target_be], ymin: 2,
         layers: [
           { type: "hline", y: f.target_be, color: c.tgt, dash: [5, 4] },
           abt && abt.low != null && { type: "hband", x0: abt.low, x1: abt.high ?? abt.value + 3, y: f.target_be, color: "rgba(90,169,255,.3)" },
           f.curves.ab && { type: "line", pts: f.curves.ab, color: "rgba(139,151,166,.75)", dash: [2, 4], width: 1.4 },
         ].filter(Boolean) });
       const byM = key => rows.filter(r => mday(r) && r[key] != null).map(r => [r.moromi_day, r[key], { hollow: r.excluded }, r]);
-      small("cBMD", byM("bmd"), { fmt: v => v.toFixed(0), color: c.be }, { integer: true, xlabel: "moromi day", ymin: 5 });
-      small("cDis", byM("dissolution"), { fmt: v => v.toFixed(2), color: c.abv }, { integer: true, xlabel: "moromi day", ymin: 0.05 });
-      small("cMol", byM("molality"), { fmt: v => v.toFixed(1), color: c.heat }, { integer: true, xlabel: "moromi day", ymin: 0.3 });
+      small("cBMD", byM("bmd"), { fmt: v => v.toFixed(0), color: c.be, label: "BMD [°Bé·d]" }, { integer: true, xlabel: "Moromi day [d]", ymin: 5 });
+      small("cDis", byM("dissolution"), { fmt: v => v.toFixed(2), color: c.abv, label: "Dissolution [kg/kg]" }, { integer: true, xlabel: "Moromi day [d]", ymin: 0.05 });
+      small("cMol", byM("molality"), { fmt: v => v.toFixed(1), color: c.heat, label: "Molality [mol/kg]" }, { integer: true, xlabel: "Moromi day [d]", ymin: 0.3 });
       return out;
     }
 
@@ -726,8 +813,8 @@
           <div class="mgroups">
             <div class="mgroup"><h3>${isNew ? "New measurement" : "Measurement"}</h3>
               <label>Date &amp; time<input type="datetime-local" id="fTs" value="${localInput(ev.ts || Date.now() / 1000)}"></label>
-              <label>Brix °Bx (refractometer)<input type="number" step="0.1" id="fBrix" value="${v(d.brix)}"></label>
-              <label>Temperature °C (optional)<input type="number" step="0.1" id="fTemp" value="${v(d.temp_c)}"></label>
+              <label>Brix [°Bx] (refractometer)<input type="number" step="0.1" id="fBrix" value="${v(d.brix)}"></label>
+              <label>Temperature [°C] (optional)<input type="number" step="0.1" id="fTemp" value="${v(d.temp_c)}"></label>
             </div>
             <div class="mgroup"><h3>Specific gravity</h3>
               <label class="chk"><input type="radio" name="fMode" value="flask"${direct ? "" : " checked"}> Pycnometer</label>
@@ -735,15 +822,15 @@
               <div id="fFlaskBox"${direct ? " hidden" : ""}>
                 <label>Flask<select id="fFlask"><option value="">— weights below —</option>
                   ${flasks.map(x => `<option${x.name === flask ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
-                <label>Empty g<input type="number" step="0.001" id="fEmpty" value="${v(empty)}"></label>
-                <label>With water g<input type="number" step="0.001" id="fWater" value="${v(water)}"></label>
-                <label>With sample g<input type="number" step="0.001" id="fSample" value="${v(d.flask_sample_g)}"></label>
+                <label>Empty [g]<input type="number" step="0.001" id="fEmpty" value="${g3(empty)}"></label>
+                <label>With water [g]<input type="number" step="0.001" id="fWater" value="${g3(water)}"></label>
+                <label>With sample [g]<input type="number" step="0.001" id="fSample" value="${g3(d.flask_sample_g)}"></label>
               </div>
               <div id="fSgBox"${direct ? "" : " hidden"}><label>SG<input type="number" step="0.0001" id="fSg" value="${v(d.sg)}"></label></div>
             </div>
             <div class="mgroup"><h3>Optional</h3>
-              <label>Acidity ml<input type="number" step="0.1" id="fAcid" value="${v(d.acidity)}"></label>
-              <label>Amino acidity ml<input type="number" step="0.1" id="fAmino" value="${v(d.amino)}"></label>
+              <label>Acidity [ml]<input type="number" step="0.1" id="fAcid" value="${v(d.acidity)}"></label>
+              <label>Amino acidity [ml]<input type="number" step="0.1" id="fAmino" value="${v(d.amino)}"></label>
               <label class="chk"><input type="checkbox" id="fExcl"${ev.excluded ? " checked" : ""}> Exclude from ΔBé and forecast</label>
             </div>
           </div>
@@ -783,7 +870,7 @@
       });
       if ($("fFlask")) $("fFlask").onchange = () => {
         const x = flasks.find(f => f.name === $("fFlask").value);
-        if (x) { $("fEmpty").value = v(x.empty_g); $("fWater").value = v(x.water_g); }
+        if (x) { $("fEmpty").value = g3(x.empty_g); $("fWater").value = g3(x.water_g); }
         preview();
       };
       const close = () => { form = null; box.innerHTML = ""; setDirty(false); };
@@ -808,7 +895,7 @@
       if (!keep && first) setTimeout(() => first.focus({ preventScroll: true }), 300);
     }
 
-    return { load, openForm: ev => openForm(ev), openAddition: () => ac && ac.open(null) };
+    return { load };
   }
 
   // ───────────────────────────────────────── rice lots
@@ -840,8 +927,8 @@
             gain soaked ${signed(rt.soaked, 0)} %, steamed ${signed(rt.steamed, 0)} %, koji dekoji ${signed(rt.dekoji, 0)} %, dried ${signed(rt.dried, 0)} %</p>
           <div id="lForm"></div>
           ${lots.length ? `<div class="tablewrap"><table class="list mtable">
-            <thead><tr><th>Lot</th><th>Kind</th><th>Date</th><th>Dry g</th><th>Soaked</th><th>Steamed</th>
-              <th>Dekoji</th><th>Dried</th><th title="Amount logged in additions, in the lot's last weighed state">Used g</th></tr></thead>
+            <thead><tr><th>Lot</th><th>Kind</th><th>Date</th><th>Dry [g]</th><th>Soaked [g]</th><th>Steamed [g]</th>
+              <th>Dekoji [g]</th><th>Dried [g]</th><th title="Amount logged in additions, in the lot's last weighed state">Used [g]</th></tr></thead>
             <tbody>${lots.map(x => `<tr data-lot="${x.id}">
               <td class="nm">${esc(x.name)}</td><td>${x.kind}</td><td>${fmtDate(x.ts)}</td><td>${grams(x.input_g)}</td>
               ${["soaked", "steamed", "dekoji", "dried"].map(st => `<td>${cell(x, st)}</td>`).join("")}
@@ -875,13 +962,13 @@
               <label class="chk"><input type="radio" name="lKind" value="kakemai"${x.kind === "kakemai" ? " checked" : ""}> Kakemai (steamed rice)</label>
               <label class="chk"><input type="radio" name="lKind" value="koji"${x.kind === "koji" ? " checked" : ""}> Koji</label>
               <label>Date<input type="datetime-local" id="lTs" value="${localInput(x.ts)}"></label>
-              <label>Dry input g<input type="number" step="1" id="lInput" value="${v(x.input_g)}"></label>
+              <label>Dry input [g]<input type="number" step="1" id="lInput" value="${v(x.input_g)}"></label>
             </div>
           </div>
           <div class="wstages">${LOT_STAGES[x.kind].map(st => `
             <div class="wrow">
               <div class="wlbl">${STAGE_LBL[st]} <span class="dim">target ${signed(rt[st], 0)} %</span></div>
-              <label class="gross">Gross g<input type="number" step="1" data-gross="${st}" value="${v(((x.weights || {})[st] || {}).gross_g)}"></label>
+              <label class="gross">Gross [g]<input type="number" step="1" data-gross="${st}" value="${v(((x.weights || {})[st] || {}).gross_g)}"></label>
               <div class="tares">${tareList(x, st).map((t, i) => `
                 <label class="tare"><input type="checkbox" data-tare="${st}" data-i="${i}" data-name="${esc(t.name)}"${t.on ? " checked" : ""}>
                   ${esc(t.name)} <input type="number" step="1" data-tg="${st}" data-i="${i}" value="${v(t.g)}"></label>`).join("")
@@ -962,8 +1049,8 @@
             <div class="headbtns"><button id="aAdd">+ Addition</button></div></div>
           <div id="aForm"></div>
           <div class="tablewrap"><table class="list mtable">
-            <thead><tr><th>Stage</th><th>Plan day</th><th>Logged</th><th title="dry rice, logged / plan">Kakemai g</th>
-              <th title="dry rice, logged / plan">Koji g</th><th title="logged / plan">Water ml</th><th>Extras</th></tr></thead>
+            <thead><tr><th>Stage</th><th>Plan day [d]</th><th>Logged</th><th title="dry rice, logged / plan">Kakemai [g]</th>
+              <th title="dry rice, logged / plan">Koji [g]</th><th title="logged / plan">Water [ml]</th><th>Extras</th></tr></thead>
             <tbody>${pva.stages.map(r => {
               const a = r.actual;
               const ex = a ? a.extras.map(e => esc(e.name)).join(", ") || "–"
@@ -1039,17 +1126,17 @@
                 <option value=""${names.includes(d.stage) ? "" : " selected"}>other …</option></select></label>
               <label id="aOtherL"${names.includes(d.stage) ? " hidden" : ""}>Name<input id="aOther" class="txt" value="${esc(names.includes(d.stage) ? "" : d.stage)}" placeholder="e.g. Yodan"></label>
               <label>Date &amp; time<input type="datetime-local" id="aTs" value="${localInput(a.ts || Date.now() / 1000)}"></label>
-              <label>Water ml<input type="number" step="1" id="aWater" value="${v(d.water_ml)}"></label>
+              <label>Water [ml]<input type="number" step="1" id="aWater" value="${v(d.water_ml)}"></label>
               <div class="sub">${planned ? `plan ${fx(planned.water_ml, 0)} ml` : ""}</div>
             </div>
             <div class="mgroup"><h3>Kakemai</h3>
               <label>From lot${lotSel("aKLot", kLots, d.kakemai_lot)}</label>
-              <label>Amount g<input type="number" step="1" id="aKG" value="${v(d.kakemai_g)}"></label>
+              <label>Amount [g]<input type="number" step="1" id="aKG" value="${v(d.kakemai_g)}"></label>
               <div class="sub" id="aKOut"></div>
             </div>
             <div class="mgroup"><h3>Koji</h3>
               <label>From lot${lotSel("aJLot", jLots, d.koji_lot)}</label>
-              <label>Amount g<input type="number" step="1" id="aJG" value="${v(d.koji_g)}"></label>
+              <label>Amount [g]<input type="number" step="1" id="aJG" value="${v(d.koji_g)}"></label>
               <div class="sub" id="aJOut"></div>
             </div>
             <div class="mgroup"><h3>Extras</h3>
@@ -1137,17 +1224,17 @@
             <span class="dirtyhint" hidden>unsaved changes</span></div>
           <div class="mgroups">
             <div class="mgroup"><h3>Calibration for new batches</h3>
-              <label>Brix offset (added to each reading)<input type="number" step="0.1" data-k="brix_offset" value="${ins.brix_offset}"></label>
-              <label>ABV offset % (added to the result)<input type="number" step="0.1" data-k="abv_offset" value="${ins.abv_offset}"></label>
+              <label>Brix offset [°Bx] (added to each reading)<input type="number" step="0.1" data-k="brix_offset" value="${ins.brix_offset}"></label>
+              <label>ABV offset [%] (added to the result)<input type="number" step="0.1" data-k="abv_offset" value="${ins.abv_offset}"></label>
             </div>
           </div>
           <h3 class="subhead">Pycnometer flasks</h3>
           <div class="tablewrap"><table class="ptable">
-            <thead><tr><th>Name</th><th>Empty g</th><th>With water g</th><th>Water g</th><th></th></tr></thead>
+            <thead><tr><th>Name</th><th>Empty [g]</th><th>With water [g]</th><th>Water [g]</th><th></th></tr></thead>
             <tbody>${ins.flasks.map((f, i) => `<tr>
               <td><input class="nm wide" data-f="${i}.name" value="${esc(f.name)}"></td>
-              <td><input type="number" step="0.001" data-f="${i}.empty_g" value="${f.empty_g ?? ""}" style="width:90px"></td>
-              <td><input type="number" step="0.001" data-f="${i}.water_g" value="${f.water_g ?? ""}" style="width:90px"></td>
+              <td><input type="number" step="0.001" data-f="${i}.empty_g" value="${g3(f.empty_g)}" style="width:90px"></td>
+              <td><input type="number" step="0.001" data-f="${i}.water_g" value="${g3(f.water_g)}" style="width:90px"></td>
               <td class="out">${f.empty_g != null && f.water_g != null ? (f.water_g - f.empty_g).toFixed(3) : "–"}</td>
               <td><button class="x" data-del="${i}" title="Remove">✕</button></td></tr>`).join("")
               || '<tr><td colspan="5" class="hint">No flasks yet.</td></tr>'}</tbody>
@@ -1155,7 +1242,7 @@
           <div class="btns"><button id="iAdd">+ Flask</button></div>
           <h3 class="subhead">Tares for weighing rice</h3>
           <div class="tablewrap"><table class="ptable">
-            <thead><tr><th>Name</th><th>Weight g</th><th></th></tr></thead>
+            <thead><tr><th>Name</th><th>Weight [g]</th><th></th></tr></thead>
             <tbody>${ins.tares.map((t, i) => `<tr>
               <td><input class="nm wide" data-t="${i}.name" value="${esc(t.name)}"></td>
               <td><input type="number" step="1" data-t="${i}.g" value="${t.g ?? ""}" style="width:90px"></td>

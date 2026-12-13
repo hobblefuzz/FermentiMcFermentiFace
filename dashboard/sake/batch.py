@@ -24,6 +24,7 @@ from dataclasses import asdict
 
 from . import analysis as A
 from . import forecast as F
+from . import plan as P
 from . import recipe as R
 from . import rice as RICE
 from .analysis import DAY
@@ -283,6 +284,20 @@ def water_for(volume_l, abv_now, abv_target):
     return R.water_for_abv(volume_l, abv_now, abv_target)
 
 
+def moromi_marks(plan: dict, adds: list[dict], start_ts: float) -> dict:
+    """When the moromi stages happened: the first stage after the Moto
+    (Hatsuzoe) and the Tomezoe stage — logged addition, else the plan."""
+    def mark(stage):
+        if not stage:
+            return None
+        got = [a["ts"] for a in adds if a["stage"] == stage["name"]]
+        return {"name": stage["name"], "ts": min(got) if got else start_ts + stage["day"] * DAY,
+                "planned": not got}
+    st = plan["stages"]
+    tome = next((x for x in st if x["name"] == plan["tome_stage"]), None)
+    return {"hatsu": mark(st[1] if len(st) > 1 else None), "tome": mark(tome)}
+
+
 def tome_day(plan: dict) -> float | None:
     for st in plan.get("stages", []):
         if st.get("name") == plan.get("tome_stage"):
@@ -406,14 +421,19 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
     meas, rows, temps, source, s, lots_, adds = evaluate(batch, events, temps)
 
     target_be = F.target_baume(plan["targets"]["smv"])
-    press_day = plan["targets"]["press_day"]
     from_day = plan["analysis"]["regression_from_day"]
+    # pressing: planned from the (logged, else planned) Tomezoe; once the decay
+    # model predicts when the target is reached, that date takes over
+    press_day = P.press_day(plan, None if s.tomezoe_ts is None else (s.tomezoe_ts - s.start_ts) / DAY)
     fc = F.forecast(rows, target_be, from_day=from_day, planned_press_day=press_day)
+    press = {"plan_day": press_day, "day": press_day, "source": "plan"}
+    if fc.decay and fc.decay.end_day:
+        press.update(day=fc.decay.end_day.value, source="forecast")
 
     last_day = max((r.day for r in rows), default=0.0)
     if now is not None and not batch.get("finished"):
         last_day = max(last_day, (now - s.start_ts) / DAY)
-    ends = [last_day, press_day]
+    ends = [last_day] + ([press_day] if press_day is not None else [])
     for est in (fc.decay.end_day if fc.decay else None, fc.linear.end_day if fc.linear else None):
         if est:
             ends += [v for v in (est.value, est.high) if v is not None]
@@ -439,6 +459,7 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
 
     return _finite({
         "settings": {**asdict(s), "tomezoe_planned": not tome_logged},
+        "moromi": moromi_marks(plan, adds, s.start_ts),
         "stages": [{"name": st["name"], "day": st["day"]} for st in plan["stages"]],
         "lots": lots_,
         "additions": adds,
@@ -452,7 +473,7 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
             "target_be": target_be,
             "target_abv": plan["targets"]["abv"],
             "from_day": from_day,
-            "press_day": press_day,
+            "press": press,
             "linear": asdict(fc.linear) if fc.linear else None,
             "decay": asdict(fc.decay) if fc.decay else None,
             "ab": asdict(fc.ab) if fc.ab else None,
