@@ -919,6 +919,13 @@
         <div id="kojiBox"></div>
         <div id="addBox"></div>
         <div id="schedBox"></div>
+        <section class="card" id="measCard">
+          <div class="card-head"><h2>Measurements</h2>
+            <div class="headbtns">${colPicker()}<button id="mAdd" class="go">+ Measurement</button><button id="nAdd">+ Note</button></div></div>
+          ${settingsBox()}
+          <div id="mForm"></div>
+          <div id="mTable">${tableHtml()}</div>
+        </section>
         <section class="card">
           <div class="card-head"><div class="htitle"><h2>Course</h2>
             <span class="help" data-tip="Days since the start (day 0). Solid lines: logged additions; dashed: stages not logged yet and the pressing day (forecast once the target date is known, else the plan). Blue dashed: forecast (decay model); grey dotted: straight line as in the spreadsheet. The shaded range is the 90 % confidence interval for reaching the target Baumé. With a reference course: its bands (±1 SD darker, ±2 SD lighter) around a dotted centre line, Baumé and ABV in their colours. Zoom: drag across the chart (touch: pinch, trackpad: pinch); swipe sideways to move; double-click or Reset zoom shows everything. Tick the legend entries to show or hide parts.">?</span></div>
@@ -932,19 +939,12 @@
             <span class="help" data-tip="${esc(forecastHelp())}">?</span></div></div>
           ${forecastHtml()}
         </section>
-        <div id="yieldBox"></div>
-        <section class="card" id="measCard">
-          <div class="card-head"><h2>Measurements</h2>
-            <div class="headbtns">${colPicker()}<button id="mAdd" class="go">+ Measurement</button><button id="nAdd">+ Note</button></div></div>
-          ${settingsBox()}
-          <div id="mForm"></div>
-          <div id="mTable">${tableHtml()}</div>
-        </section>
         ${has ? `<section class="card"><div class="card-head"><h2>Analysis</h2></div>
           <div class="chartgrid">${[["cAB", "A/B line · Baumé over ABV"], ["cBMD", "BMD · Baumé × moromi day"],
             ["cDis", "Dissolution · per kg rice"], ["cMol", "Molality (estimate)"]].map(([id, t]) =>
             `<div><div class="ctitle">${t}</div><div class="chart-wrap"><canvas id="${id}"></canvas><div class="tip" id="${id}T" hidden></div></div></div>`).join("")}
           </div></section>` : ""}
+        <div id="yieldBox"></div>
         <div id="costBox"></div>`;
       ac = additionsCard($("addBox"), b, A, load);
       yieldCard($("yieldBox"), b, A, load);
