@@ -416,3 +416,20 @@ td.wst-bad { color:#ff8a80 !important; font-weight:600; }
 td.wst-unknown { color:var(--dim) !important; }
 table.wlim td input:disabled, table.wlim td select:disabled { opacity:.45; }
 .mgroup .sub a, p.hint a { color:var(--accent); }
+
+/* batch page tabs (brewing.js batchDetail) */
+.btabs { display:flex; gap:.4rem; overflow-x:auto; scrollbar-width:none; position:sticky; top:0; z-index:5;
+  background:var(--bg); padding:.55rem 0; margin:-.3rem 0 .2rem; }
+.btabs::-webkit-scrollbar { display:none; }
+.btabs button { background:var(--card); border:1px solid var(--line); border-radius:10px; color:var(--dim);
+  padding:.5rem .95rem; cursor:pointer; font-size:.92rem; }
+.btabs button:hover { color:var(--fg); }
+@media (max-width:640px) {
+  .btabs { gap:.3rem; padding:.4rem 0; }
+  .btabs button { flex:1 0 auto; padding:.45rem .55rem; font-size:.85rem; white-space:nowrap; }
+}
+.btabs button.active { background:var(--accent); color:#04121f; border-color:var(--accent); font-weight:600; }
+#view-batches[data-tab="rice"] [data-tab]:not([data-tab="rice"]),
+#view-batches[data-tab="stages"] [data-tab]:not([data-tab="stages"]),
+#view-batches[data-tab="moromi"] [data-tab]:not([data-tab="moromi"]),
+#view-batches[data-tab="costs"] [data-tab]:not([data-tab="costs"]) { display:none; }

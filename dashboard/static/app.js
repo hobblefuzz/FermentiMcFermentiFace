@@ -533,11 +533,11 @@ async function showLinks() {
   if (activeView === "fermenter") {
     const since = now - rangeMin * 60;
     chips($("fLinks"), links.koji.filter(k => k.t1 >= since && k.t0 <= now)
-      .map(k => [`#batches/${k.batch_id}`, `${k.batch} · ${k.lot}${k.ongoing ? "" : " (run ended)"}`]));
+      .map(k => [`#batches/${k.batch_id}/rice`, `${k.batch} · ${k.lot}${k.ongoing ? "" : " (run ended)"}`]));
   } else if (activeView === "tracker") {
     const since = now - mRangeMin * 60;
     chips($("mLinks"), (links.trackers[mDevice] || []).filter(x => x.t1 >= since && x.t0 <= now)
-      .map(x => [`#batches/${x.batch_id}`, `${x.batch} · ${x.status === "finished" ? "finished" : "day " + Math.floor((now - x.t0) / 86400)}`]));
+      .map(x => [`#batches/${x.batch_id}/moromi`, `${x.batch} · ${x.status === "finished" ? "finished" : "day " + Math.floor((now - x.t0) / 86400)}`]));
   }
 }
 

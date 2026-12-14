@@ -1,6 +1,6 @@
 "use strict";
 // Batches and recipe templates.
-// Views: #batches (list), #batches/<id>, #templates (list), #templates/<id>,
+// Views: #batches (list), #batches/<id>[/rice|stages|moromi|costs], #templates (list), #templates/<id>,
 // #references (list), #references/<id>, #instruments. A started batch shows its course, forecast, additions against
 // the plan, measurements and rice lots.
 // All amounts are computed on the server (/api/sake/calc) by the same tested
@@ -62,6 +62,7 @@
   function planEditor(root, plan, amounts, opts) {
     let p = structuredClone(plan), a = amounts, timer = null, te = null;
     const ro = !!opts.readonly, dis = ro ? " disabled" : "";
+    const tab = t => opts.tabs ? ` data-tab="${t}"` : "";        // batch page: which tab shows the card
     const uid = Math.random().toString(36).slice(2, 8);
 
     const inp = (path, val, attrs = "") =>
@@ -75,7 +76,7 @@
       const sizeVessel = p.size.mode !== "rice";
       root.innerHTML = `
         <div class="problems" data-out="problems" hidden></div>
-        <section class="card">
+        <section class="card"${tab("stages")}>
           <div class="card-head"><h2>Size &amp; ratios</h2></div>
           <div class="mgroups">
             <div class="mgroup"><h3>Batch size</h3>
@@ -93,7 +94,7 @@
           <div class="stats totals" data-out="totals"></div>
         </section>
 
-        <section class="card">
+        <section class="card"${tab("stages")}>
           <div class="card-head"><div class="htitle"><h2>Stages</h2>
             <span class="help" data-tip="Shares of the total rice, koji rice and water per stage; each column has to add up to 100 %. Day = planned day after the start (day 0). The marked stage starts moromi day 1 (usually Tomezoe).">?</span></div></div>
           <div class="tablewrap"><table class="ptable">
@@ -121,7 +122,7 @@
           ${ro ? "" : '<div class="btns"><button data-add="stage">+ Stage</button></div>'}
         </section>
 
-        <section class="card">
+        <section class="card"${tab("stages")}>
           <div class="card-head"><h2>Additions</h2></div>
           <div class="tablewrap"><table class="ptable">
             <thead><tr><th>Name</th><th>Dose</th><th>Unit</th><th>Per</th><th>Added at</th><th>Amount</th>${ro ? "" : "<th></th>"}</tr></thead>
@@ -147,7 +148,7 @@
           </div>
         </section>
 
-        ${p.water || (opts.water && !ro) ? `<section class="card">
+        ${p.water || (opts.water && !ro) ? `<section class="card"${tab("stages")}>
           <div class="card-head"><div class="htitle"><h2>Brewing water</h2>
             <span class="help" data-tip="The blend of waters this recipe is planned with, from the water calculator. Its salts are in the additions above (per L of total water); its price per litre goes into the costs instead of the price list's water. Litres follow the total water of the plan.">?</span></div>
             ${opts.water && !ro ? '<div class="headbtns"><button data-water>💧 Water calculator</button></div>' : ""}</div>
@@ -160,7 +161,7 @@
           : '<p class="hint">No blend planned: the costs use the water price of the price list. The water calculator suggests a blend and its salts and writes them into this plan.</p>'}
         </section>` : ""}
 
-        <section class="card">
+        <section class="card"${tab("moromi")}>
           <div class="card-head"><div class="htitle"><h2>Targets &amp; analysis</h2>
             <span class="help" data-tip="Used by the measurements and forecasts of a batch. Bound water: water taken up by the rice when soaking and steaming, in % of the dry rice — enters the dissolution value. Expected yield: genshu in % of water + koji × 1.2 + kakemai × 1.4 (litres, as the spreadsheet); a pressed batch shows its real value to set this. Bottling ABV: what the genshu is diluted to. Rice gains: expected weight over the dry input after each step; rice lots are compared against them (a batch has them in its rice lots card). Warning limits for the measurements are set per batch.">?</span></div></div>
           <div class="mgroups">
@@ -545,6 +546,7 @@
   }
 
   async function batchList() {
+    delete vb.dataset.tab;
     const [list, tpls] = await Promise.all([api("GET", "/api/batches"), loadTemplates()]);
     const tname = id => (tpls.find(t => t.id === id) || {}).name || "–";
     const now = Date.now() / 1000;
@@ -579,7 +581,12 @@
     };
   }
 
-  async function batchDetail(id) {
+  // The batch page is split into tabs; every card carries data-tab and CSS
+  // shows the cards of the active tab (#view-batches[data-tab]). The tab is
+  // part of the address: #batches/<id>/<tab>.
+  const BTABS = [["rice", "Rice & Koji"], ["stages", "Stages"], ["moromi", "Moromi"], ["costs", "Costs"]];
+  const batchTabs = {};                               // batch id → last tab shown
+  async function batchDetail(id, want) {
     let b;
     try { b = await api("GET", "/api/batches/" + id); }
     catch (e) { vb.innerHTML = `<section class="card"><p>${esc(e.message)}</p><a href="#batches">← Batches</a></section>`; return; }
@@ -597,6 +604,8 @@
       if (running) meta += ` · <b>day ${Math.floor(day)}</b>`;
     }
     if (b.finished) meta += ` · finished ${fmtDate(b.finished)}`;
+    const tabOk = t => BTABS.some(x => x[0] === t);
+    let tab = tabOk(want) ? want : tabOk(batchTabs[id]) ? batchTabs[id] : planned ? "stages" : "moromi";
     vb.innerHTML = `
       <section class="card">
         <div class="card-head">
@@ -642,11 +651,34 @@
           </div>
         </details>
       </section>
+      <nav class="btabs" role="tablist">${BTABS.map(([k, l]) =>
+        `<button role="tab" data-btab="${k}">${l}</button>`).join("")}</nav>
       ${started ? `<div id="bAnalysis"></div>
-      <details class="plandetails"><summary>Plan · frozen at the start</summary><div id="bEditor"></div></details>`
-      : '<div id="bEditor"></div><div id="bLots"></div><div id="bKoji"></div><div id="bSched"></div><div id="bCosts"></div>'}`;
-    const ed = planEditor($("bEditor"), b.plan, b.amounts, { readonly: !planned, batch: true, onChange: () => setDirty(true),
-      water: `batch/${id}`, beforeWater: async () => { if (dirty) await save(); } });
+      <details class="plandetails" data-tab="stages"><summary>Plan · frozen at the start</summary><div id="bEditor"></div></details>`
+      : `<div id="bEditor"></div>
+        <section class="card" data-tab="moromi"><p class="hint">Measurements, course, forecast, analysis and pressing
+          follow once the batch is started (▶ Start …).</p></section>
+        <div id="bLots" data-tab="rice"></div><div id="bKoji" data-tab="rice"></div>
+        <div id="bSched" data-tab="stages"></div><div id="bCosts" data-tab="costs"></div>`}`;
+    const setTab = t => {
+      tab = batchTabs[id] = t;
+      vb.dataset.tab = t;
+      vb.querySelectorAll("[data-btab]").forEach(bt => {
+        bt.classList.toggle("active", bt.dataset.btab === t);
+        bt.setAttribute("aria-selected", bt.dataset.btab === t);
+      });
+      history.replaceState(null, "", `#batches/${id}/${t}`);    // no hashchange: the page stays as it is
+      lastHash = location.hash;
+      window.dispatchEvent(new Event("resize"));            // charts drawn while hidden get their size
+    };
+    vb.querySelectorAll("[data-btab]").forEach(bt => bt.onclick = () => {
+      setTab(bt.dataset.btab);
+      const nav = vb.querySelector(".btabs"), y = nav.getBoundingClientRect().top + window.scrollY;
+      if (window.scrollY > y) window.scrollTo(0, y);       // start the tab at its top
+    });
+    setTab(tab);
+    const ed = planEditor($("bEditor"), b.plan, b.amounts, { readonly: !planned, batch: true, tabs: planned,
+      onChange: () => setDirty(true), water: `batch/${id}`, beforeWater: async () => { if (dirty) await save(); } });
     const av = started ? analysisView($("bAnalysis"), b) : null;
     ["bName", "bTracker", "bBrixOff", "bAbvOff"].forEach(k => $(k) && $(k).addEventListener("input", () => setDirty(true)));
     const save = async () => {
@@ -935,18 +967,18 @@
       const has = A.rows.length > 0;
       root.innerHTML = `
         <div class="problems"${A.warnings.length ? "" : " hidden"}>${A.warnings.map(w => "⚠ " + esc(w)).join("<br>")}</div>
-        <div id="lotBox"></div>
-        <div id="kojiBox"></div>
-        <div id="addBox"></div>
-        <div id="schedBox"></div>
-        <section class="card" id="measCard">
+        <div id="lotBox" data-tab="rice"></div>
+        <div id="kojiBox" data-tab="rice"></div>
+        <div id="addBox" data-tab="stages"></div>
+        <div id="schedBox" data-tab="stages"></div>
+        <section class="card" id="measCard" data-tab="moromi">
           <div class="card-head"><h2>Measurements</h2>
             <div class="headbtns">${colPicker()}<button id="mAdd" class="go">+ Measurement</button><button id="nAdd">+ Note</button></div></div>
           ${settingsBox()}
           <div id="mForm"></div>
           <div id="mTable">${tableHtml()}</div>
         </section>
-        <section class="card">
+        <section class="card" data-tab="moromi">
           <div class="card-head"><div class="htitle"><h2>Course</h2>
             <span class="help" data-tip="Days since the start (day 0). Solid lines: logged additions; dashed: stages not logged yet and the pressing day (forecast once the target date is known, else the plan). Blue dashed: forecast (decay model); grey dotted: straight line as in the spreadsheet. The shaded range is the 90 % confidence interval for reaching the target Baumé. With a reference course: its bands (±1 SD darker, ±2 SD lighter) around a dotted centre line, Baumé and ABV in their colours. Zoom: drag across the chart (touch: pinch, trackpad: pinch); swipe sideways to move; double-click or Reset zoom shows everything. Tick the legend entries to show or hide parts.">?</span></div>
             <div class="headbtns"><label class="refpick">Reference <select id="refSel">${refOptions(refsCache || [], b.plan.reference)}</select></label>
@@ -954,18 +986,18 @@
           ${has || A.temps.length ? `<div class="chart-wrap"><canvas id="cTime"></canvas><div class="tip" id="tTime" hidden></div></div>
           <div class="legend">${legend()}</div>` : '<p class="hint">The chart starts with the first measurement.</p>'}
         </section>
-        <section class="card">
+        <section class="card" data-tab="moromi">
           <div class="card-head"><div class="htitle"><h2>Forecast</h2>
             <span class="help" data-tip="${esc(forecastHelp())}">?</span></div></div>
           ${forecastHtml()}
         </section>
-        ${has ? `<section class="card"><div class="card-head"><h2>Analysis</h2></div>
+        ${has ? `<section class="card" data-tab="moromi"><div class="card-head"><h2>Analysis</h2></div>
           <div class="chartgrid">${[["cAB", "A/B line · Baumé over ABV"], ["cBMD", "BMD · Baumé × moromi day"],
             ["cDis", "Dissolution · per kg rice"], ["cMol", "Molality (estimate)"]].map(([id, t]) =>
             `<div><div class="ctitle">${t}</div><div class="chart-wrap"><canvas id="${id}"></canvas><div class="tip" id="${id}T" hidden></div></div></div>`).join("")}
           </div></section>` : ""}
-        <div id="yieldBox"></div>
-        <div id="costBox"></div>`;
+        <div id="yieldBox" data-tab="moromi"></div>
+        <div id="costBox" data-tab="costs"></div>`;
       ac = additionsCard($("addBox"), b, A, load);
       yieldCard($("yieldBox"), b, A, load);
       costsCard($("costBox"), b, () => A, load);
@@ -2483,7 +2515,7 @@
   document.addEventListener("viewshown", e => {
     const { view, sub } = e.detail;
     const id = sub && sub[0] ? +sub[0] : null;
-    if (view === "batches") (id ? batchDetail(id) : batchList()).catch(fail);
+    if (view === "batches") (id ? batchDetail(id, sub[1]) : batchList()).catch(fail);
     if (view === "templates") (id ? templateDetail(id) : templateList()).catch(fail);
     if (view === "references") (id ? referenceDetail(id) : referenceList()).catch(fail);
     if (view === "instruments") instrumentsView().catch(fail);

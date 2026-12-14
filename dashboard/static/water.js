@@ -206,7 +206,7 @@
       try {
         await api("POST", "/api/water/apply", { [`${kind}_id`]: target.id, sources: R.sources, litres,
           grams: col === "manual" ? manual.grams : r.grams, profile: { ref: ref(prof), name: prof.name } });
-        location.hash = `${kind === "template" ? "templates" : "batches"}/${target.id}`;
+        location.hash = kind === "template" ? `templates/${target.id}` : `batches/${target.id}/stages`;
       } catch (e) { fail(e); }
     }
 
