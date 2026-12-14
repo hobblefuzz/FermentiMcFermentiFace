@@ -433,3 +433,14 @@ table.wlim td input:disabled, table.wlim td select:disabled { opacity:.45; }
 #view-batches[data-tab="stages"] [data-tab]:not([data-tab="stages"]),
 #view-batches[data-tab="moromi"] [data-tab]:not([data-tab="moromi"]),
 #view-batches[data-tab="costs"] [data-tab]:not([data-tab="costs"]) { display:none; }
+
+/* backups (backup.js) */
+.remind { display:flex; align-items:center; gap:.8rem; flex-wrap:wrap; background:#14202c; border:1px solid var(--accent);
+  border-radius:10px; padding:.55rem .8rem; margin-bottom:.8rem; font-size:.9rem; }
+.remind[hidden] { display:none; }
+.remind a:not(.btnlink) { color:var(--accent); }
+.remind .x { margin-left:auto; background:none; border:none; color:var(--dim); font-size:1.2rem; cursor:pointer; }
+#backupCard .mgroup .btns { margin-top:.5rem; }
+#backupCard .mgroup .sub { margin-bottom:.3rem; }
+#backupCard code, .hint code { background:#0c0f13; border:1px solid var(--line); border-radius:4px; padding:0 .25rem; font-size:.8rem; }
+#buFile { color:var(--dim); font-size:.85rem; }

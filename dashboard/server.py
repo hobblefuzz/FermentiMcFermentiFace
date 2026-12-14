@@ -14,6 +14,7 @@ Endpoints:
   POST /api/profile/start|stop
   /api/templates, /api/batches, /api/sake/calc   recipes + batch log (see brewing.py);
                              koji runs = stretches of this log (_ferm_runs)
+  /api/backup                download, USB stick, restore (see backup.py)
   GET  /                     live status page
 """
 
@@ -30,11 +31,15 @@ import subprocess
 from flask import Flask, request, jsonify, render_template, Response
 
 from curve import Profile
+import backup
 import brewing
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "data")
 os.makedirs(DATA, exist_ok=True)
+# a restore uploaded before the restart is applied first, before anything reads data/
+backup.init(DATA, schema=lambda: brewing.SCHEMA_VERSION)
+backup.apply_pending()
 DB            = os.path.join(DATA, "telemetry.db")
 PROFILE_FILE  = os.path.join(DATA, "profile.json")
 MANUAL_FILE   = os.path.join(DATA, "manual.json")
@@ -50,6 +55,7 @@ brewing.init(DATA, temps=lambda dev, t0, t1: _tracker_temps(dev, t0, t1),
              devices=lambda: _tracker_device_ids(),
              runs=lambda: _ferm_runs(), series=lambda t0, t1: _ferm_series(t0, t1))
 app.register_blueprint(brewing.bp)
+app.register_blueprint(backup.bp)
 
 profile = Profile()
 profile.load(PROFILE_FILE)
@@ -634,4 +640,5 @@ def index():
 
 
 if __name__ == "__main__":
+    backup.scheduler()          # daily USB backup, where set up
     app.run(host="0.0.0.0", port=8080)

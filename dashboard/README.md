@@ -59,6 +59,7 @@ the setpoints.
 
 - `data/telemetry.db` — SQLite log of every poll (ts, core, chamber, rh, heater, fan1/2)
 - `data/profile.json` — the saved profile points
+- `data/backup.json` — backup settings and state; `data/backups/` — the state before a restore
 - `data/brewing.db` — recipe templates, sake batches, their rice lots, additions,
   measurements and notes, reference courses, instrument settings, price list,
   water sources and water target profiles
@@ -67,6 +68,36 @@ the setpoints.
   - `audit` table: append-only log of every insert, change and deletion with the old and new row
   - schema updates run as numbered steps at start-up, after a backup copy
     `brewing.db.schema<N>-<time>.bak`; a database from a newer version is opened read-only
+
+## Backup
+
+System → Backup (`backup.py`). A backup is one ZIP file: all databases of `data/`
+(copied consistently while the server runs) and all settings files, plus
+`manifest.json` with checksums.
+
+- **Download** — `⬇ Download backup`; save it on a PC, phone or cloud drive
+- **USB stick** (Raspberry Pi) — once a day from a set hour: mount the stick, write the
+  backup to `fermenter-backups/`, keep the newest *n* (default 30), unmount; no stick or
+  an error: retried every hour, shown on the card
+- **Reminder** — a note above every page when the last backup (download or USB) is older
+  than 24 h; can be switched off where the server is backed up as a whole (e.g. Proxmox)
+- **Restore** — upload a backup: it is checked (manifest, checksums, SQLite integrity, not
+  from a newer version) and applied at the next start of the server, before anything reads
+  `data/`; the state before is saved to `data/backups/before-restore-<time>.zip`.
+  As a systemd service the server restarts by itself; run by hand, restart it.
+  Files the backup does not hold stay as they are
+
+USB stick setup, once:
+
+1. Format a stick as **FAT32 or exFAT** and name it **`FERMBACKUP`**.
+2. On the Pi, as root (`SVC_USER` = the user the dashboard runs as, default `fermenter`):
+
+```bash
+sudo SVC_USER=fermenter sh dashboard/deploy/usb-backup.sh
+```
+
+This adds an `/etc/fstab` entry (`noauto,user`) so the service user may mount the stick
+at `/mnt/fermbackup`, and tests it if the stick is plugged in.
 
 ## Brewing water
 
@@ -123,6 +154,11 @@ Page 💧 Water (`sake/water.py`, solver `sake/lp.py`):
 | GET/PUT | `/api/brewing/prices` | price list, copied into each new batch |
 | GET | `/api/brewing/status` | schema version of `brewing.db`, read-only state |
 | GET | `/api/brewing/audit` | change log, newest first: `?table=&id=` one record, `?batch=` a batch with its events, `?limit=` |
+| GET | `/api/backup` | backup state: last download / USB copy, USB stick status, reminder due, restore result |
+| GET | `/api/backup/download` | the backup as a ZIP |
+| POST | `/api/backup/usb` | back up to the USB stick now |
+| PUT | `/api/backup/settings` | `{remind, remind_hours, usb_hour, usb_keep}` |
+| POST/DELETE | `/api/backup/restore` | upload a backup (multipart `file`), applied at the next start · drop a waiting restore |
 | GET | `/api/water` | value list, water sources, profiles (built-in + own), salts with price and stock, settings |
 | POST | `/api/water/sources` · `/api/water/profiles` | create; a profile with `{name, from: key \| id}` copies one |
 | GET/PUT/DELETE | `/api/water/sources/<id>` · `/api/water/profiles/<id>` | edit, delete |
