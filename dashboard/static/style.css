@@ -228,6 +228,7 @@ table.mtable tr.noterow td { color:var(--dim); }
 .lgi i { display:inline-block; width:16px; height:0; border-top:2px solid var(--c); }
 .lgi.dot i { width:8px; height:8px; border:none; border-radius:50%; background:var(--c); }
 .lgi.dash i { border-top-style:dashed; }
+.lgi.band i { height:9px; border:none; border-radius:2px; background:var(--c); }
 h3.subhead { font-size:.78rem; text-transform:uppercase; letter-spacing:.04em; color:var(--accent);
   font-weight:600; margin:1.1rem 0 .5rem; }
 
@@ -258,7 +259,8 @@ button.x.log { color:var(--accent); }
 .stat .val small, .stat .val2 small { font-size:.72rem; font-weight:400; color:var(--dim); }
 .stat .val2 { font-size:1rem; font-weight:600; color:#fff; margin-top:.15rem; }
 table.mtable th.sep, table.mtable td.sep { border-left:2px solid #46515e; }
-table.mtable td.hasnote { box-shadow:inset 3px 0 0 var(--batt); cursor:help; }
+table.mtable .ncol { width:1.1rem; padding-left:0; padding-right:0; font-size:.72rem; line-height:1; }
+table.mtable td.ncol[title] { cursor:help; }
 details.colpick { position:relative; }
 details.colpick summary { list-style:none; cursor:pointer; background:#222a33; border:1px solid var(--line);
   border-radius:8px; padding:.4rem .7rem; font-size:.85rem; color:var(--fg); }
@@ -365,3 +367,34 @@ table.ptable.prices input.pname { width:280px; max-width:60vw; }
   table.costs th:nth-child(5), table.costs td:nth-child(5) { display:none; }   /* share */
   table.costs td { white-space:normal; }
 }
+
+/* reference course: picker in a card head */
+.refpick { display:flex; align-items:center; gap:.4rem; color:var(--dim); font-size:.85rem; }
+.refpick select { background:#0c0f13; color:var(--fg); border:1px solid var(--line); border-radius:8px;
+  padding:.35rem .5rem; max-width:220px; }
+#rTable input { width:6.5rem; }
+
+/* foldable cards: a click on the title folds the card down to its title line */
+.card.foldable > .card-head h2 { cursor:pointer; user-select:none; }
+.card.foldable > .card-head h2::before { content:"▾"; display:inline-block; width:1.05em; color:var(--dim);
+  font-size:.8em; transition:transform .12s; }
+.card.foldable > .card-head h2:hover::before, .card.foldable > .card-head h2:focus-visible::before { color:var(--fg); }
+.card.folded > .card-head h2::before { transform:rotate(-90deg); }
+.card.folded > :not(.card-head) { display:none !important; }
+.card.folded > .card-head { margin-bottom:0; }
+.card.folded > .card-head > :not(.ftitle) { display:none; }
+
+/* table heads: the unit on a line of its own */
+th .u { display:block; font-weight:400; font-size:.72rem; opacity:.85; }
+table.mtable th.exh { white-space:normal; min-width:4.5rem; max-width:8rem; }
+
+/* zoomable charts */
+canvas.zoomable { cursor:crosshair; }
+.chart-wrap .zreset { position:absolute; top:0; right:0; font-size:.75rem; padding:.15rem .55rem;
+  background:rgba(23,28,34,.92); border:1px solid var(--line); border-radius:8px; color:var(--fg); cursor:pointer; }
+.chart-wrap .zreset[hidden] { display:none; }
+/* chart legend entries that switch a part of the chart on and off */
+.legend label.lgt { cursor:pointer; user-select:none; transition:opacity .12s; }
+.legend label.lgt input { margin:0; cursor:pointer; }
+.legend label.lgt.off { opacity:.45; }
+.legend label.lgt:hover { color:var(--fg); }

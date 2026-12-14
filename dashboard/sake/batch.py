@@ -18,6 +18,10 @@ web server.
 Moromi day 1 is the logged addition of the Tomezoe stage, else its planned
 day. Once additions are logged, dissolution uses the water and dry rice
 actually added up to each measurement, and ΔBé over an addition is marked.
+
+With a reference course (sake/reference.py) the measurements are judged
+against it; the "very fast" ΔBé warning is then off (the reference says what
+is fast for this recipe), the stall and molality limits stay.
 """
 
 from __future__ import annotations
@@ -31,6 +35,7 @@ from . import forecast as F
 from . import koji as K
 from . import plan as P
 from . import pressing as PR
+from . import reference as RF
 from . import schedule as S
 from . import recipe as R
 from . import rice as RICE
@@ -395,7 +400,7 @@ def tome_day(plan: dict) -> float | None:
     return None
 
 
-def settings(batch: dict, adds: list[dict] | None = None) -> A.Settings:
+def settings(batch: dict, adds: list[dict] | None = None, reference: dict | None = None) -> A.Settings:
     plan, amounts = batch["plan"], batch["amounts"]
     an = plan["analysis"]
     bs = clean_settings(batch.get("settings"))
@@ -410,7 +415,7 @@ def settings(batch: dict, adds: list[dict] | None = None) -> A.Settings:
         bound_water_pct=an["bound_water_pct"],
         stall_below=bs["stall_below"],
         stall_only_above_be=bs["stall_only_above_be"],
-        fast_above=bs["fast_above"],
+        fast_above=None if reference else bs["fast_above"],
         brix_offset=bs["brix_offset"],
         abv_offset=bs["abv_offset"],
     )
@@ -476,7 +481,7 @@ def _curves(fc: F.Forecast, rows, from_day, x_end):
     return out
 
 
-def evaluate(batch: dict, events: list[dict], temps=None):
+def evaluate(batch: dict, events: list[dict], temps=None, reference: dict | None = None):
     """(measurement events in time order, analysis rows, temps used, temp source,
     settings, lots, additions)."""
     meas = _measurements(events)
@@ -487,30 +492,69 @@ def evaluate(batch: dict, events: list[dict], temps=None):
         source = "manual" if temps else None
     lots_ = lots(batch, events)
     adds = additions(events, lots_, batch.get("started"))
-    s = settings(batch, adds)
+    s = settings(batch, adds, reference)
     added = [A.Addition(a["ts"], (a["water_ml"] or 0) / 1000,
                         ((a["kakemai_dry_g"] or 0) + (a["koji_dry_g"] or 0)) / 1000) for a in adds]
     rows = A.evaluate([measurement(e) for e in meas], s, additions=added or None, temps=temps or None)
     return meas, rows, temps, source, s, lots_, adds
 
 
-def _row_dict(ev, row):
+def _row_dict(ev, row, reference=None):
     d = asdict(row)
     d["id"] = ev.get("id")
     d["data"] = ev.get("data") or {}
+    d["ref"] = RF.compare(reference, row.moromi_day, row.baume, row.abv) if reference else None
     return d
 
 
-def analyze(batch: dict, events: list[dict], temps=None, now: float | None = None, prices=None) -> dict:
+def reference_summary(reference: dict | None, rows, s: A.Settings) -> dict | None:
+    """The batch's reference course for the view: its points also on the
+    batch's day axis (day 0 = start) with the SD that applies, and where the
+    last valid measurement stands against it."""
+    if not reference:
+        return None
+    tome = None if s.tomezoe_ts is None else (s.tomezoe_ts - s.start_ts) / DAY
+    pts = [{**p, "day": None if tome is None else tome + p["mday"] - 1,
+            "baume_sd": None if p["baume"] is None else p["baume_sd"] or reference["baume_sd"],
+            "abv_sd": None if p["abv"] is None else p["abv_sd"] or reference["abv_sd"]}
+           for p in reference["points"]]
+    last = next((r for r in reversed(rows) if not r.excluded and r.baume is not None
+                 and r.moromi_day is not None), None)
+    return {"id": reference.get("id"), "name": reference["name"], "note": reference["note"],
+            "baume_sd": reference["baume_sd"], "abv_sd": reference["abv_sd"], "points": pts,
+            "span": RF.span(reference),
+            "last": None if not last else {"ts": last.ts, "mday": last.moromi_day, "baume": last.baume,
+                                           "abv": last.abv,
+                                           "cmp": RF.compare(reference, last.moromi_day, last.baume, last.abv)}}
+
+
+def _ref_warnings(ref: dict | None) -> list[str]:
+    """The last measurement more than 2 SD off the reference."""
+    last = ref and ref["last"]
+    cmp_ = last and last["cmp"]
+    out = []
+    for key, label, unit, d in (("baume", "Baumé", "", 2), ("abv", "ABV", " %", 1)):
+        j = cmp_ and cmp_[key]
+        if j and j["level"] == "out":
+            out.append(f"{label} {last[key]:.{d}f}{unit} lies {abs(j['z']):.1f} SD "
+                       f"{'below' if j['z'] < 0 else 'above'} the reference \"{ref['name']}\" "
+                       f"({j['ref']:.{d}f} ± {j['sd']:.{d}f}{unit} on moromi day {last['mday']:.1f}).")
+    return out
+
+
+def analyze(batch: dict, events: list[dict], temps=None, now: float | None = None, prices=None,
+            reference: dict | None = None) -> dict:
     """Everything the batch view shows: rows, forecast, temperatures, warnings,
     yield and costs.
 
     temps: moromi temperature as [(ts, °C)] from the linked tracker; without
     it, temperatures entered with the measurements are used. prices: the
-    current price list (for a batch without its own).
+    current price list (for a batch without its own). reference: the
+    reference course of the plan (sake/reference.py, with its id).
     """
     plan = batch["plan"]
-    meas, rows, temps, source, s, lots_, adds = evaluate(batch, events, temps)
+    meas, rows, temps, source, s, lots_, adds = evaluate(batch, events, temps, reference)
+    ref = reference_summary(reference, rows, s)
 
     target_be = F.target_baume(plan["targets"]["smv"])
     from_day = plan["analysis"]["regression_from_day"]
@@ -529,6 +573,8 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
     if now is not None and not batch.get("finished"):
         last_day = max(last_day, (now - s.start_ts) / DAY)
     ends = [last_day] + [d for d in (press_day, press["day"]) if d is not None]
+    if ref and ref["points"] and ref["points"][-1]["day"] is not None:
+        ends.append(ref["points"][-1]["day"])
     for est in (fc.decay.end_day if fc.decay else None, fc.linear.end_day if fc.linear else None):
         if est:
             ends += [v for v in (est.value, est.high) if v is not None]
@@ -554,6 +600,8 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
     elif mol and mol.molality >= bs["molality_warn"]:
         warnings.append(f"Molality {mol.molality:.2f} mol/kg is close to the yeast's limit "
                         f"(caution above {bs['molality_warn']:g}).")
+    if not pressed:
+        warnings += _ref_warnings(ref)
     if fc.decay and fc.decay.end_day is None and not pressed:
         warnings.append(f"At this pace Baumé levels out at {fc.decay.floor_be:.2f}, "
                         f"above the target {target_be:.2f}.")
@@ -576,7 +624,8 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
                      abv=fc.ab.abv_at_target.value if fc.ab and fc.ab.abv_at_target else None,
                      abv_source="forecast",
                      abv_last=next((r.abv for r in reversed(rows) if not r.excluded and r.abv is not None), None)),
-        "rows": [_row_dict(e, r) for e, r in zip(meas, rows)],
+        "rows": [_row_dict(e, r, reference) for e, r in zip(meas, rows)],
+        "reference": ref,
         "notes": [{"id": e.get("id"), "ts": e["ts"], "note": e.get("note") or ""}
                   for e in events if e.get("kind") == "note"],
         "forecast": {
@@ -597,17 +646,17 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
     })
 
 
-def preview(batch: dict, events: list[dict], draft: dict) -> dict | None:
+def preview(batch: dict, events: list[dict], draft: dict, reference: dict | None = None) -> dict | None:
     """The analysis row a draft measurement would get, among the stored ones.
 
     draft: an event dict; with an id it replaces that stored event (editing).
     """
     draft = {**draft, "kind": "measurement", "id": draft.get("id") or -1}
     others = [e for e in events if e.get("id") != draft["id"]]
-    meas, rows = evaluate(batch, others + [draft])[:2]
+    meas, rows = evaluate(batch, others + [draft], reference=reference)[:2]
     for e, r in zip(meas, rows):
         if e is draft:
-            return _finite(_row_dict(e, r))
+            return _finite(_row_dict(e, r, reference))
     return None
 
 

@@ -1,7 +1,7 @@
 "use strict";
 // Batches and recipe templates.
 // Views: #batches (list), #batches/<id>, #templates (list), #templates/<id>,
-// #instruments. A started batch shows its course, forecast, additions against
+// #references (list), #references/<id>, #instruments. A started batch shows its course, forecast, additions against
 // the plan, measurements and rice lots.
 // All amounts are computed on the server (/api/sake/calc) by the same tested
 // Python code that later evaluates the batch — there is no second formula set
@@ -155,6 +155,8 @@
               <label>Target SMV (+ dry, − sweet)${numIn("targets.smv", p.targets.smv, "0.5")}</label>
               <label>Target ABV [%]${numIn("targets.abv", p.targets.abv, "0.5")}</label>
               <div class="sub">Target Baumé: <b data-out="target_be"></b></div>
+              <label>Reference course<select data-path="reference" data-refsel${dis}>${refOptions(refsCache || [], p.reference)}</select></label>
+              <div class="sub">${ro && opts.batch ? "Change it in the Course card of the batch." : "Baumé and ABV per moromi day ± SD the batch is compared with (📈 References)."}</div>
             </div>
             <div class="mgroup"><h3>Pressing</h3>
               <label>Pressing [days after ${esc(p.tome_stage || "Tomezoe")}]${numIn("schedule.press_after_tome", p.schedule.press_after_tome, "1")}</label>
@@ -183,6 +185,10 @@
           <div data-tasks></div>
         </section>`}`;
       wire();
+      if (!refsCache) loadRefs().then(list => {                 // fill the reference select once loaded
+        const sel = root.querySelector("[data-refsel]");
+        if (sel) sel.innerHTML = refOptions(list, p.reference);
+      }).catch(() => {});
       if (!opts.batch) te = tasksEditor(root.querySelector("[data-tasks]"), p.tasks, () => p,
         t => { p.tasks = t; changed(); }, ro);
       show(a);
@@ -203,6 +209,7 @@
           if (el.type === "radio" && !el.checked) return;
           let v = el.value;
           if (el.type === "number") v = v === "" ? 0 : +v;      // an empty field counts as 0
+          if (path === "reference") v = v === "" ? null : +v;
           if (/^stages\.\d+\.name$/.test(path)) {               // keep references to the stage
             const old = p.stages[+path.split(".")[1]].name;
             setPath(path, v);
@@ -478,8 +485,39 @@
     return { load };
   }
 
+  // ───────────────────────────────────────── reference courses (sake/reference.py)
+  let refsCache = null;                               // list for the selects; null = reload
+  async function loadRefs() { refsCache = await api("GET", "/api/references"); return refsCache; }
+  const refOptions = (list, sel) => '<option value="">— none —</option>' + list.map(r =>
+    `<option value="${r.id}"${r.id === sel ? " selected" : ""}>${esc(r.name)}</option>`).join("");
+  const REF_CLS = { in: "", near: "warnc", out: "bad" };
+  const refCls = j => j ? REF_CLS[j.level] : "";
+  const refTip = (j, d, unit = "") => j ? `Reference ${fx(j.ref, d)} ± ${fx(j.sd, d)}${unit} · ${signed(j.z, 1)} SD` : "";
+  const aheadText = d => d == null ? "–" : Math.abs(d) < 0.25 ? "on track" : `${fx(Math.abs(d), 1)} d ${d > 0 ? "ahead" : "behind"}`;
+  const alpha = (c, a) => {                           // "#rrggbb" -> rgba()
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(c).trim());
+    if (!m) return c;
+    const n = parseInt(m[1], 16);
+    return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
+  };
+  // chart layers of a reference course: ±2 SD and ±1 SD bands, the centre line
+  function refLayers(pts, xKey, key, color, axis) {
+    const p = pts.filter(q => q[xKey] != null && q[key] != null);
+    if (!p.length) return [];
+    const band = k => p.map(q => [q[xKey], q[key] - k * q[key + "_sd"], q[key] + k * q[key + "_sd"]]);
+    return [{ type: "area", axis, pts: band(2), color: alpha(color, 0.08) },
+            { type: "area", axis, pts: band(1), color: alpha(color, 0.14) },
+            { type: "line", axis, pts: p.map(q => [q[xKey], q[key]]), color: alpha(color, 0.55), dash: [1, 3], width: 1.2 }];
+  }
+  const REF_HELP = "A reference course is the Baumé and ABV a batch should have on each moromi day (Tomezoe = day 1), "
+    + "with a spread (± SD). Between two points it is a straight line; half a day beyond its first and last point it keeps the end value. "
+    + "A batch is compared with the reference its plan names: in the course chart as bands (±1 SD darker, ±2 SD lighter), "
+    + "in the measurements table yellow from 1 SD off and red beyond 2 SD, plus how many days it is ahead or behind "
+    + "(the moromi day on which the reference has the batch's Baumé). While a reference is chosen, the \"very fast\" ΔBé warning is off; "
+    + "the stall and molality warnings stay.";
+
   // ───────────────────────────────────────── batches
-  const vb = $("view-batches"), vt = $("view-templates");
+  const vb = $("view-batches"), vt = $("view-templates"), vr = $("view-references");
   let templatesCache = [];
 
   async function loadTemplates() {
@@ -557,6 +595,7 @@
           ${running ? '<button id="bFinish">■ Finish</button>' : ""}
           ${b.status === "finished" ? '<button id="bReopen">Reopen</button>' : ""}
           <button id="bTpl">Save as template …</button>
+          ${started ? '<button id="bRef" title="The measurements as a new reference course">Save as reference …</button>' : ""}
           <a class="btnlink" href="/api/batches/${b.id}/export.xlsx" title="Plan, schedule, rice lots, additions, measurements, koji runs">⬇ Excel</a>
           ${started ? `<a class="btnlink" href="/api/batches/${b.id}/export.csv" title="Measurements (German Excel: ; and decimal comma)">⬇ CSV</a>
           <a class="btnlink" href="/api/batches/${b.id}/schedule.ics" title="Open tasks as calendar events">⬇ Calendar</a>` : ""}
@@ -639,6 +678,15 @@
         if (confirm(`Template "${t.name}" saved. Open it?`)) location.hash = "templates/" + t.id;
       } catch (e) { fail(e); }
     };
+    if ($("bRef")) $("bRef").onclick = async () => {
+      const name = prompt("Name of the new reference course (from this batch's measurements):", b.name);
+      if (!name) return;
+      try {
+        const r = await api("POST", "/api/references", { name, batch_id: id });
+        refsCache = null;
+        if (confirm(`Reference "${r.name}" saved with ${r.n} points. Open it to set the spread?`)) location.hash = "references/" + r.id;
+      } catch (e) { fail(e); }
+    };
     $("bDel").onclick = async () => {
       const warn = planned ? "" : " All its measurements will be lost.";
       if (!confirm(`Permanently delete batch "${b.name}"?${warn}`)) return;
@@ -672,7 +720,9 @@
     const k = big ? 1 : 24;
     return pm(e.value * k, e.low * k, e.high == null ? null : e.high * k, big ? 1 : 0, big ? " d" : " h");
   };
-  const MCOLS_KEY = "fmcff_mcols_hidden";
+  const MCOLS_KEY = "fmcff_mcols_hidden", COURSE_KEY = "fmcff_course_hidden";
+  const courseHidden = () => { try { return new Set(JSON.parse(localStorage.getItem(COURSE_KEY) || "[]")); } catch (e) { return new Set(); } };
+  const courseZoom = {};                              // batch id → zoomed x range, kept across reloads of the view
   document.addEventListener("click", e => {          // close the column picker on a click elsewhere
     document.querySelectorAll("details.colpick[open]").forEach(d => { if (!d.contains(e.target)) d.open = false; });
   });
@@ -686,7 +736,8 @@
 
     async function load() {
       [A, ins] = await Promise.all([api("GET", `/api/batches/${b.id}/analysis`),
-                                    ins ? ins : api("GET", "/api/brewing/instruments")]);
+                                    ins ? ins : api("GET", "/api/brewing/instruments"),
+                                    refsCache ? null : loadRefs().catch(() => [])]);
       render();
     }
 
@@ -701,6 +752,9 @@
       return `<div class="t">${fmtDate(r.ts)} · day ${fx(r.day, 1)}${mday(r) ? ` · moromi ${fx(mday(r), 1)}` : ""}</div>
         <div class="trow"><span>Baumé</span><b class="cham">${fx(r.baume, 2)}</b></div>
         <div class="trow"><span>ABV</span><b class="rh">${r.abv == null ? "–" : fx(r.abv, 1) + " %"}</b></div>
+        ${r.ref && r.ref.baume ? `<div class="trow"><span>Reference Bé</span><b class="${refCls(r.ref.baume)}">${fx(r.ref.baume.ref, 2)} ± ${fx(r.ref.baume.sd, 2)}</b></div>` : ""}
+        ${r.ref && r.ref.abv ? `<div class="trow"><span>Reference ABV</span><b class="${refCls(r.ref.abv)}">${fx(r.ref.abv.ref, 1)} ± ${fx(r.ref.abv.sd, 1)} %</b></div>` : ""}
+        ${r.ref && r.ref.ahead_days != null ? `<div class="trow"><span>vs reference</span><b>${aheadText(r.ref.ahead_days)}</b></div>` : ""}
         ${r.delta_be != null ? `<div class="trow"><span>ΔBé / day</span><b>${fx(r.delta_be, 2)}${rate}${r.diluted ? " · after an addition" : ""}</b></div>` : ""}
         ${t ? `<div class="trow"><span>Temp</span><b class="core">${t}</b></div>` : ""}
         ${r.excluded ? '<div class="t">excluded</div>' : ""}${note ? `<div class="t">${note}</div>` : ""}`;
@@ -727,6 +781,19 @@
         tiles.push(`<div class="stat"><div class="lbl">Moromi day</div>
           ${h ? `<div class="val">${days(h.ts)} <small>since ${esc(h.name)}${h.planned ? " (plan)" : ""}</small></div>` : ""}
           <div class="${h ? "val2" : "val"}">${days(s0)} <small>since ${esc(A.stages[0] ? A.stages[0].name : "start")}</small></div></div>`);
+      }
+      const R = A.reference;
+      if (R) {
+        const L = R.last, c = L && L.cmp, lv = c ? [c.baume, c.abv].filter(Boolean).map(j => j.level) : [];
+        const cls = lv.includes("out") ? "bad" : lv.includes("near") ? "warnc" : "";
+        const parts = c ? [c.baume && `Bé ${fx(L.baume, 2)} vs ${fx(c.baume.ref, 2)} ± ${fx(c.baume.sd, 2)}`,
+                           c.abv && `ABV ${fx(L.abv, 1)} vs ${fx(c.abv.ref, 1)} ± ${fx(c.abv.sd, 1)} %`].filter(Boolean) : [];
+        const val = !L ? "–" : c && c.ahead_days != null ? aheadText(c.ahead_days) : c ? "–" : "outside";
+        const sub = !L ? "no measurement in the moromi yet" : parts.length ? parts.join(" · ")
+          : c ? "Baumé outside the reference's range"
+          : R.span ? `the reference covers moromi days ${fx(R.span[0], 0)}–${fx(R.span[1], 0)}` : "the reference has no points yet";
+        tiles.push(`<div class="stat"><div class="lbl">Reference · ${esc(R.name)}</div><div class="val ${cls}">${val}</div>
+          <div class="sub">${sub}${L ? ` · moromi day ${fx(L.mday, 1)}` : ""}</div></div>`);
       }
       tiles.push(tile("Target", `Bé ${fx(f.target_be, 2)}`, `SMV ${signed(-10 * f.target_be, 1)} · ABV ${fx(f.target_abv, 1)} %`));
       const dc = f.decay, ab = f.ab, pr = A.yield.pressed;
@@ -762,9 +829,13 @@
       { k: "acid", h: "Acid [ml]", t: "Acidity (titration)", c: r => fx(r.data.acidity, 1) },
       { k: "amino", h: "Amino [ml]", t: "Amino acidity (titration)", c: r => fx(r.data.amino, 1) },
       { k: "sg", h: "SG", t: "Specific gravity: measured, or from the pycnometer weights", c: r => r.sg == null ? "–" : r.sg.toFixed(4) },
-      { k: "baume", h: "Baumé [°Bé]", out: true, c: r => `<b>${fx(r.baume, 2)}</b>` },
+      { k: "baume", h: "Baumé [°Bé]", out: true, c: r => `<b>${fx(r.baume, 2)}</b>`,
+        cls: r => refCls(r.ref && r.ref.baume), tip: r => refTip(r.ref && r.ref.baume, 2) },
       { k: "smv", h: "SMV", t: "Sake meter value (nihonshu-do)", c: r => fx(r.smv, 1) },
-      { k: "abv", h: "ABV [%]", c: r => `<b>${fx(r.abv, 1)}</b>` },
+      { k: "abv", h: "ABV [%]", c: r => `<b>${fx(r.abv, 1)}</b>`,
+        cls: r => refCls(r.ref && r.ref.abv), tip: r => refTip(r.ref && r.ref.abv, 1, " %") },
+      { k: "refd", h: "vs ref [d]", ref: true, t: "Days ahead (+) or behind (−) the reference course: the moromi day on which the reference has this Baumé, minus this one",
+        c: r => r.ref && r.ref.ahead_days != null ? (Math.abs(r.ref.ahead_days) < 0.05 ? "0.0" : signed(r.ref.ahead_days, 1)) : "–" },
       { k: "dbe", h: "ΔBé [°Bé/d]", t: "Baumé drop per day since the previous measurement",
         cls: r => r.rate === "stall" ? "bad" : r.rate === "fast" ? "warnc" : "",
         c: r => `${fx(r.delta_be, 2)}${r.stall_suspected ? " ⚠" : ""}${r.diluted ? ' <span title="addition since the previous measurement (dilutes Baumé)">💧</span>' : ""}` },
@@ -789,17 +860,16 @@
       const items = A.rows.map(r => ({ ts: r.ts, r })).concat(A.notes.map(n => ({ ts: n.ts, n })))
         .sort((a, b2) => a.ts - b2.ts);
       if (!items.length) return '<p class="hint">No measurements yet.</p>';
-      const hid = hiddenCols(), cols = MCOLS.filter(c => !hid.has(c.k));
+      const hid = hiddenCols(), cols = MCOLS.filter(c => !hid.has(c.k) && (!c.ref || A.reference));
       const sep = cols.find(c => c.out || MCOLS.indexOf(c) > MCOLS.findIndex(x => x.out));
       const th = c => `<th${c === sep ? ' class="sep"' : ""}${c.t ? ` title="${esc(c.t)}"` : ""}>${c.h}</th>`;
       return `<div class="tablewrap"><table class="list mtable">
-        <thead><tr><th>Time</th>${cols.map(th).join("")}</tr></thead>
+        <thead><tr><th>Time</th><th class="ncol" title="📝 = note (hover to read, click to edit)"></th>${cols.map(th).join("")}</tr></thead>
         <tbody>${items.map(({ r, n }) => {
-          if (n) return `<tr data-note="${n.id}" class="noterow"><td>${fmtDate(n.ts)}</td>
-            <td colspan="${cols.length}" class="nm">📝 ${esc(n.note)}</td></tr>`;
-          const note = r.note ? ` class="hasnote" title="${esc(r.note)}"` : "";
+          if (n) return `<tr data-note="${n.id}" class="noterow"><td>${fmtDate(n.ts)}</td><td class="ncol">📝</td>
+            <td colspan="${cols.length}" class="nm">${esc(n.note)}</td></tr>`;
           return `<tr data-ev="${r.id}"${r.excluded ? ' class="excl" title="excluded from ΔBé and forecast"' : ""}>
-            <td${note}>${fmtDate(r.ts)}</td>
+            <td>${fmtDate(r.ts)}</td><td class="ncol"${r.note ? ` title="${esc(r.note)}"` : ""}>${r.note ? "📝" : ""}</td>
             ${cols.map(c => {
               const cl = [c === sep ? "sep" : "", c.cls ? c.cls(r) : ""].filter(Boolean).join(" ");
               const tip = c.tip ? c.tip(r) : "";
@@ -811,7 +881,7 @@
     function colPicker() {
       const hid = hiddenCols();
       return `<details class="colpick"><summary>Columns</summary><div class="colmenu">
-        ${MCOLS.map(c => `<label class="chk"><input type="checkbox" data-col="${c.k}"${hid.has(c.k) ? "" : " checked"}> ${c.h}</label>`).join("")}
+        ${MCOLS.filter(c => !c.ref || A.reference).map(c => `<label class="chk"><input type="checkbox" data-col="${c.k}"${hid.has(c.k) ? "" : " checked"}> ${c.h}</label>`).join("")}
         </div></details>`;
     }
 
@@ -830,7 +900,7 @@
           </div>
           <div class="mgroup"><h3>ΔBé warnings</h3>
             ${LIMITS.slice(0, 3).map(([k, l, step]) => `<label>${l}${inp("cL_" + k, L[k], step)}</label>`).join("")}
-            <div class="sub">Hiroshima guide: 0.4–0.6 early, 0.5–0.7 at the peak, 0.2–0.5 at the end.</div>
+            <div class="sub">Hiroshima guide: 0.4–0.6 early, 0.5–0.7 at the peak, 0.2–0.5 at the end.${A.reference ? " <b>Very fast</b> is off while a reference course is chosen." : ""}</div>
           </div>
           <div class="mgroup"><h3>Molality</h3>
             ${LIMITS.slice(3).map(([k, l, step]) => `<label>${l}${inp("cL_" + k, L[k], step)}</label>`).join("")}
@@ -851,7 +921,9 @@
         <div id="schedBox"></div>
         <section class="card">
           <div class="card-head"><div class="htitle"><h2>Course</h2>
-            <span class="help" data-tip="Days since the start (day 0). Solid lines: logged additions; dashed: stages not logged yet and the pressing day (forecast once the target date is known, else the plan). Blue dashed: forecast (decay model); grey dotted: straight line as in the spreadsheet. The shaded range is the 90 % confidence interval for reaching the target Baumé.">?</span></div></div>
+            <span class="help" data-tip="Days since the start (day 0). Solid lines: logged additions; dashed: stages not logged yet and the pressing day (forecast once the target date is known, else the plan). Blue dashed: forecast (decay model); grey dotted: straight line as in the spreadsheet. The shaded range is the 90 % confidence interval for reaching the target Baumé. With a reference course: its bands (±1 SD darker, ±2 SD lighter) around a dotted centre line, Baumé and ABV in their colours. Zoom: drag across the chart (touch: pinch, trackpad: pinch); swipe sideways to move; double-click or Reset zoom shows everything. Tick the legend entries to show or hide parts.">?</span></div>
+            <div class="headbtns"><label class="refpick">Reference <select id="refSel">${refOptions(refsCache || [], b.plan.reference)}</select></label>
+              ${A.reference ? `<a class="btnlink" href="#references/${A.reference.id}" title="Open the reference course">↗</a>` : ""}</div></div>
           ${has || A.temps.length ? `<div class="chart-wrap"><canvas id="cTime"></canvas><div class="tip" id="tTime" hidden></div></div>
           <div class="legend">${legend()}</div>` : '<p class="hint">The chart starts with the first measurement.</p>'}
         </section>
@@ -880,6 +952,14 @@
       scheduleCard($("schedBox"), b, () => A.forecast.press).load().catch(fail);
       lotsCard($("lotBox"), b, ins, () => A.lots, load).render();
       kojiCard($("kojiBox"), b, () => A.lots, load).load().catch(fail);
+      $("refSel").onchange = async () => {
+        const v = $("refSel").value;
+        try {
+          const nb = await api("PUT", `/api/batches/${b.id}/reference`, { reference: v === "" ? null : +v });
+          b.plan = nb.plan;
+          await load();
+        } catch (e) { fail(e); }
+      };
       $("mAdd").onclick = () => openForm(null);
       $("nAdd").onclick = () => openForm({ kind: "note" });
       wireTable();
@@ -919,40 +999,68 @@
         openForm({ kind: "note", ...A.notes.find(n => n.id === +tr.dataset.note) }));
     }
 
+    // legend entries switch parts of the course chart on and off (remembered per browser)
+    const courseGroups = () => {
+      const c = COL();
+      return [["be", c.be, "Baumé", "dot"], ["abv", c.abv, "ABV [%]", "dot"], ["tgt", c.tgt, "target", "dash"],
+              ["fc", c.be, "forecast", "dash"], ["lin", "#8b97a6", "straight line", "dash"],
+              ...(A.reference ? [["refbe", alpha(c.be, 0.3), "reference Baumé ± SD", "band"],
+                                 ["refabv", alpha(c.abv, 0.3), "reference ABV ± SD", "band"]] : []),
+              ["marks", "rgba(230,233,238,.6)", "stages", "line"], ["dbe", "#6b7785", "ΔBé", "band"],
+              ["temp", c.t, "temperature", "line"]];
+    };
     function legend() {
-      const c = COL(), it = (color, label, kind = "dot") => `<span class="lgi ${kind}"><i style="--c:${color}"></i>${label}</span>`;
-      return [it(c.be, "Baumé"), it(c.abv, "ABV [%]"), it(c.tgt, "target", "dash"), it(c.be, "forecast", "dash"),
-              it("#8b97a6", "straight line", "dash"), it(c.t, "temperature", "line"),
-              '<span class="lgi">○ excluded</span>'].join("");
+      const hid = courseHidden();
+      return courseGroups().map(([k, color, label, kind]) =>
+        `<label class="lgt lgi ${kind}${hid.has(k) ? " off" : ""}"><input type="checkbox" data-cg="${k}"${hid.has(k) ? "" : " checked"}><i style="--c:${color}"></i>${label}</label>`).join("")
+        + '<span class="lgi">○ excluded</span>';
     }
 
     // ── course: Baumé/ABV, ΔBé, temperature on one time axis
     function courseChart() {
-      const c = COL(), f = A.forecast, s = A.settings, rows = A.rows;
+      const spec = courseSpec();
+      const chart = miniChart($("cTime"), $("tTime"), spec);
+      root.querySelectorAll("[data-cg]").forEach(cb => cb.onchange = () => {
+        const hid = courseHidden();
+        if (cb.checked) hid.delete(cb.dataset.cg); else hid.add(cb.dataset.cg);
+        localStorage.setItem(COURSE_KEY, JSON.stringify([...hid]));
+        cb.parentElement.classList.toggle("off", !cb.checked);
+        chart.setSpec(courseSpec());
+      });
+      return chart;
+    }
+
+    function courseSpec() {
+      const c = COL(), f = A.forecast, s = A.settings, rows = A.rows, hid = courseHidden(), on = k => !hid.has(k);
       const valid = rows.filter(r => !r.excluded && r.baume != null);
       const now = b.status === "running" ? day(Date.now() / 1000) : null;
       const xmax = Math.ceil(Math.max(A.x_end, now != null ? now + 0.5 : 0, ...rows.map(r => r.day + 0.5)));
       const temps = A.temps.map(([t, v]) => [day(t), v]);
       const curves = f.curves;
-      const beR = miniChart.range(rows.map(r => r.baume).concat([f.target_be],
-        (curves.decay || []).map(p => p[1]), (curves.linear || []).map(p => p[1])), 0.08, 2) || [-2, 8];
-      const abvMax = Math.ceil(Math.max(f.target_abv, ...rows.map(r => r.abv ?? 0)) + 1);
-      const dR = miniChart.range(rows.map(r => r.delta_be).concat([0, s.fast_above]), 0.12, 0.6);
-      const tR = miniChart.range(temps.map(p => p[1]).concat(rows.map(r => r.data.temp_c)), 0.12, 2);
+      const rp = A.reference ? A.reference.points.filter(p => p.day != null && p.day <= xmax) : [];
+      const beR = miniChart.range((on("be") ? rows.map(r => r.baume) : []).concat(on("tgt") ? [f.target_be] : [],
+        on("fc") ? (curves.decay || []).map(p => p[1]) : [], on("lin") ? (curves.linear || []).map(p => p[1]) : [],
+        on("refbe") ? rp.filter(p => p.baume != null).flatMap(p => [p.baume - p.baume_sd, p.baume + p.baume_sd]) : []), 0.08, 2) || [-2, 8];
+      const abvMax = Math.ceil(Math.max(f.target_abv, ...rows.map(r => r.abv ?? 0),
+        ...(on("refabv") ? rp.filter(p => p.abv != null).map(p => p.abv + p.abv_sd) : [])) + 1);
+      const dR = on("dbe") && miniChart.range(rows.map(r => r.delta_be).concat([0, s.fast_above]), 0.12, 0.6);
+      const tR = on("temp") && miniChart.range(temps.map(p => p[1]).concat(rows.map(r => r.data.temp_c)), 0.12, 2);
       const end = f.decay && f.decay.end_day ? f.decay.end_day : f.linear && f.linear.end_day ? f.linear.end_day : null;
       const panels = [{
         weight: 3,
         y: { min: beR[0], max: beR[1], fmt: v => v.toFixed(1), color: c.be, label: "Baumé [°Bé]" },
         y2: { min: 0, max: abvMax, fmt: v => v.toFixed(0), color: c.abv, label: "ABV [%]" },
         layers: [
-          end && end.low != null && { type: "vband", x0: end.low, x1: end.high ?? xmax, color: "rgba(90,169,255,.12)" },
-          { type: "hline", y: f.target_be, color: c.tgt, dash: [5, 4], label: `target ${fx(f.target_be, 2)}` },
-          curves.linear && { type: "line", pts: curves.linear, color: "rgba(139,151,166,.75)", dash: [2, 4], width: 1.4 },
-          curves.decay && { type: "line", pts: curves.decay, color: c.be, dash: [6, 4], width: 1.4 },
-          { type: "line", pts: valid.map(r => [r.day, r.baume]), color: c.be },
-          { type: "points", pts: rows.filter(r => r.baume != null).map(r => [r.day, r.baume, { hollow: r.excluded }]), color: c.be },
-          { type: "line", axis: "y2", pts: valid.filter(r => r.abv != null).map(r => [r.day, r.abv]), color: c.abv },
-          { type: "points", axis: "y2", pts: rows.filter(r => r.abv != null).map(r => [r.day, r.abv, { hollow: r.excluded }]), color: c.abv },
+          on("fc") && end && end.low != null && { type: "vband", x0: end.low, x1: end.high ?? xmax, color: "rgba(90,169,255,.12)" },
+          ...(on("refabv") ? refLayers(rp, "day", "abv", c.abv, "y2") : []),
+          ...(on("refbe") ? refLayers(rp, "day", "baume", c.be, "y") : []),
+          on("tgt") && { type: "hline", y: f.target_be, color: c.tgt, dash: [5, 4], label: `target ${fx(f.target_be, 2)}` },
+          on("lin") && curves.linear && { type: "line", pts: curves.linear, color: "rgba(139,151,166,.75)", dash: [2, 4], width: 1.4 },
+          on("fc") && curves.decay && { type: "line", pts: curves.decay, color: c.be, dash: [6, 4], width: 1.4 },
+          on("be") && { type: "line", pts: valid.map(r => [r.day, r.baume]), color: c.be },
+          on("be") && { type: "points", pts: rows.filter(r => r.baume != null).map(r => [r.day, r.baume, { hollow: r.excluded }]), color: c.be },
+          on("abv") && { type: "line", axis: "y2", pts: valid.filter(r => r.abv != null).map(r => [r.day, r.abv]), color: c.abv },
+          on("abv") && { type: "points", axis: "y2", pts: rows.filter(r => r.abv != null).map(r => [r.day, r.abv, { hollow: r.excluded }]), color: c.abv },
         ].filter(Boolean),
       }];
       if (dR) panels.push({
@@ -960,10 +1068,10 @@
         y: { min: Math.min(dR[0], 0), max: dR[1], fmt: v => v.toFixed(1) },
         layers: [
           { type: "hline", y: s.stall_below, color: "rgba(255,138,128,.55)", dash: [3, 3] },
-          { type: "hline", y: s.fast_above, color: "rgba(255,179,71,.55)", dash: [3, 3] },
+          s.fast_above != null && { type: "hline", y: s.fast_above, color: "rgba(255,179,71,.55)", dash: [3, 3] },
           { type: "bars", w: 1, pts: rows.filter(r => r.delta_be != null).map(r => [r.day, r.delta_be,
             r.excluded ? "#3a444f" : r.diluted ? "#4a7fb5" : r.rate === "stall" ? "#ff8a80" : r.rate === "fast" ? c.heat : "#6b7785"]) },
-        ],
+        ].filter(Boolean),
       });
       if (tR) panels.push({
         weight: 1.3, title: A.temp_source === "tracker" ? `Temperature [°C] · ${b.settings.tracker}` : "Temperature [°C]",
@@ -976,19 +1084,22 @@
       // logged additions as solid lines, stages not logged yet at their planned day
       const logged = new Map();
       A.additions.forEach(a => { if (!logged.has(a.stage)) logged.set(a.stage, a.day); });
-      const markers = A.stages.map(st => logged.has(st.name)
+      const markers = !on("marks") ? [] : A.stages.map(st => logged.has(st.name)
         ? { x: logged.get(st.name), label: st.name, color: "rgba(230,233,238,.5)", dash: [1, 0] }
         : { x: st.day, label: st.name + " (plan)" });
-      A.plan_vs_actual.other.forEach(a => markers.push({ x: a.day, label: a.stage, color: "rgba(90,169,255,.75)", dash: [1, 0] }));
-      if (f.press.day != null) markers.push({ x: f.press.day, label: f.press.source === "logged" ? "pressed" : `pressing (${f.press.source})`,
-        color: c.press, dash: f.press.source === "logged" ? [1, 0] : undefined });
+      if (on("marks")) {
+        A.plan_vs_actual.other.forEach(a => markers.push({ x: a.day, label: a.stage, color: "rgba(90,169,255,.75)", dash: [1, 0] }));
+        if (f.press.day != null) markers.push({ x: f.press.day, label: f.press.source === "logged" ? "pressed" : `pressing (${f.press.source})`,
+          color: c.press, dash: f.press.source === "logged" ? [1, 0] : undefined });
+      }
       if (now != null) markers.push({ x: now, label: "now", color: "rgba(230,233,238,.6)", dash: [1, 0] });
       const hover = rows.map(r => ({ x: r.day, html: tipHtml(r), prio: true }));
       const step = Math.max(1, Math.floor(temps.length / 400));
-      temps.forEach((p, i) => { if (i % step === 0) hover.push({ x: p[0],
+      if (tR) temps.forEach((p, i) => { if (i % step === 0) hover.push({ x: p[0],
         html: `<div class="t">${fmtDate(A.temps[i][0])} · day ${fx(p[0], 1)}</div><div class="trow"><span>Temp</span><b class="core">${fx(p[1], 2)} °C</b></div>` }); });
-      return miniChart($("cTime"), $("tTime"), {
-        height: tR ? 450 : 350, x: { min: 0, max: xmax, integer: true, label: "Day [d]" }, panels, markers, hover });
+      return {
+        height: 270 + (dR ? 80 : 0) + (tR ? 100 : 0), x: { min: 0, max: xmax, integer: true, label: "Day [d]" }, panels, markers, hover,
+        zoom: { min: 0.25, view: courseZoom[b.id], onZoom: v => { courseZoom[b.id] = v; } } };
     }
 
     // ── A/B line, BMD, dissolution, molality
@@ -1104,6 +1215,8 @@
             $("fPrev").innerHTML = !r || r.sg == null ? "Enter the flask weights or the SG."
               : `SG <b>${r.sg.toFixed(4)}</b> · Baumé <b>${fx(r.baume, 2)}</b> · SMV <b>${fx(r.smv, 1)}</b> · ABV <b>${r.abv == null ? "–" : fx(r.abv, 1) + " %"}</b>`
                 + (r.delta_be != null ? ` · ΔBé/day <b class="${r.rate === "stall" ? "bad" : r.rate === "fast" ? "warnc" : ""}">${fx(r.delta_be, 2)}</b>` : "")
+                + (r.ref && r.ref.baume ? ` · reference Bé <b class="${refCls(r.ref.baume)}">${fx(r.ref.baume.ref, 2)} ± ${fx(r.ref.baume.sd, 2)}</b>` : "")
+                + (r.ref && r.ref.ahead_days != null ? ` (${aheadText(r.ref.ahead_days)})` : "")
                 + ` · day ${fx(r.day, 1)}`;
           } catch (e) { $("fPrev").textContent = ""; }
         }, 300);
@@ -1164,7 +1277,8 @@
         + "Net = gross − the tares you tick. Gains are compared with the targets (under Targets in this card, taken from the template); more than 5 points off is marked. "
         + "Click a weight, a time (or –) to enter it quickly, the name to edit the whole lot. "
         + `Soak and steam times are recorded per lot; new ones start with the template's guide (soak ${fx(r.soak_h, 1)} h, steam ${fx(r.steam_min, 0)} min), a shorter steaming is marked. `
-        + `Targets: soaked ${signed(r.soaked, 0)} %, steamed ${signed(r.steamed, 0)} %, koji after dekoji ${signed(r.dekoji, 0)} %, dried ${signed(r.dried, 0)} %.`;
+        + `Targets: soaked ${signed(r.soaked, 0)} %, steamed ${signed(r.steamed, 0)} %, koji after dekoji ${signed(r.dekoji, 0)} %, dried ${signed(r.dried, 0)} %. `
+        + "Added: how much of the lot went into the moromi with logged additions (From lot), out of its last weight.";
     }
 
     // the lot as stored (the API adds net weights and the report)
@@ -1245,11 +1359,11 @@
             <thead><tr><th>Lot</th><th>Kind</th><th>Date</th><th>Dry [g]</th>
               ${STAGES.map(st => (st === "soaked" ? `<th title="guide ${fx(r.soak_h, 1)} h">Soak [h]</th>` : st === "steamed" ? `<th title="guide ${fx(r.steam_min, 0)} min">Steam [min]</th>` : "")
                 + `<th title="net weight and gain (target ${signed(r[st], 0)} %)">${STAGE_LBL[st]} [g]</th>`).join("")}
-              <th title="Amount logged in additions, in the lot's last weighed state">Used [g]</th></tr></thead>
+              <th title="Weighed into the moromi from this lot (Stages &amp; additions → From lot), out of the lot's last weight">Added [g]</th></tr></thead>
             <tbody>${lots.map(x => `<tr data-lot="${x.id}">
               <td class="nm lname">${esc(x.name)}</td><td>${x.kind}</td><td>${fmtDate(x.ts)}</td><td>${grams(x.input_g)}</td>
               ${STAGES.map(st => (TIME[st] ? timeCell(x, st) : "") + cell(x, st)).join("")}
-              <td>${x.used_g ? grams(x.used_g) + ` <span class="dim">/ ${grams(x.latest_g)}</span>` : "–"}</td></tr>
+              <td${x.used_g ? ` title="${grams(x.used_g)} g of ${grams(x.latest_g)} g (${x.latest_stage || "dry"}) added · ${grams(Math.max(0, x.latest_g - x.used_g))} g left"` : ""}>${x.used_g ? grams(x.used_g) + ` <span class="dim">/ ${grams(x.latest_g)}</span>` : "–"}</td></tr>
               ${quick && quick.id === x.id ? `<tr class="qrow"><td colspan="11"><div class="wrow qform" id="qForm">
                 <div class="wlbl">${esc(x.name)} · ${STAGE_LBL[quick.st]} <span class="dim">target ${signed(r[quick.st], 0)} %</span></div>
                 ${weighLine(x, quick.st)}
@@ -1598,36 +1712,60 @@
       ? `<span class="dim">${plan == null ? "–" : fx(plan, d)}</span>`
       : `${fx(act, d)} <span class="dim">/ ${fx(plan, d)}${plan != null && Math.abs(act - plan) >= 0.5 ? ` (${signed(act - plan, d)})` : ""}</span>`;
 
+    // extras (acid, salts, yeast, …): one column each, logged / plan like the rice
+    const exKey = e => e.name + "\u0000" + (e.unit || "");
+    const exCols = [];
+    const addCol = e => { const k = exKey(e); if (!exCols.some(c => c.k === k)) exCols.push({ k, name: e.name, unit: e.unit || "" }); };
+    pva.stages.forEach(r => { r.planned.extras.forEach(addCol); if (r.actual) r.actual.extras.forEach(addCol); });
+    pva.other.forEach(a => a.extras.forEach(addCol));
+    const total = v => v.length ? v.reduce((x, y) => x + y, 0) : null;
+    const exSum = (list, k) => total(list.filter(e => exKey(e) === k && e.amount != null).map(e => e.amount));
+    const anyLogged = pva.stages.some(r => r.actual) || pva.other.length > 0;
+    const totA = k => total(pva.stages.filter(r => r.actual).map(r => exSum(r.actual.extras, k))
+      .concat(pva.other.map(a => exSum(a.extras, k))).filter(v => v != null));
+    const totP = k => total(pva.stages.map(r => exSum(r.planned.extras, k)).filter(v => v != null));
+    const dx = v => Math.abs(v) >= 100 ? 0 : Math.abs(v) >= 10 ? 1 : 2;
+    const pvx = (logged, act, plan) => {
+      if (!logged) return `<span class="dim">${plan == null ? "–" : fx(plan, dx(plan))}</span>`;
+      if (act == null && plan == null) return "–";
+      const d = dx(act ?? plan);
+      return `${act == null ? "–" : fx(act, d)}${plan == null ? "" : ` <span class="dim">/ ${fx(plan, d)}</span>`}`;
+    };
+    const mineral = c => {                           // dosed per litre of all water: the concentration reached
+      const m = A.minerals.find(x => x.name === c.name && x.unit === c.unit);
+      return m ? `Per litre of the water added: ${m.actual_per_l == null ? "–" : fx(m.actual_per_l, 3)} ${m.unit}/L (plan ${fx(m.planned_per_l, 3)})` : "";
+    };
+
     function render() {
       box.innerHTML = `
         <section class="card">
           <div class="card-head"><div class="htitle"><h2>Stages &amp; additions</h2>
-            <span class="help" data-tip="Logged additions against the plan. Rice and koji count as dry rice: amounts weighed from a lot are converted with the lot's own weight gain. Once additions are logged, dissolution uses the amounts actually added, Tomezoe sets moromi day 1, and ΔBé over an addition is marked 💧.">?</span></div>
+            <span class="help" data-tip="Logged additions against the plan. Rice and koji count as dry rice: amounts weighed from a lot are converted with the lot's own weight gain. Extras (acid, salts, yeast, …) have a column each, logged / plan. Once every stage is logged, ⓘ in the total row shows the concentration per litre of the water added. Once additions are logged, dissolution uses the amounts actually added, Tomezoe sets moromi day 1, and ΔBé over an addition is marked 💧.">?</span></div>
             <div class="headbtns"><button id="aAdd">+ Addition</button></div></div>
           <div id="aForm"></div>
           <div class="tablewrap"><table class="list mtable">
             <thead><tr><th>Stage</th><th>Plan day [d]</th><th>Logged</th><th title="dry rice, logged / plan">Kakemai [g]</th>
-              <th title="dry rice, logged / plan">Koji [g]</th><th title="logged / plan">Water [ml]</th><th>Extras</th></tr></thead>
+              <th title="dry rice, logged / plan">Koji [g]</th><th title="logged / plan">Water [ml]</th>
+              ${exCols.map(c => `<th class="exh" title="logged / plan">${esc(c.name)}${c.unit ? ` [${esc(c.unit)}]` : ""}</th>`).join("")}</tr></thead>
             <tbody>${pva.stages.map(r => {
               const a = r.actual;
-              const ex = a ? a.extras.map(e => esc(e.name)).join(", ") || "–"
-                : `<span class="dim">${r.planned.extras.map(e => esc(e.name)).join(", ") || "–"}</span>`;
               return `<tr data-stage="${esc(r.name)}"${a ? ` data-add="${a.ids[0]}"` : ""}>
                 <td class="nm"><b>${esc(r.name)}</b></td><td>${fx(r.day, 0)}</td>
                 <td>${a ? `${fmtDate(a.ts)} <span class="dim">day ${fx(a.day, 1)}</span>` : '<button class="x log">log</button>'}</td>
                 <td>${pv(a && a.kakemai_g, r.planned.kakemai_g)}</td><td>${pv(a && a.koji_g, r.planned.koji_g)}</td>
-                <td>${pv(a && a.water_ml, r.planned.water_ml)}</td><td class="nm">${ex}</td></tr>`;
+                <td>${pv(a && a.water_ml, r.planned.water_ml)}</td>
+                ${exCols.map(c => `<td>${pvx(!!a, a && exSum(a.extras, c.k), exSum(r.planned.extras, c.k))}</td>`).join("")}</tr>`;
             }).join("")}
             ${pva.other.map(a => `<tr data-add="${a.id}"><td class="nm">${esc(a.stage || "Other")}</td><td>–</td>
               <td>${fmtDate(a.ts)} <span class="dim">day ${fx(a.day, 1)}</span></td>
               <td>${fx(a.kakemai_dry_g, 0)}</td><td>${fx(a.koji_dry_g, 0)}</td><td>${fx(a.water_ml, 0)}</td>
-              <td class="nm">${a.extras.map(e => esc(e.name)).join(", ") || "–"}</td></tr>`).join("")}</tbody>
+              ${exCols.map(c => `<td>${pvx(true, exSum(a.extras, c.k), null)}</td>`).join("")}</tr>`).join("")}</tbody>
             <tfoot><tr><th class="nm">Total</th><th></th><th></th>
               <th>${pv(pva.actual.kakemai_g, pva.planned.kakemai_g)}</th><th>${pv(pva.actual.koji_g, pva.planned.koji_g)}</th>
-              <th>${pv(pva.actual.water_ml, pva.planned.water_ml)}</th><th></th></tr></tfoot>
+              <th>${pv(pva.actual.water_ml, pva.planned.water_ml)}</th>
+              ${exCols.map(c => { const m = mineral(c);
+                return `<th${m ? ` title="${esc(m)}"` : ""}>${pvx(anyLogged, totA(c.k), totP(c.k))}${m ? " <span class=\"dim\">ⓘ</span>" : ""}</th>`; }).join("")}</tr></tfoot>
           </table></div>
-          ${A.minerals.length ? `<p class="hint">Per litre of the water added: ${A.minerals.map(m =>
-            `${esc(m.name)} <b>${m.actual_per_l == null ? "–" : fx(m.actual_per_l, 3)}</b> ${esc(m.unit)}/L (plan ${fx(m.planned_per_l, 3)})`).join(" · ")}</p>` : ""}
         </section>`;
       $("aAdd").onclick = () => open({ stage: null });
       box.querySelectorAll("tr[data-stage], tr[data-add]").forEach(tr => tr.onclick = () => {
@@ -2118,12 +2256,212 @@
     };
   }
 
+  // ───────────────────────────────────────── reference courses (library)
+  const usedText = u => [...u.templates.map(t => `<a href="#templates/${t.id}">📋 ${esc(t.name)}</a>`),
+                         ...u.batches.map(x => `<a href="#batches/${x.id}">🍶 ${esc(x.name)}</a>`)].join(", ") || "–";
+
+  async function referenceList() {
+    const [list, batches] = await Promise.all([loadRefs(), api("GET", "/api/batches")]);
+    const started = batches.filter(x => x.status !== "planned");
+    vr.innerHTML = `
+      <section class="card">
+        <div class="card-head"><div class="htitle"><h2>Reference courses</h2>
+          <span class="help" data-tip="${esc(REF_HELP)}">?</span></div></div>
+        <div class="proflib">
+          <input id="nrName" class="txt" placeholder="Name of a new reference">
+          <button id="nrCreate">+ New reference</button>
+        </div>
+        ${started.length ? `<div class="proflib">
+          <select id="nrBatch">${started.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join("")}</select>
+          <button id="nrFrom" title="Its measurements become the points; set the spread afterwards">+ From a batch</button>
+        </div>` : ""}
+        ${list.length ? `<div class="tablewrap"><table class="list">
+          <thead><tr><th>Name</th><th>Points</th><th>Moromi days</th><th>Used by</th><th>Last change</th></tr></thead>
+          <tbody>${list.map(r => `<tr data-href="#references/${r.id}">
+            <td class="nm">${esc(r.name)}</td><td>${r.n}</td>
+            <td>${r.span ? `${fx(r.span[0], 1)} – ${fx(r.span[1], 1)}` : "–"}</td>
+            <td>${usedText(r.used_by)}</td><td>${fmtDate(r.updated)}</td></tr>`).join("")}</tbody>
+        </table></div>` : '<p class="hint">No reference courses yet. Enter one by hand, or take the measurements of a batch and adjust them.</p>'}
+      </section>`;
+    vr.querySelectorAll("tr[data-href]").forEach(tr => tr.onclick = e => {
+      if (!e.target.closest("a")) location.hash = tr.dataset.href; });
+    $("nrCreate").onclick = async () => {
+      const name = $("nrName").value.trim();
+      if (!name) { $("nrName").focus(); return; }
+      try { const r = await api("POST", "/api/references", { name }); refsCache = null; location.hash = "references/" + r.id; }
+      catch (e) { fail(e); }
+    };
+    if ($("nrFrom")) $("nrFrom").onclick = async () => {
+      const bt = started.find(x => x.id === +$("nrBatch").value);
+      const name = prompt("Name of the new reference course:", bt ? bt.name : "");
+      if (!name) return;
+      try { const r = await api("POST", "/api/references", { name, batch_id: bt.id }); refsCache = null; location.hash = "references/" + r.id; }
+      catch (e) { fail(e); }
+    };
+  }
+
+  async function referenceDetail(id) {
+    let R, batches;
+    try { [R, batches] = await Promise.all([api("GET", "/api/references/" + id), api("GET", "/api/batches")]); }
+    catch (e) { vr.innerHTML = `<section class="card"><p>${esc(e.message)}</p><a href="#references">← References</a></section>`; return; }
+    const started = batches.filter(x => x.status !== "planned");
+    let cmp = null, chart = null;                     // cmp: analysis rows of the batch shown for comparison
+    const num = v => { const t = String(v).trim().replace(",", "."); return t === "" || isNaN(+t) ? null : +t; };
+    const v = x => x == null ? "" : x;
+    const COLS = [["mday", "Moromi day [d]", "0.5"], ["baume", "Baumé [°Bé]", "0.1"], ["baume_sd", "± SD", "0.05"],
+                  ["abv", "ABV [%]", "0.1"], ["abv_sd", "± SD", "0.1"]];
+
+    vr.innerHTML = `
+      <section class="card">
+        <div class="card-head"><div class="htitle"><a class="back" href="#references">← References</a>
+          <span class="help" data-tip="${esc(REF_HELP)}">?</span></div></div>
+        <div class="bhead">
+          <input id="rName" class="txt title" value="${esc(R.name)}">
+          <span class="dirtyhint" hidden>unsaved changes</span>
+        </div>
+        <p class="hint">Last change ${fmtDate(R.updated)} · used by ${usedText(R.used_by)}</p>
+        <div class="btns">
+          <button id="rSave" class="go">Save</button>
+          <button id="rDup">Duplicate</button>
+          <button id="rDel" class="stop">Delete</button>
+        </div>
+        <div class="mgroups">
+          <div class="mgroup"><h3>Spread (default)</h3>
+            <label>Baumé ± SD [°Bé]<input type="number" step="0.05" min="0" id="rBsd" value="${R.baume_sd}"></label>
+            <label>ABV ± SD [%]<input type="number" step="0.1" min="0" id="rAsd" value="${R.abv_sd}"></label>
+            <div class="sub">For every point without its own SD. Within 1 SD a value counts as on course, up to 2 SD yellow, beyond red.</div>
+          </div>
+        </div>
+        <label class="notes">Note<textarea id="rNote" rows="2" placeholder="Source, rice, yeast, temperature …">${esc(R.note)}</textarea></label>
+      </section>
+      <section class="card">
+        <div class="card-head"><div class="htitle"><h2>Course</h2>
+          <span class="help" data-tip="Zoom: drag across the chart (touch, trackpad: pinch); swipe sideways to move; double-click or Reset zoom shows everything.">?</span></div>
+          <div class="headbtns"><label class="refpick">Compare with<select id="rCmp"><option value="">— no batch —</option>
+            ${started.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join("")}</select></label></div></div>
+        <div class="chart-wrap"><canvas id="rChart"></canvas><div class="tip" id="rChartT" hidden></div></div>
+        <div class="legend" id="rLegend"></div>
+      </section>
+      <section class="card">
+        <div class="card-head"><div class="htitle"><h2>Points</h2>
+          <span class="help" data-tip="Moromi day: Tomezoe = day 1, as the M-day column of a batch; days before it are below 1 and may be fractional. A point needs Baumé or ABV (or both). Empty SD = the default spread above. Rows are sorted by day when saving; the same day twice keeps the lower row.">?</span></div>
+          <div class="headbtns"><button id="rAdd">+ Point</button></div></div>
+        <div class="tablewrap"><table class="ptable" id="rTable"></table></div>
+      </section>`;
+
+    const sd = (q, k) => q[k + "_sd"] != null ? q[k + "_sd"] : (k === "baume" ? num($("rBsd").value) : num($("rAsd").value)) || 0;
+    function table() {
+      $("rTable").innerHTML = `<thead><tr>${COLS.map(([, h]) => `<th>${h}</th>`).join("")}<th></th></tr></thead>
+        <tbody>${R.points.map((q, i) => `<tr>${COLS.map(([k, , step]) =>
+          `<td><input type="number" step="${step}" data-i="${i}" data-k="${k}" value="${v(q[k])}"${k.endsWith("_sd") ? ` placeholder="${k === "baume_sd" ? $("rBsd").value : $("rAsd").value}"` : ""}></td>`).join("")}
+          <td><button class="x" data-del="${i}" title="Remove the point">✕</button></td></tr>`).join("")}</tbody>`;
+      $("rTable").querySelectorAll("input").forEach(el => el.oninput = () => {
+        R.points[+el.dataset.i][el.dataset.k] = num(el.value);
+        setDirty(true); redraw();
+      });
+      $("rTable").querySelectorAll("[data-del]").forEach(bt => bt.onclick = () => {
+        R.points.splice(+bt.dataset.del, 1); setDirty(true); table(); redraw();
+      });
+    }
+
+    function draw() {
+      const c = COL();
+      const pts = R.points.filter(q => q.mday != null).map(q => ({ ...q,
+        baume_sd: q.baume == null ? null : sd(q, "baume"), abv_sd: q.abv == null ? null : sd(q, "abv") }))
+        .sort((a, b2) => a.mday - b2.mday);
+      const rows = (cmp || []).filter(r => !r.excluded && r.moromi_day != null);
+      const xs = pts.map(q => q.mday).concat(rows.map(r => r.moromi_day));
+      const xr = xs.length ? [Math.floor(Math.min(1, ...xs)) - 0.5, Math.ceil(Math.max(...xs)) + 0.5] : [0, 20];
+      const beR = miniChart.range(pts.filter(q => q.baume != null).flatMap(q => [q.baume - 2 * q.baume_sd, q.baume + 2 * q.baume_sd])
+        .concat(rows.map(r => r.baume)), 0.06, 2) || [-1, 8];
+      const abR = miniChart.range(pts.filter(q => q.abv != null).flatMap(q => [q.abv - 2 * q.abv_sd, q.abv + 2 * q.abv_sd])
+        .concat(rows.map(r => r.abv)), 0.06, 4) || [0, 20];
+      const name = cmp ? $("rCmp").selectedOptions[0].textContent : "";
+      const hover = pts.map(q => ({ x: q.mday, prio: true, html: `<div class="t">Moromi day ${fx(q.mday, 1)} · reference</div>
+          ${q.baume != null ? `<div class="trow"><span>Baumé</span><b class="cham">${fx(q.baume, 2)} ± ${fx(q.baume_sd, 2)}</b></div>` : ""}
+          ${q.abv != null ? `<div class="trow"><span>ABV</span><b class="rh">${fx(q.abv, 1)} ± ${fx(q.abv_sd, 1)} %</b></div>` : ""}` }))
+        .concat(rows.map(r => ({ x: r.moromi_day, html: `<div class="t">Moromi day ${fx(r.moromi_day, 1)} · ${esc(name)}</div>
+          <div class="trow"><span>Baumé</span><b class="cham">${fx(r.baume, 2)}</b></div>
+          <div class="trow"><span>ABV</span><b class="rh">${r.abv == null ? "–" : fx(r.abv, 1) + " %"}</b></div>` })));
+      const spec = {
+        height: 330, x: { min: xr[0], max: xr[1], integer: true, label: "Moromi day [d] (Tomezoe = 1)" }, zoom: { min: 1 },
+        panels: [{
+          y: { min: beR[0], max: beR[1], fmt: x => x.toFixed(1), color: c.be, label: "Baumé [°Bé]" },
+          y2: { min: Math.max(0, abR[0]), max: abR[1], fmt: x => x.toFixed(0), color: c.abv, label: "ABV [%]" },
+          layers: [
+            ...refLayers(pts, "mday", "abv", c.abv, "y2"),
+            ...refLayers(pts, "mday", "baume", c.be, "y"),
+            { type: "points", pts: pts.filter(q => q.baume != null).map(q => [q.mday, q.baume, { hollow: true }]), color: c.be, r: 2.6 },
+            { type: "points", axis: "y2", pts: pts.filter(q => q.abv != null).map(q => [q.mday, q.abv, { hollow: true }]), color: c.abv, r: 2.6 },
+            { type: "line", pts: rows.filter(r => r.baume != null).map(r => [r.moromi_day, r.baume]), color: c.be },
+            { type: "points", pts: rows.filter(r => r.baume != null).map(r => [r.moromi_day, r.baume]), color: c.be },
+            { type: "line", axis: "y2", pts: rows.filter(r => r.abv != null).map(r => [r.moromi_day, r.abv]), color: c.abv },
+            { type: "points", axis: "y2", pts: rows.filter(r => r.abv != null).map(r => [r.moromi_day, r.abv]), color: c.abv },
+          ],
+        }],
+        markers: [{ x: 1, label: "Tomezoe" }],
+        hover,
+      };
+      if (chart && document.body.contains(chart.canvas)) chart.setSpec(spec);
+      else { chart = miniChart($("rChart"), $("rChartT"), spec); chart.canvas = $("rChart"); }
+      const it = (color, label, kind = "dot") => `<span class="lgi ${kind}"><i style="--c:${color}"></i>${label}</span>`;
+      $("rLegend").innerHTML = [it(alpha(c.be, 0.3), "Baumé ±1 / ±2 SD", "band"), it(alpha(c.abv, 0.3), "ABV ±1 / ±2 SD", "band"),
+        ...(cmp ? [it(c.be, `${esc(name)}: Baumé`), it(c.abv, `${esc(name)}: ABV`)] : [])].join("");
+    }
+    let rt = null;
+    const redraw = () => { clearTimeout(rt); rt = setTimeout(draw, 150); };
+    redrawCharts = () => { if (chart && document.body.contains(chart.canvas)) chart.redraw(); };
+
+    const body = () => ({ name: $("rName").value, note: $("rNote").value, baume_sd: num($("rBsd").value),
+                          abv_sd: num($("rAsd").value), points: R.points });
+    ["rName", "rNote"].forEach(k => $(k).addEventListener("input", () => setDirty(true)));
+    ["rBsd", "rAsd"].forEach(k => $(k).addEventListener("input", () => {
+      setDirty(true); redraw();
+      $("rTable").querySelectorAll(`input[data-k="${k === "rBsd" ? "baume_sd" : "abv_sd"}"]`).forEach(el => el.placeholder = $(k).value);
+    }));
+    $("rAdd").onclick = () => {
+      const last = R.points[R.points.length - 1];
+      R.points.push({ mday: last && last.mday != null ? last.mday + 1 : 1, baume: null, baume_sd: null, abv: null, abv_sd: null });
+      setDirty(true); table();
+      const ins = $("rTable").querySelectorAll('input[data-k="baume"]');
+      if (ins.length) ins[ins.length - 1].focus();
+    };
+    $("rSave").onclick = async () => {
+      try {
+        R = await api("PUT", "/api/references/" + id, body());
+        refsCache = null; setDirty(false);
+        $("rBsd").value = R.baume_sd; $("rAsd").value = R.abv_sd;
+        table(); draw(); flash($("rSave"));
+      } catch (e) { fail(e); }
+    };
+    $("rDup").onclick = async () => {
+      const name = prompt("Name of the copy:", R.name + " (copy)");
+      if (!name) return;
+      try { const n = await api("POST", "/api/references", { ...body(), name }); refsCache = null; setDirty(false); location.hash = "references/" + n.id; }
+      catch (e) { fail(e); }
+    };
+    $("rDel").onclick = async () => {
+      const n = R.used_by.templates.length + R.used_by.batches.length;
+      if (!confirm(`Delete reference "${R.name}"?${n ? ` ${n} template(s) / batch(es) using it will have no reference.` : ""}`)) return;
+      try { await api("DELETE", "/api/references/" + id); refsCache = null; setDirty(false); location.hash = "references"; }
+      catch (e) { fail(e); }
+    };
+    $("rCmp").onchange = async () => {
+      const bid = $("rCmp").value;
+      try { cmp = bid ? (await api("GET", `/api/batches/${bid}/analysis`)).rows : null; draw(); }
+      catch (e) { fail(e); }
+    };
+    table();
+    draw();
+  }
+
   // ───────────────────────────────────────── routing
   document.addEventListener("viewshown", e => {
     const { view, sub } = e.detail;
     const id = sub && sub[0] ? +sub[0] : null;
     if (view === "batches") (id ? batchDetail(id) : batchList()).catch(fail);
     if (view === "templates") (id ? templateDetail(id) : templateList()).catch(fail);
+    if (view === "references") (id ? referenceDetail(id) : referenceList()).catch(fail);
     if (view === "instruments") instrumentsView().catch(fail);
   });
 })();

@@ -60,7 +60,7 @@ the setpoints.
 - `data/telemetry.db` — SQLite log of every poll (ts, core, chamber, rh, heater, fan1/2)
 - `data/profile.json` — the saved profile points
 - `data/brewing.db` — recipe templates, sake batches, their rice lots, additions,
-  measurements and notes, instrument settings
+  measurements and notes, reference courses, instrument settings, price list
 
 ## API quick reference
 
@@ -75,13 +75,15 @@ the setpoints.
 | GET | `/api/power` | `{"available": …}` — power buttons usable on this host |
 | POST | `/api/power/shutdown` · `/reboot` | clean power off / restart (501 if not set up) |
 | GET/POST | `/api/templates` · `/api/templates/<id>` | recipe templates |
+| GET/POST | `/api/references` · `/api/references/<id>` | reference courses: Baumé and ABV per moromi day ± SD; `{name, batch_id}` takes a batch's measurements |
 | GET/POST | `/api/batches` · `/api/batches/<id>` | batches; `…/start`, `…/finish`, `…/template` |
 | POST | `/api/sake/calc` | plan → amounts in g / ml |
 | GET/POST | `/api/batches/<id>/events` · `…/events/<eid>` | rice lots (any time), additions, measurements, notes (started batch) |
-| GET | `/api/batches/<id>/analysis` | evaluated measurements, forecast, temperatures, plan vs. actual additions, yield, costs |
+| GET | `/api/batches/<id>/analysis` | evaluated measurements, forecast, reference comparison, temperatures, plan vs. actual additions, yield, costs |
 | POST | `/api/batches/<id>/preview` | draft measurement → computed values |
 | GET | `/api/batches/<id>/lots` | rice lots with net weights and gains |
 | PUT | `/api/batches/<id>/rice` | rice guide values and gain targets (also after the start) |
+| PUT | `/api/batches/<id>/reference` | the reference course the batch is compared with (also after the start) |
 | GET | `/api/batches/<id>/koji` | koji lots with their fermenter run (chart data, key figures) and the detected runs |
 | GET | `/api/brewing/links` | which batch a tracker or a fermenter run belongs to |
 | GET | `/api/batches/<id>/schedule` | tasks with dates; stages logged or moved shift what follows |

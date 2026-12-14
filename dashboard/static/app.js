@@ -950,6 +950,67 @@ window.addEventListener("resize", () => {
   else if (activeView === "tracker") { fitMoromi(); pollMoromi(); }
 });
 
+// ─────────────────────────────────────── foldable cards, units in table heads
+// Every card with an <h2> title folds by a click on the title; folded cards are
+// remembered per browser (view + title). Table heads "Name [unit]" show the unit
+// on a line of its own (narrower columns). Both also apply to cards and tables
+// rendered later (brewing.js), via a MutationObserver.
+const FOLD_KEY = "fmcff_folded";
+const folded = () => { try { return new Set(JSON.parse(localStorage.getItem(FOLD_KEY) || "[]")); } catch (e) { return new Set(); } };
+function foldKey(card) {
+  const h = card.querySelector(":scope > .card-head h2"), v = card.closest(".view");
+  return h ? (v ? v.id.slice(5) : "") + ":" + h.textContent.trim() : null;
+}
+function setFold(card, on) {
+  card.classList.toggle("folded", on);
+  const h = card.querySelector(":scope > .card-head h2");
+  if (h) h.setAttribute("aria-expanded", String(!on));
+}
+function decorate(root) {
+  if (!(root instanceof Element)) return;
+  const cards = root.matches(".card") ? [root] : [...root.querySelectorAll(".card")];
+  if (cards.length) {
+    const f = folded();
+    cards.forEach(card => {
+      const head = card.querySelector(":scope > .card-head"), h = head && head.querySelector("h2");
+      if (!h || card.classList.contains("foldable")) return;
+      card.classList.add("foldable");
+      [...head.children].forEach(ch => ch.classList.toggle("ftitle", ch === h || ch.contains(h)));
+      h.setAttribute("role", "button"); h.tabIndex = 0;
+      setFold(card, f.has(foldKey(card)));
+    });
+  }
+  const ths = root.matches("th") ? [root] : [...root.querySelectorAll("th")];
+  ths.forEach(th => {
+    if (th.children.length || th.dataset.unit) return;
+    const m = th.textContent.match(/^(.*\S)\s+(\[[^\]]+\])$/);
+    if (!m) return;
+    th.dataset.unit = "1";
+    th.textContent = m[1];
+    const u = document.createElement("span");
+    u.className = "u"; u.textContent = m[2];
+    th.appendChild(u);
+  });
+}
+function toggleFold(card) {
+  const on = !card.classList.contains("folded"), k = foldKey(card), f = folded();
+  setFold(card, on);
+  if (k) { if (on) f.add(k); else f.delete(k); localStorage.setItem(FOLD_KEY, JSON.stringify([...f])); }
+  if (!on) window.dispatchEvent(new Event("resize"));   // charts drawn while folded need their width
+}
+document.addEventListener("click", e => {
+  const h = e.target.closest(".card.foldable > .card-head h2");
+  if (h) toggleFold(h.closest(".card"));
+});
+document.addEventListener("keydown", e => {
+  if (e.key !== "Enter" && e.key !== " ") return;
+  const h = e.target.closest && e.target.closest(".card.foldable > .card-head h2");
+  if (h) { e.preventDefault(); toggleFold(h.closest(".card")); }
+});
+decorate(document.body);
+new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(decorate)))
+  .observe(document.querySelector("main"), { childList: true, subtree: true });
+
 loadProfile(); loadManual(); loadProfiles(); loadTrackerDevices();
 pollStatus();
 setInterval(pollStatus, 2000);

@@ -46,6 +46,8 @@ DEFAULT_PLAN = {
     # input per stage in % (spreadsheet sheet "Reis", Koro sushi rice).
     "rice": {"soak_h": 5.0, "steam_min": 50.0,
              "soaked": 30.0, "steamed": 40.0, "dekoji": 20.0, "dried": 18.0},
+    # reference course the batch is compared with (id in brewing.db, sake/reference.py)
+    "reference": None,
     "notes": "",
 }
 
@@ -113,9 +115,21 @@ def normalize(plan: dict | None) -> dict:
     if out["yeast"]["stage"] not in names:
         out["yeast"]["stage"] = names[0] if names else None
     out["notes"] = str(p.get("notes") or "")
+    out["reference"] = ref_id(p.get("reference"))
     # brewing schedule: tasks hung on start / a stage / pressing (sake/schedule.py)
     out["tasks"] = S.normalize_tasks(p.get("tasks"), names)
     return out
+
+
+def ref_id(v) -> int | None:
+    """A reference id (positive integer), else None."""
+    if isinstance(v, bool):
+        return None
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return int(x) if x.is_integer() and x > 0 else None
 
 
 def press_day(plan: dict, tome_day: float | None = None) -> float | None:

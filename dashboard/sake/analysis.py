@@ -145,7 +145,7 @@ class Settings:
     bound_water_pct: float = 35.0
     stall_below: float = 0.2           # ΔBé/day below this ...
     stall_only_above_be: float = 1.0   # ... while Baumé is above this = stall warning
-    fast_above: float = 0.7            # ΔBé/day above this = very fast
+    fast_above: float | None = 0.7     # ΔBé/day above this = very fast (None: off)
     brix_offset: float = 0.0           # calibration, added to every Brix reading
     abv_offset: float = 0.0            # calibration, added to the calculated ABV
 
@@ -237,7 +237,7 @@ def evaluate(measurements: list[Measurement], s: Settings,
                 r.temp_mean, r.temp_min, r.temp_max = _temps_between(temps, prev.ts, m.ts)
             if r.delta_be < s.stall_below and r.baume > s.stall_only_above_be:
                 r.rate = "stall"
-            elif r.delta_be > s.fast_above:
+            elif s.fast_above is not None and r.delta_be > s.fast_above:
                 r.rate = "fast"
             if not m.excluded:
                 r.stall_suspected = r.rate == "stall" and prev_stall

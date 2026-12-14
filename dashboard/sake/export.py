@@ -29,6 +29,9 @@ def measurement_rows(an: dict | None) -> list[list]:
             "Acid [ml]", "Amino [ml]", "SG", "Baumé [°Bé]", "SMV", "ABV [%]", "ΔBé [°Bé/d]", "Temp [°C]",
             "Extract [g/100 ml]", "Orig. extract [°P]", "Dissolution [kg/kg]", "Molality [mol/kg]",
             "BMD [°Bé·d]", "Excluded", "Note"]
+    ref = (an or {}).get("reference")
+    if ref:                                   # reference course (sake/reference.py)
+        head += ["Reference Baumé [°Bé]", "± SD", "Reference ABV [%]", "± SD", "Ahead of the reference [d]"]
     rows = [head]
     for r in (an or {}).get("rows", []):
         d = r.get("data") or {}
@@ -40,6 +43,11 @@ def measurement_rows(an: dict | None) -> list[list]:
                      _r(r.get("smv"), 1), _r(r.get("abv"), 2), _r(r.get("delta_be"), 3), _r(temp, 2),
                      _r(r.get("extract"), 2), _r(r.get("orig_extract"), 2), _r(r.get("dissolution"), 3),
                      _r(r.get("molality"), 3), _r(r.get("bmd"), 1), bool(r.get("excluded")), r.get("note") or ""])
+        if ref:
+            c = r.get("ref") or {}
+            b, a = c.get("baume") or {}, c.get("abv") or {}
+            rows[-1] += [_r(b.get("ref"), 2), _r(b.get("sd"), 2), _r(a.get("ref"), 1), _r(a.get("sd"), 1),
+                         _r(c.get("ahead_days"), 1)]
     return rows
 
 
@@ -93,6 +101,8 @@ def sheets(batch: dict, an: dict | None, lots: list[dict], sched: dict, koji: li
             ["ABV offset [%]", st["abv_offset"]], ["Notes", plan.get("notes") or ""]]
     if an:
         f = an["forecast"]
+        if an.get("reference"):
+            info.append(["Reference course", an["reference"]["name"]])
         info += [["Forecast: pressing day", _r((f.get("press") or {}).get("day"), 1)],
                  ["Warnings", "\n".join(an.get("warnings") or [])]]
     out = [("Batch", [["Field", "Value"]] + info)]
@@ -109,7 +119,7 @@ def sheets(batch: dict, an: dict | None, lots: list[dict], sched: dict, koji: li
     out.append(("Schedule", schedule_rows(sched)))
 
     lr = [["Lot", "Kind", "Date", "Dry [g]", "Soak [h]", "Steam [min]"]
-          + [f"{STAGE_LBL[s]} {x}" for s in RICE.STAGES for x in ("[g]", "gain [%]", "vs. target")] + ["Used [g]", "Note"]]
+          + [f"{STAGE_LBL[s]} {x}" for s in RICE.STAGES for x in ("[g]", "gain [%]", "vs. target")] + ["Added to the moromi [g]", "Note"]]
     for x in lots:
         row = [x["name"], x["kind"], _dt(x["ts"]), x["input_g"], x.get("soak_h"), x.get("steam_min")]
         for s in RICE.STAGES:

@@ -8,6 +8,8 @@ Stored in data/brewing.db (SQLite), separate from the high-volume telemetry.
              finished
   batch_events  timeline of a batch: rice lots (also before the start),
              additions, measurements, notes, tasks done, pressing, dilution
+  reference_curves  reference courses: Baumé and ABV per moromi day ± SD
+             (sake/reference.py); a plan names one (plan.reference)
   meta       schema version, seeding flag, instrument settings, price list
 
 Endpoints (JSON):
@@ -15,6 +17,10 @@ Endpoints (JSON):
   GET  /api/templates                 list
   POST /api/templates                 {name, plan}            create
   GET/PUT/DELETE /api/templates/<id>
+  GET  /api/references                list (with the templates / batches using each)
+  POST /api/references                {name, note, baume_sd, abv_sd, points}, or
+                                      {name, batch_id}: from a batch's measurements
+  GET/PUT/DELETE /api/references/<id>
   GET  /api/batches                   list
   POST /api/batches                   {name, template_id?}    create (planned)
   GET/PUT/DELETE /api/batches/<id>
@@ -28,6 +34,7 @@ Endpoints (JSON):
   POST /api/batches/<id>/preview      draft measurement -> its analysis row
   GET  /api/batches/<id>/lots         rice lots with net weights and gains
   PUT  /api/batches/<id>/rice         rice guide values + gain targets (any status)
+  PUT  /api/batches/<id>/reference    {reference: id | null} (any status)
   GET  /api/batches/<id>/koji         koji lots with their fermenter run (chart,
                                       key figures), detected runs to link
   GET  /api/brewing/links             which batch a tracker / fermenter run feeds
@@ -62,6 +69,7 @@ from sake import costs as C
 from sake import export as X
 from sake import koji as K
 from sake import plan as P
+from sake import reference as RF
 
 bp = Blueprint("brewing", __name__)
 DB = None        # set by init()
@@ -100,6 +108,12 @@ CREATE TABLE IF NOT EXISTS batch_events (
     excluded INTEGER NOT NULL DEFAULT 0,
     created REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS batch_events_batch ON batch_events(batch_id, ts);
+CREATE TABLE IF NOT EXISTS reference_curves (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    data TEXT NOT NULL,
+    created REAL NOT NULL,
+    updated REAL NOT NULL);
 """
 
 
@@ -135,7 +149,7 @@ def init(data_dir: str, temps=None, devices=None, runs=None, series=None):
         cols = {r["name"] for r in c.execute("PRAGMA table_info(batches)")}
         if "settings" not in cols:                       # schema 1 -> 2
             c.execute("ALTER TABLE batches ADD COLUMN settings TEXT NOT NULL DEFAULT '{}'")
-        c.execute("INSERT OR REPLACE INTO meta VALUES ('schema', '2')")
+        c.execute("INSERT OR REPLACE INTO meta VALUES ('schema', '3')")   # 3: reference_curves
         if not c.execute("SELECT 1 FROM meta WHERE key='seeded'").fetchone():
             now = time.time()
             c.execute("INSERT INTO templates (name, plan, created, updated) VALUES (?,?,?,?)",
@@ -281,6 +295,108 @@ def template_item(tid):
                 return _err(f'a template named "{name}" already exists', 409)
             row = c.execute("SELECT * FROM templates WHERE id=?", (tid,)).fetchone()
         return jsonify(_template(row))
+
+
+# ------------------------------------------------------------ references
+def _ref_users(c) -> dict:
+    """reference id -> {templates: [{id, name}], batches: [{id, name, status}]}"""
+    out = {}
+    for kind, sql in (("templates", "SELECT id, name, plan FROM templates"),
+                      ("batches", "SELECT id, name, status, plan FROM batches")):
+        for r in c.execute(sql):
+            rid = P.ref_id(json.loads(r["plan"] or "{}").get("reference"))
+            if rid:
+                item = {"id": r["id"], "name": r["name"]}
+                if kind == "batches":
+                    item["status"] = r["status"]
+                out.setdefault(rid, {"templates": [], "batches": []})[kind].append(item)
+    return out
+
+
+def _reference(row, users=None, full=True) -> dict:
+    d = RF.clean(json.loads(row["data"] or "{}"))
+    out = {"id": row["id"], "name": row["name"], "created": row["created"], "updated": row["updated"],
+           "n": len(d["points"]), "span": RF.span(d),
+           "used_by": (users or {}).get(row["id"], {"templates": [], "batches": []})}
+    if full:
+        out.update(note=d["note"], baume_sd=d["baume_sd"], abv_sd=d["abv_sd"], points=d["points"])
+    return out
+
+
+def _ref_for(c, plan) -> dict | None:
+    """The reference course a plan names (sake/reference.py dict with id), or None."""
+    rid = P.ref_id((plan or {}).get("reference"))
+    row = c.execute("SELECT * FROM reference_curves WHERE id=?", (rid,)).fetchone() if rid else None
+    if not row:
+        return None
+    return {**RF.clean({**json.loads(row["data"] or "{}"), "name": row["name"]}), "id": row["id"]}
+
+
+def _ref_data(d: dict) -> str:
+    x = RF.clean(d)
+    return json.dumps({k: x[k] for k in ("note", "baume_sd", "abv_sd", "points")})
+
+
+@bp.route("/api/references", methods=["GET", "POST"])
+def references():
+    with _conn() as c:
+        if request.method == "POST":
+            b = _body()
+            name = str(b.get("name") or "").strip()[:60]
+            if not name:
+                return _err("name missing")
+            if b.get("batch_id") is not None:              # from the measurements of a batch
+                row = _get_batch(c, b["batch_id"])
+                if not row:
+                    return _err("no such batch", 404)
+                if row["status"] == "planned":
+                    return _err("the batch has no measurements yet", 409)
+                rows = B.evaluate(_batch(row), _events(c, row["id"]))[1]
+                ref = RF.from_rows(rows, name, f"From batch {row['name']}.")
+                if not ref["points"]:
+                    return _err("the batch has no valid measurements with a moromi day yet", 409)
+            else:
+                ref = RF.clean({**b, "name": name})
+            now = time.time()
+            try:
+                cur = c.execute("INSERT INTO reference_curves (name, data, created, updated) VALUES (?,?,?,?)",
+                                (name, _ref_data(ref), now, now))
+            except sqlite3.IntegrityError:
+                return _err(f'a reference named "{name}" already exists', 409)
+            return jsonify(_reference(c.execute("SELECT * FROM reference_curves WHERE id=?",
+                                                (cur.lastrowid,)).fetchone(), _ref_users(c)))
+        users = _ref_users(c)
+        rows = c.execute("SELECT * FROM reference_curves ORDER BY name COLLATE NOCASE").fetchall()
+        return jsonify([_reference(r, users, full=False) for r in rows])
+
+
+@bp.route("/api/references/<int:rid>", methods=["GET", "PUT", "DELETE"])
+def reference_item(rid):
+    with _conn() as c:
+        row = c.execute("SELECT * FROM reference_curves WHERE id=?", (rid,)).fetchone()
+        if not row:
+            return _err("no such reference", 404)
+        if request.method == "DELETE":                     # plans naming it fall back to none
+            for table in ("templates", "batches"):
+                for r in c.execute(f"SELECT id, plan FROM {table}").fetchall():
+                    plan = json.loads(r["plan"] or "{}")
+                    if P.ref_id(plan.get("reference")) == rid:
+                        plan["reference"] = None
+                        c.execute(f"UPDATE {table} SET plan=? WHERE id=?", (json.dumps(plan), r["id"]))
+            c.execute("DELETE FROM reference_curves WHERE id=?", (rid,))
+            return jsonify({"ok": True})
+        if request.method == "PUT":
+            b = _body()
+            name = str(b.get("name") or row["name"]).strip()[:60]
+            old = json.loads(row["data"] or "{}")
+            data = _ref_data({**old, **{k: b[k] for k in ("note", "baume_sd", "abv_sd", "points") if k in b}})
+            try:
+                c.execute("UPDATE reference_curves SET name=?, data=?, updated=? WHERE id=?",
+                          (name, data, time.time(), rid))
+            except sqlite3.IntegrityError:
+                return _err(f'a reference named "{name}" already exists', 409)
+            row = c.execute("SELECT * FROM reference_curves WHERE id=?", (rid,)).fetchone()
+        return jsonify(_reference(row, _ref_users(c)))
 
 
 # --------------------------------------------------------------- batches
@@ -500,8 +616,8 @@ def analysis(bid):
         batch, err = _started(c, bid)
         if err:
             return err
-        evs, prices = _events(c, bid), _prices(c)
-    return jsonify(B.analyze(batch, evs, _tracker_temps(batch), now=time.time(), prices=prices))
+        evs, prices, ref = _events(c, bid), _prices(c), _ref_for(c, batch["plan"])
+    return jsonify(B.analyze(batch, evs, _tracker_temps(batch), now=time.time(), prices=prices, reference=ref))
 
 
 @bp.route("/api/batches/<int:bid>/yield")
@@ -511,8 +627,9 @@ def batch_yield(bid):
         if not row:
             return _err("no such batch", 404)
         batch, evs, prices = _batch(row), _events(c, bid), _prices(c)
+        ref = _ref_for(c, batch["plan"])
     if batch["started"]:                 # with the forecast's ABV
-        an = B.analyze(batch, evs, _tracker_temps(batch), now=time.time(), prices=prices)
+        an = B.analyze(batch, evs, _tracker_temps(batch), now=time.time(), prices=prices, reference=ref)
         return jsonify({"yield": an["yield"], "costs": an["costs"]})
     return jsonify(B._finite(B.production(batch, evs, prices)))
 
@@ -523,12 +640,12 @@ def preview(bid):
         batch, err = _started(c, bid)
         if err:
             return err
-        evs = _events(c, bid)
+        evs, ref = _events(c, bid), _ref_for(c, batch["plan"])
     b = _body()
     draft = {"id": B.num(b.get("id")), "ts": _ts(b.get("ts"), time.time()),
              "data": B.clean_data("measurement", b.get("data")), "note": "",
              "excluded": bool(b.get("excluded"))}
-    return jsonify(B.preview(batch, evs, draft))
+    return jsonify(B.preview(batch, evs, draft, ref))
 
 
 @bp.route("/api/batches/<int:bid>/lots")
@@ -551,6 +668,22 @@ def batch_rice(bid):
             return _err("no such batch", 404)
         plan = P.normalize(json.loads(row["plan"]))
         plan = P.normalize({**plan, "rice": {**plan["rice"], **(_body().get("rice") or {})}})
+        c.execute("UPDATE batches SET plan=?, updated=? WHERE id=?", (json.dumps(plan), time.time(), bid))
+        return jsonify(_batch(_get_batch(c, bid)))
+
+
+@bp.route("/api/batches/<int:bid>/reference", methods=["PUT"])
+def batch_reference(bid):
+    """The reference course is a yardstick, not an amount: it can be changed
+    after the start, while the rest of the plan is frozen."""
+    with _conn() as c:
+        row = _get_batch(c, bid)
+        if not row:
+            return _err("no such batch", 404)
+        rid = P.ref_id(_body().get("reference"))
+        if rid and not c.execute("SELECT 1 FROM reference_curves WHERE id=?", (rid,)).fetchone():
+            return _err("no such reference", 404)
+        plan = P.normalize({**json.loads(row["plan"]), "reference": rid})
         c.execute("UPDATE batches SET plan=?, updated=? WHERE id=?", (json.dumps(plan), time.time(), bid))
         return jsonify(_batch(_get_batch(c, bid)))
 
@@ -666,8 +799,9 @@ def _export_parts(bid):
         if not row:
             return None
         batch, evs, prices = _batch(row), _events(c, bid), _prices(c)
-        koji = _koji(c, batch, evs)["lots"]
-    an = B.analyze(batch, evs, _tracker_temps(batch), now=time.time(), prices=prices) if batch["started"] else None
+        koji, ref = _koji(c, batch, evs)["lots"], _ref_for(c, batch["plan"])
+    an = (B.analyze(batch, evs, _tracker_temps(batch), now=time.time(), prices=prices, reference=ref)
+          if batch["started"] else None)
     prod = an if an else B._finite(B.production(batch, evs, prices))
     return batch, an, B.lots(batch, evs), B.schedule(batch, evs), koji, prod
 
