@@ -127,6 +127,65 @@ class Analysis(unittest.TestCase):
         self.assertEqual(m.baume, 5.43)
 
 
+class Dilution(unittest.TestCase):
+    """Water added between two measurements: ΔBé split into fermentation and
+    dilution; measurements converted to the water now."""
+    D = A.DAY
+
+    @staticmethod
+    def sg_of(be):
+        return 1 / (1 - be / 144.3)
+
+    def setUp(self):
+        self.s = A.Settings(start_ts=0, tomezoe_ts=0, water_l=4.0, rice_kg=3.5)
+        self.base = [A.Addition(0, 4.0, 3.5)]                    # all stages: 4 L water, 3.5 kg dry rice
+
+    def rows(self, adds, *bes):
+        ms = [A.Measurement(ts=(i + 1) * self.D, sg=self.sg_of(be)) for i, be in enumerate(bes)]
+        return A.evaluate(ms, self.s, additions=self.base + adds)
+
+    def test_water_only(self):
+        r1, r2 = self.rows([A.Addition(1.5 * self.D, 0.3)], 5.0, 4.24)
+        f = 5.225 / 5.525                                       # total water (35 % bound) before / after
+        be0 = A.baume(A.diluted_sg(self.sg_of(5.0), f))
+        self.assertEqual(be0, 4.74)
+        self.assertTrue(r2.diluted)
+        self.assertEqual(r2.delta_be_measured, 0.76)
+        self.assertEqual(r2.dilution_be, round(5.0 - be0, 2))
+        self.assertEqual(r2.delta_be, round(be0 - 4.24, 2))    # fermentation only
+        self.assertEqual(r1.baume_now, be0)                    # converted to the water now
+        self.assertIsNone(r2.baume_now)
+        fc = A.as_now([r1, r2])
+        self.assertEqual((fc[0].baume, fc[1].baume), (be0, 4.24))
+        self.assertEqual(fc[0].sg, r1.sg)                      # only Baumé / ABV converted
+
+    def test_rice_addition_only_marked(self):
+        r1, r2 = self.rows([A.Addition(1.5 * self.D, 0.3, 0.2)], 5.0, 4.24)
+        self.assertTrue(r2.diluted)
+        self.assertIsNone(r2.dilution_be)
+        self.assertEqual(r2.delta_be, r2.delta_be_measured)
+        self.assertIsNone(r1.baume_now)
+
+    def test_negative_baume_moves_up(self):
+        r1, r2 = self.rows([A.Addition(1.5 * self.D, 0.5)], -1.0, -1.2)
+        self.assertLess(r2.dilution_be, 0)                     # water lifts a negative Baumé towards 0
+        self.assertGreater(r1.baume_now, -1.0)
+        self.assertGreater(r2.delta_be, r2.delta_be_measured)
+
+    def test_no_water_unchanged(self):
+        r1, r2 = self.rows([], 5.0, 4.24)
+        self.assertFalse(r2.diluted)
+        self.assertEqual((r2.delta_be, r2.delta_be_measured, r2.dilution_be), (0.76, 0.76, None))
+
+    def test_now_basis(self):
+        adds = [A.Addition(2.5 * self.D, 0.3)]                 # after the last measurement
+        rows = self.rows(adds, 5.0, 4.24)
+        nb = A.now_basis(rows, self.s, self.base + adds)
+        self.assertEqual(nb["water_l"], 5.525)
+        self.assertAlmostEqual(nb["baume"], A.baume(A.diluted_sg(self.sg_of(4.24), 5.225 / 5.525)), places=6)
+        self.assertEqual(rows[1].baume_now, nb["baume"])
+
+
 class Forecasts(unittest.TestCase):
     def setUp(self):
         self.rows = A.evaluate(measurements(), settings())

@@ -796,6 +796,14 @@
     const day = ts => (ts - A.settings.start_ts) / 86400;
     const mday = r => r.moromi_day != null && r.moromi_day >= 1 ? r.moromi_day : null;
 
+    // what a water addition between two measurements did to ΔBé (sake/analysis.py)
+    function dilutionText(r) {
+      if (r.dilution_be == null) return "Addition with rice since the previous measurement: ΔBé as measured (the rice brings new sugar)";
+      const dil = r.delta_be_measured - r.delta_be;
+      return `Water since the previous measurement: measured ${fx(r.delta_be_measured, 2)} / day = fermentation ${fx(r.delta_be, 2)}`
+        + ` + dilution ${fx(dil, 2)} (Baumé ${r.dilution_be >= 0 ? "−" : "+"}${fx(Math.abs(r.dilution_be), 2)} by the water)`;
+    }
+
     function tipHtml(r) {
       const rate = r.rate === "stall" ? " · stall" : r.rate === "fast" ? " · fast" : "";
       const t = r.temp_mean != null ? `${fx(r.temp_mean, 1)} °C (${fx(r.temp_min, 1)}–${fx(r.temp_max, 1)})`
@@ -807,7 +815,9 @@
         ${r.ref && r.ref.baume ? `<div class="trow"><span>Reference Bé</span><b class="${refCls(r.ref.baume)}">${fx(r.ref.baume.ref, 2)} ± ${fx(r.ref.baume.sd, 2)}</b></div>` : ""}
         ${r.ref && r.ref.abv ? `<div class="trow"><span>Reference ABV</span><b class="${refCls(r.ref.abv)}">${fx(r.ref.abv.ref, 1)} ± ${fx(r.ref.abv.sd, 1)} %</b></div>` : ""}
         ${r.ref && r.ref.ahead_days != null ? `<div class="trow"><span>vs reference</span><b>${aheadText(r.ref.ahead_days)}</b></div>` : ""}
-        ${r.delta_be != null ? `<div class="trow"><span>ΔBé / day</span><b>${fx(r.delta_be, 2)}${rate}${r.diluted ? " · after an addition" : ""}</b></div>` : ""}
+        ${r.delta_be != null ? `<div class="trow"><span>ΔBé / day${r.dilution_be != null ? " (fermentation)" : ""}</span><b>${fx(r.delta_be, 2)}${rate}</b></div>` : ""}
+        ${r.diluted ? `<div class="t">💧 ${esc(dilutionText(r))}</div>` : ""}
+        ${r.baume_now != null ? `<div class="trow"><span>At today's water</span><b class="cham">Bé ${fx(r.baume_now, 2)}${r.abv_now != null ? ` · ${fx(r.abv_now, 1)} %` : ""}</b></div>` : ""}
         ${t ? `<div class="trow"><span>Temp</span><b class="core">${t}</b></div>` : ""}
         ${r.excluded ? '<div class="t">excluded</div>' : ""}${note ? `<div class="t">${note}</div>` : ""}`;
     }
@@ -819,7 +829,8 @@
         + (n ? `Based on ${n} measurements since day ${fx(dc ? dc.first_day : f.from_day, 1)}` : `Uses the measurements from day ${fx(f.from_day, 0)} of the plan on`)
         + "; excluded ones are left out. ± is the 90 % confidence interval: with 90 % probability the value lies in this range. "
         + "Final Baumé: where Baumé levels out if the moromi is left to ferment (decay model, which follows a slowing fermentation). The grey dotted line in the course chart is the straight line of the spreadsheet; it tends to call the end too early. "
-        + "Moromi day: days since the Moto (day 0, as the Day column) and since the Hatsuzoe (day 0) — logged additions, else the plan.";
+        + "Moromi day: days since the Moto (day 0, as the Day column) and since the Hatsuzoe (day 0) — logged additions, else the plan. "
+        + "After an addition of water alone, earlier measurements are converted to the water now (SG − 1 shrinks with the total water), so the forecast speaks of the batch as it is; ΔBé counts the fermentation only.";
     };
 
     function forecastHtml() {
@@ -865,7 +876,9 @@
         const e = ab.abv_at_target;
         tiles.push(tile("ABV at the target", `${fx(e.value, 1)} %`, `A/B line · ${pm(e.value, e.low, e.high, 1, " %")}`));
       }
-      return `<div class="stats fc">${tiles.join("")}</div>`;
+      return `<div class="stats fc">${tiles.join("")}</div>`
+        + (f.converted ? `<p class="hint">💧 Water was added: the forecast uses the measurements converted to the water in the
+            batch now, as if it had been in from the start (the light dots in the course chart).</p>` : "");
     }
 
     // ── measurement table (oldest first, notes in between). Columns left of the
@@ -888,9 +901,9 @@
         cls: r => refCls(r.ref && r.ref.abv), tip: r => refTip(r.ref && r.ref.abv, 1, " %") },
       { k: "refd", h: "vs ref [d]", ref: true, t: "Days ahead (+) or behind (−) the reference course: the moromi day on which the reference has this Baumé, minus this one",
         c: r => r.ref && r.ref.ahead_days != null ? (Math.abs(r.ref.ahead_days) < 0.05 ? "0.0" : signed(r.ref.ahead_days, 1)) : "–" },
-      { k: "dbe", h: "ΔBé [°Bé/d]", t: "Baumé drop per day since the previous measurement",
+      { k: "dbe", h: "ΔBé [°Bé/d]", t: "Baumé drop per day by fermentation since the previous measurement; after a water addition without the part of the dilution (💧)",
         cls: r => r.rate === "stall" ? "bad" : r.rate === "fast" ? "warnc" : "",
-        c: r => `${fx(r.delta_be, 2)}${r.stall_suspected ? " ⚠" : ""}${r.diluted ? ' <span title="addition since the previous measurement (dilutes Baumé)">💧</span>' : ""}` },
+        c: r => `${fx(r.delta_be, 2)}${r.stall_suspected ? " ⚠" : ""}${r.diluted ? ` <span title="${esc(dilutionText(r))}">💧</span>` : ""}` },
       { k: "temp", h: "Temp [°C]", t: "Moromi temperature: tracker mean since the previous measurement, else the value entered",
         tip: r => r.temp_mean != null ? `${fx(r.temp_min, 1)} – ${fx(r.temp_max, 1)} °C` : "",
         c: r => fx(r.temp_mean != null ? r.temp_mean : r.data.temp_c, 1) },
@@ -1058,6 +1071,7 @@
               ["fc", c.be, "forecast", "dash"], ["lin", "#8b97a6", "straight line", "dash"],
               ...(A.reference ? [["refbe", alpha(c.be, 0.3), "reference Baumé ± SD", "band"],
                                  ["refabv", alpha(c.abv, 0.3), "reference ABV ± SD", "band"]] : []),
+              ...(A.forecast.converted ? [["conv", alpha(c.be, 0.7), "Baumé at today's water", "dot"]] : []),
               ["marks", "rgba(230,233,238,.6)", "stages", "line"], ["dbe", "#6b7785", "ΔBé", "band"],
               ["temp", c.t, "temperature", "line"]];
     };
@@ -1090,12 +1104,12 @@
       const temps = A.temps.map(([t, v]) => [day(t), v]);
       const curves = f.curves;
       const rp = A.reference ? A.reference.points.filter(p => p.day != null && p.day <= xmax) : [];
-      const beR = miniChart.range((on("be") ? rows.map(r => r.baume) : []).concat(on("tgt") ? [f.target_be] : [],
+      const beR = miniChart.range((on("be") ? rows.map(r => r.baume) : []).concat(on("conv") ? rows.map(r => r.baume_now) : [], on("tgt") ? [f.target_be] : [],
         on("fc") ? (curves.decay || []).map(p => p[1]) : [], on("lin") ? (curves.linear || []).map(p => p[1]) : [],
         on("refbe") ? rp.filter(p => p.baume != null).flatMap(p => [p.baume - p.baume_sd, p.baume + p.baume_sd]) : []), 0.08, 2) || [-2, 8];
       const abvMax = Math.ceil(Math.max(f.target_abv, ...rows.map(r => r.abv ?? 0),
         ...(on("refabv") ? rp.filter(p => p.abv != null).map(p => p.abv + p.abv_sd) : [])) + 1);
-      const dR = on("dbe") && miniChart.range(rows.map(r => r.delta_be).concat([0, s.fast_above]), 0.12, 0.6);
+      const dR = on("dbe") && miniChart.range(rows.map(r => r.delta_be).concat(rows.map(r => r.delta_be_measured), [0, s.fast_above]), 0.12, 0.6);
       const tR = on("temp") && miniChart.range(temps.map(p => p[1]).concat(rows.map(r => r.data.temp_c)), 0.12, 2);
       const end = f.decay && f.decay.end_day ? f.decay.end_day : f.linear && f.linear.end_day ? f.linear.end_day : null;
       const panels = [{
@@ -1109,6 +1123,10 @@
           on("tgt") && { type: "hline", y: f.target_be, color: c.tgt, dash: [5, 4], label: `target ${fx(f.target_be, 2)}` },
           on("lin") && curves.linear && { type: "line", pts: curves.linear, color: "rgba(139,151,166,.75)", dash: [2, 4], width: 1.4 },
           on("fc") && curves.decay && { type: "line", pts: curves.decay, color: c.be, dash: [6, 4], width: 1.4 },
+          // measured → converted to today's water: dashed drop line and a light dot
+          on("conv") && f.converted && { type: "line", pts: rows.filter(r => r.baume_now != null && !r.excluded)
+            .flatMap(r => [[r.day, r.baume], [r.day, r.baume_now], [r.day, null]]), color: alpha(c.be, 0.7), dash: [2, 3], width: 1.2 },
+          on("conv") && f.converted && { type: "points", pts: rows.filter(r => r.baume_now != null && !r.excluded).map(r => [r.day, r.baume_now]), color: alpha(c.be, 0.7), r: 3 },
           on("be") && { type: "line", pts: valid.map(r => [r.day, r.baume]), color: c.be },
           on("be") && { type: "points", pts: rows.filter(r => r.baume != null).map(r => [r.day, r.baume, { hollow: r.excluded }]), color: c.be },
           on("abv") && { type: "line", axis: "y2", pts: valid.filter(r => r.abv != null).map(r => [r.day, r.abv]), color: c.abv },
@@ -1122,7 +1140,9 @@
           { type: "hline", y: s.stall_below, color: "rgba(255,138,128,.55)", dash: [3, 3] },
           s.fast_above != null && { type: "hline", y: s.fast_above, color: "rgba(255,179,71,.55)", dash: [3, 3] },
           { type: "bars", w: 1, pts: rows.filter(r => r.delta_be != null).map(r => [r.day, r.delta_be,
-            r.excluded ? "#3a444f" : r.diluted ? "#4a7fb5" : r.rate === "stall" ? "#ff8a80" : r.rate === "fast" ? c.heat : "#6b7785"]) },
+            r.excluded ? "#3a444f" : r.diluted && r.dilution_be == null ? "#4a7fb5" : r.rate === "stall" ? "#ff8a80" : r.rate === "fast" ? c.heat : "#6b7785"]) },
+          // on top: the part of a water addition (dilution), light blue
+          { type: "bars", w: 1, pts: rows.filter(r => r.dilution_be != null && !r.excluded).map(r => [r.day, r.delta_be_measured, "rgba(90,169,255,.5)", r.delta_be]) },
         ].filter(Boolean),
       });
       if (tR) panels.push({
@@ -1267,6 +1287,7 @@
             $("fPrev").innerHTML = !r || r.sg == null ? "Enter the flask weights or the SG."
               : `SG <b>${r.sg.toFixed(4)}</b> · Baumé <b>${fx(r.baume, 2)}</b> · SMV <b>${fx(r.smv, 1)}</b> · ABV <b>${r.abv == null ? "–" : fx(r.abv, 1) + " %"}</b>`
                 + (r.delta_be != null ? ` · ΔBé/day <b class="${r.rate === "stall" ? "bad" : r.rate === "fast" ? "warnc" : ""}">${fx(r.delta_be, 2)}</b>` : "")
+                + (r.dilution_be != null ? ` (fermentation; measured ${fx(r.delta_be_measured, 2)}, water ${fx(r.dilution_be, 2)} Bé)` : "")
                 + (r.ref && r.ref.baume ? ` · reference Bé <b class="${refCls(r.ref.baume)}">${fx(r.ref.baume.ref, 2)} ± ${fx(r.ref.baume.sd, 2)}</b>` : "")
                 + (r.ref && r.ref.ahead_days != null ? ` (${aheadText(r.ref.ahead_days)})` : "")
                 + ` · day ${fx(r.day, 1)}`;
@@ -1861,6 +1882,7 @@
               <label>Date &amp; time<input type="datetime-local" id="aTs" value="${localInput(a.ts || Date.now() / 1000)}"></label>
               <label>Water [ml]<input type="number" step="1" id="aWater" value="${v(d.water_ml)}"></label>
               <div class="sub">${planned ? `plan ${fx(planned.water_ml, 0)} ml` : ""}</div>
+              <div class="sub" id="aWOut"></div>
             </div>
             <div class="mgroup"><h3>Kakemai</h3>
               <label>From lot${lotSel("aKLot", kLots, d.kakemai_lot)}</label>
@@ -1883,6 +1905,17 @@
         </div>`;
       const lotOf = id => A.lots.find(l => l.id === +$(id).value);
       const hint = () => {
+        // water alone: what it does right away (dilution), from the last measurement (sake/analysis.py now_basis)
+        const N = A.now, w = +$("aWater").value || 0, rice = (+$("aKG").value || 0) + (+$("aJG").value || 0);
+        const at = new Date($("aTs").value).getTime() / 1000;
+        let wt = "";
+        if (isNew && N && N.water_l > 0 && w > 0 && !rice && !(at < N.ts)) {
+          const f = N.water_l / (N.water_l + w / 1000), sg = 1 + (N.sg - 1) * f, be = (1 - 1 / sg) * 144.3;
+          wt = `💧 right after mixing: Baumé <b>${fx(N.baume, 2)} → ${fx(be, 2)}</b>`
+            + (N.abv != null ? ` · ABV <b>${fx(N.abv, 1)} → ${fx(N.abv * f, 1)} %</b>` : "")
+            + ` · from the measurement of ${fmtDate(N.ts)}`;
+        }
+        $("aWOut").innerHTML = wt;
         const p = names.includes($("aStage").value) ? pva.stages.find(r => r.name === $("aStage").value).planned : null;
         [["aKLot", "aKG", "aKOut", "kakemai_g"], ["aJLot", "aJG", "aJOut", "koji_g"]].forEach(([ls, gs, os, key]) => {
           const l = lotOf(ls), g = $(gs).value === "" ? null : +$(gs).value;

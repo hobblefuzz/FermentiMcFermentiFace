@@ -19,7 +19,7 @@
 // layer = { type, axis: "y"|"y2", color, dash, ... }
 //   line   pts [[x, y], ...], width       (null y breaks the line)
 //   points pts [[x, y, {hollow}]], r
-//   bars   pts [[x, y, color]], w (bar width in x units)
+//   bars   pts [[x, y, color, y0]], w (bar width in x units); y0: bar base (default 0, for stacking)
 //   hline  y, label
 //   vband  x0, x1                          (shaded x range, full panel height)
 //   hband  x0, x1, y                       (interval on a horizontal line)
@@ -111,11 +111,11 @@ window.miniChart = (() => {
       } else if (L.type === "bars") {
         const bw = Math.max(3, Math.min(16, Math.abs(sx(L.w || 1) - sx(0)) * 0.6));
         const zero = sy(0);
-        L.pts.forEach(([x, y, c]) => {
+        L.pts.forEach(([x, y, c, y0]) => {
           if (y == null) return;
           ctx.fillStyle = c || col;
-          const yy = sy(y);
-          ctx.fillRect(sx(x) - bw / 2, Math.min(zero, yy), bw, Math.max(1, Math.abs(yy - zero)));
+          const yy = sy(y), base = y0 == null ? zero : sy(y0);
+          ctx.fillRect(sx(x) - bw / 2, Math.min(base, yy), bw, Math.max(1, Math.abs(yy - base)));
         });
       }
       ctx.setLineDash([]);

@@ -43,6 +43,8 @@ INSTRUCTIONS = """Sake brewing dashboard (FermentiMcFermentiFace): koji fermente
 recipes and batches. A batch starts with the Moto (day 0); the rice, koji and water go in at stages
 (Hatsuzoe, Nakazoe, Tomezoe; Odori = a pause); moromi day 1 is the Tomezoe. Measurements: Brix and the
 specific gravity give Baume (falls as the sugar ferments), SMV (nihonshu-do, about -10 x Baume) and ABV.
+delta_baume_per_day is the drop by fermentation; after water was added the part of the dilution is given
+apart (baume_drop_by_water), since water lowers Baume and ABV at once.
 The forecast says when Baume reaches the target. Times are local times of the dashboard
 (YYYY-MM-DD HH:MM). Without a batch argument the tools use the only running batch."""
 
@@ -135,6 +137,8 @@ def row_out(x) -> dict:
                   "moromi_day": r(x.get("moromi_day"), 1), "brix": d.get("brix"), "sg": r(x.get("sg"), 4),
                   "baume": r(x.get("baume")), "smv": r(x.get("smv"), 1), "abv": r(x.get("abv"), 1),
                   "delta_baume_per_day": r(x.get("delta_be")), "rate": x.get("rate"),
+                  "delta_baume_measured": r(x.get("delta_be_measured")) if x.get("dilution_be") is not None else None,
+                  "baume_drop_by_water": r(x.get("dilution_be")),
                   "temp_c": r(x.get("temp_mean") if x.get("temp_mean") is not None else d.get("temp_c"), 1),
                   "acidity_ml": d.get("acidity"), "amino_ml": d.get("amino"), "bmd": r(x.get("bmd"), 1),
                   "molality": r(x.get("molality")), "excluded": x.get("excluded") or None,
@@ -152,6 +156,8 @@ def forecast_out(f, start) -> dict:
             out["target_reached_90pct"] = [fmt_ts(start + end["low"] * DAY), fmt_ts(start + end["high"] * DAY)]
     elif dc:
         out["target_reached"] = "not at this pace: Baume levels out above the target"
+    if f.get("converted"):
+        out["basis"] = "measurements converted to the water in the batch now (water was added)"
     if dc.get("floor_be") is not None:
         out["final_baume"] = r(dc["floor_be"])
     at = ab.get("abv_at_target") or {}

@@ -123,6 +123,21 @@ Page 💧 Water (`sake/water.py`, solver `sake/lp.py`):
   price per L, profile) and the salts as additions per L of total water;
   the costs then use the blend's price for the brewing water
 
+## Water additions in the moromi
+
+Water added between two measurements (an addition without rice, `sake/analysis.py`):
+
+- dilution model: SG − 1 scales with the total water before / after (brewing water + water
+  bound in the rice, 35 %); Baumé moves towards 0, ABV falls by the same factor
+- ΔBé per day = fermentation only; measured value and the dilution part kept apart
+  (`delta_be_measured`, `dilution_be`); stall / fast warnings use the fermentation part
+- table 💧 tooltip and chart: grey bar = fermentation, light blue on top = dilution
+- forecast (target date, final Baumé, ABV at the target) on the measurements converted to
+  the water now (`baume_now`, `abv_now`; light dots in the course chart)
+- addition form: Baumé and ABV right after mixing, from the last measurement
+- additions with rice are only marked (💧, ΔBé as measured); reference comparison and BMD
+  use the measured values
+
 ## API & access
 
 System → API & access (`auth.py`).

@@ -26,7 +26,8 @@ def _r(v, d):
 
 def measurement_rows(an: dict | None) -> list[list]:
     head = ["Time", "Day [d]", "Moromi day [d]", "Brix [°Bx]", "Flask [g]", "+ Water [g]", "+ Sample [g]",
-            "Acid [ml]", "Amino [ml]", "SG", "Baumé [°Bé]", "SMV", "ABV [%]", "ΔBé [°Bé/d]", "Temp [°C]",
+            "Acid [ml]", "Amino [ml]", "SG", "Baumé [°Bé]", "SMV", "ABV [%]", "ΔBé fermentation [°Bé/d]", "ΔBé measured [°Bé/d]",
+            "Dilution by water [°Bé]", "Temp [°C]",
             "Extract [g/100 ml]", "Orig. extract [°P]", "Dissolution [kg/kg]", "Molality [mol/kg]",
             "BMD [°Bé·d]", "Excluded", "Note"]
     ref = (an or {}).get("reference")
@@ -40,7 +41,8 @@ def measurement_rows(an: dict | None) -> list[list]:
         rows.append([_dt(r["ts"]), _r(r["day"], 2), _r(md, 2) if md is not None and md >= 1 else None,
                      d.get("brix"), d.get("flask_empty_g"), d.get("flask_water_g"), d.get("flask_sample_g"),
                      d.get("acidity"), d.get("amino"), _r(r.get("sg"), 4), _r(r.get("baume"), 2),
-                     _r(r.get("smv"), 1), _r(r.get("abv"), 2), _r(r.get("delta_be"), 3), _r(temp, 2),
+                     _r(r.get("smv"), 1), _r(r.get("abv"), 2), _r(r.get("delta_be"), 3),
+                     _r(r.get("delta_be_measured"), 3), _r(r.get("dilution_be"), 2), _r(temp, 2),
                      _r(r.get("extract"), 2), _r(r.get("orig_extract"), 2), _r(r.get("dissolution"), 3),
                      _r(r.get("molality"), 3), _r(r.get("bmd"), 1), bool(r.get("excluded")), r.get("note") or ""])
         if ref:

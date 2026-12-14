@@ -482,6 +482,12 @@ def _curves(fc: F.Forecast, rows, from_day, x_end):
     return out
 
 
+def added_(adds: list[dict]) -> list[A.Addition] | None:
+    """Logged additions for the analysis: water in L, rice as dry kg."""
+    return [A.Addition(a["ts"], (a["water_ml"] or 0) / 1000,
+                       ((a["kakemai_dry_g"] or 0) + (a["koji_dry_g"] or 0)) / 1000) for a in adds] or None
+
+
 def evaluate(batch: dict, events: list[dict], temps=None, reference: dict | None = None):
     """(measurement events in time order, analysis rows, temps used, temp source,
     settings, lots, additions)."""
@@ -494,9 +500,8 @@ def evaluate(batch: dict, events: list[dict], temps=None, reference: dict | None
     lots_ = lots(batch, events)
     adds = additions(events, lots_, batch.get("started"))
     s = settings(batch, adds, reference)
-    added = [A.Addition(a["ts"], (a["water_ml"] or 0) / 1000,
-                        ((a["kakemai_dry_g"] or 0) + (a["koji_dry_g"] or 0)) / 1000) for a in adds]
-    rows = A.evaluate([measurement(e) for e in meas], s, additions=added or None, temps=temps or None)
+    added = added_(adds)
+    rows = A.evaluate([measurement(e) for e in meas], s, additions=added, temps=temps or None)
     return meas, rows, temps, source, s, lots_, adds
 
 
@@ -562,7 +567,10 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
     # pressing: planned from the (logged, else planned) Tomezoe; once the decay
     # model predicts when the target is reached, that date takes over
     press_day = P.press_day(plan, None if s.tomezoe_ts is None else (s.tomezoe_ts - s.start_ts) / DAY)
-    fc = F.forecast(rows, target_be, from_day=from_day, planned_press_day=press_day)
+    # forecast on the measurements converted to the water in the batch now
+    # (a water addition is no step in the curve; analysis.as_now)
+    fc_rows = A.as_now(rows)
+    fc = F.forecast(fc_rows, target_be, from_day=from_day, planned_press_day=press_day)
     press = {"plan_day": press_day, "day": press_day, "source": "plan"}
     pressed = [e["ts"] for e in events if e.get("kind") == "press"]
     if pressed:
@@ -638,9 +646,11 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
             "decay": asdict(fc.decay) if fc.decay else None,
             "ab": asdict(fc.ab) if fc.ab else None,
             "deviation_vs_plan": fc.deviation_vs_plan(),
-            "curves": _curves(fc, rows, from_day, x_end),
+            "curves": _curves(fc, fc_rows, from_day, x_end),
+            "converted": any(r.baume_now is not None for r in rows),
         },
         "x_end": x_end,
+        "now": A.now_basis(rows, s, added_(adds)),
         "temps": [[t, round(v, 2)] for t, v in temps],
         "temp_source": source,
         "warnings": warnings,

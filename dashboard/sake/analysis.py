@@ -11,14 +11,23 @@ Differences to the spreadsheet, all switched off by default inputs:
   totals.
 - Measurements can be excluded: they are still evaluated and shown, but are
   neither the reference for the next ΔBé nor part of a forecast.
-- ΔBé is marked `diluted` when water was added between the two measurements
-  (dilution lowers Baumé and looks like fast fermentation).
+- ΔBé is marked `diluted` when water was added between the two measurements.
+  Water alone (no rice) dilutes by a known amount: SG − 1 shrinks with the
+  total water (brewing water + water bound in the rice), so Baumé moves
+  towards 0 and ABV falls at once. ΔBé then counts the fermentation only
+  (`delta_be`); the measured value is `delta_be_measured`, the part of the
+  dilution `dilution_be` (Bé). An addition with rice stays only marked: the
+  rice brings new sugar.
+- `baume_now` / `abv_now`: a measurement converted to the water in the
+  batch now, as if the water added after it had been there already (water
+  additions only). The forecast runs on these, so it has no step at an
+  addition and speaks of the batch as it is now.
 """
 
 from __future__ import annotations
 
 import bisect
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .numeric import xround
 
@@ -92,6 +101,17 @@ def dissolution(orig_extract: float, water_l: float, rice_kg: float,
     return xround(total_water * orig_extract / (100 - orig_extract) / rice_kg, 3)
 
 
+def total_water(water_l: float, rice_kg: float, bound_water_pct: float = 35.0) -> float:
+    """Brewing water + water bound in the rice, in litres (as for dissolution)."""
+    return water_l + rice_kg * bound_water_pct / 100
+
+
+def diluted_sg(sg: float, f: float) -> float:
+    """SG after mixing with water: the liquid keeps f of its volume share.
+    SG − 1 scales with f (volumes taken as additive)."""
+    return 1 + (sg - 1) * f
+
+
 def molality(extract: float, abv: float) -> float:
     """Estimated particle concentration in mol/kg (JP2021136898A) [R]."""
     return xround(0.1013 * extract + 0.2962 * abv - 1.536, 2)
@@ -162,7 +182,11 @@ class Row:
     smv: float | None = None
     abv: float | None = None
     bmd: float | None = None
-    delta_be: float | None = None      # Baumé drop per day since the previous valid measurement
+    delta_be: float | None = None      # Baumé drop per day by fermentation since the previous valid measurement
+    delta_be_measured: float | None = None   # the same as measured (differs after a water addition)
+    dilution_be: float | None = None   # Baumé drop by water added in between (Bé, not per day)
+    baume_now: float | None = None     # converted to the water in the batch now (only if water came later)
+    abv_now: float | None = None
     extract: float | None = None
     orig_extract: float | None = None
     dissolution: float | None = None
@@ -183,6 +207,36 @@ def _amounts_at(ts: float, s: Settings, additions: list[Addition] | None) -> tup
     water = sum(a.water_l for a in additions if a.ts <= ts)
     rice = sum(a.rice_kg for a in additions if a.ts <= ts)
     return water, rice
+
+
+def _water_at(ts: float, s: Settings, additions: list[Addition] | None) -> float:
+    return total_water(*_amounts_at(ts, s, additions), s.bound_water_pct)
+
+
+def water_factor(t0: float, t1: float | None, s: Settings, additions: list[Addition] | None) -> float:
+    """How much of the liquid at t0 is left per litre after the water-only
+    additions in (t0, t1] (t1 None: all): the product of before / after."""
+    f = 1.0
+    for a in additions or []:
+        if a.ts > t0 and (t1 is None or a.ts <= t1) and a.water_l > 0 and not a.rice_kg:
+            after = _water_at(a.ts, s, additions)
+            if after > 0:
+                f *= max(after - a.water_l, 0.0) / after
+    return f
+
+
+def now_basis(rows: list[Row], s: Settings, additions: list[Addition] | None) -> dict | None:
+    """The last valid measurement converted to the water in the batch now,
+    and that water: the basis for "what does x ml water do" (dilution preview)."""
+    last = next((r for r in reversed(rows) if not r.excluded and r.sg is not None), None)
+    if last is None:
+        return None
+    f = water_factor(last.ts, None, s, additions)
+    end = max([last.ts] + [a.ts for a in additions or []])
+    sg = diluted_sg(last.sg, f)
+    return {"ts": last.ts, "sg": sg, "baume": baume(sg),
+            "abv": None if last.abv is None else xround(last.abv * f, 1),
+            "water_l": _water_at(end, s, additions)}
 
 
 def _temps_between(temps: list[tuple[float, float]], t0: float, t1: float):
@@ -231,8 +285,15 @@ def evaluate(measurements: list[Measurement], s: Settings,
             r.molality = molality(r.extract, r.abv)
 
         if r.baume is not None and prev is not None and day > prev.day:
-            r.delta_be = xround((prev.baume - r.baume) / (day - prev.day), 2)
-            r.diluted = any(prev.ts < a.ts <= m.ts and a.water_l > 0 for a in additions or [])
+            r.delta_be = r.delta_be_measured = xround((prev.baume - r.baume) / (day - prev.day), 2)
+            between = [a for a in additions or [] if prev.ts < a.ts <= m.ts]
+            r.diluted = any(a.water_l > 0 for a in between)
+            if r.diluted and not any(a.rice_kg for a in between):
+                # water only: what the previous sample would read right after
+                # the water; the rest of the drop is fermentation
+                be0 = baume(diluted_sg(prev.sg, water_factor(prev.ts, m.ts, s, additions)))
+                r.dilution_be = xround(prev.baume - be0, 2)
+                r.delta_be = xround((be0 - r.baume) / (day - prev.day), 2)
             if temps:
                 r.temp_mean, r.temp_min, r.temp_max = _temps_between(temps, prev.ts, m.ts)
             if r.delta_be < s.stall_below and r.baume > s.stall_only_above_be:
@@ -245,4 +306,15 @@ def evaluate(measurements: list[Measurement], s: Settings,
         if not m.excluded and r.baume is not None:
             prev = r
             prev_stall = r.rate == "stall"
+    for r in rows:                     # converted to the water now
+        f = water_factor(r.ts, None, s, additions) if r.sg is not None else 1.0
+        if f < 1:
+            r.baume_now = baume(diluted_sg(r.sg, f))
+            r.abv_now = None if r.abv is None else xround(r.abv * f, 1)
     return rows
+
+
+def as_now(rows: list[Row]) -> list[Row]:
+    """The rows with Baumé and ABV converted to the water now (for forecasts)."""
+    return [replace(r, baume=r.baume_now, abv=r.abv_now if r.abv_now is not None else r.abv)
+            if r.baume_now is not None else r for r in rows]
