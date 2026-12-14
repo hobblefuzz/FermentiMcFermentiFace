@@ -82,7 +82,7 @@ import time
 import uuid
 from contextlib import contextmanager
 
-from flask import Blueprint, Response, jsonify, request
+from flask import Blueprint, Response, g, has_request_context, jsonify, request
 
 from sake import batch as B
 from sake import costs as C
@@ -362,8 +362,9 @@ def init(data_dir: str, temps=None, devices=None, runs=None, series=None):
 
 # ------------------------------------------------------- record helpers
 def _who():
-    """Who makes the change: None until there are user profiles / accounts."""
-    return None
+    """Who makes the change: "token:<name>" for requests with an API token
+    (auth.py), else None until there are user profiles / accounts."""
+    return g.get("who") if has_request_context() else None
 
 
 def _uid() -> str:

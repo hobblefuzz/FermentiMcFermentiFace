@@ -1,0 +1,235 @@
+"""Description of the HTTP API: /api/openapi.json (OpenAPI 3.1) and /api/docs.
+
+Generated from the routes of the running app, so every endpoint is listed;
+the one-line summaries come from SUMMARY below (method-specific where an
+endpoint does several things), else from the view's docstring.
+"""
+
+import html
+import os
+import re
+
+from flask import Blueprint, current_app, jsonify, send_from_directory
+
+import auth
+
+bp = Blueprint("openapi", __name__)
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+STYLE = os.path.join(HERE, "static", "style.css")
+MCP_DIR = os.path.join(os.path.dirname(HERE), "mcp")
+MCP_FILE = "fermenter_mcp.py"
+TITLE = "FermentiMcFermentiFace API"
+VERSION = "1"
+
+S = SUMMARY = {
+    # fermenter
+    "poll": "ESP32: telemetry in, setpoints and time out (device, no token)",
+    "status": "Fermenter now: last telemetry, running profile, active setpoints",
+    "log": "Fermenter log rows since ?since=<unix time>",
+    "api_manual": {"GET": "Manual setpoints (used when no profile runs)", "POST": "Set the manual setpoints"},
+    "api_manual_reset": "Manual setpoints back to the factory defaults",
+    "profiles_list": "Names in the profile library",
+    "profiles_item": {"GET": "A profile from the library", "POST": "Save a profile to the library",
+                      "DELETE": "Delete a profile from the library"},
+    "api_profile": {"GET": "The current profile (points, run state)", "POST": "Set the current profile's points"},
+    "profile_action": "Start or stop the profile run (start | stop)",
+    "events": "Fermenter events (profile start/stop, logging on/off)",
+    "logging_ctl": "Logging on or off (start | stop)",
+    "log_reset": "Delete the fermenter log",
+    "export_csv": "Fermenter log as CSV",
+    "power_info": "Whether the power buttons work on this host",
+    "power": "Shut down or reboot the host (shutdown | reboot; needs a sudo rule)",
+    # tracker
+    "track": "Tracker node: a temperature reading (device, no token)",
+    "track_ping": "Tracker node: heartbeat (device, no token)",
+    "track_config": {"GET": "Settings of a tracker (?device=)", "POST": "Change a tracker's settings"},
+    "track_measure": "Ask a tracker to measure at its next contact",
+    "track_reset": "Delete a tracker's readings",
+    "track_latest": "Latest reading of every tracker",
+    "track_devices": "Known tracker ids",
+    "track_log": "Readings of a tracker (?device=, ?since=)",
+    "track_export_csv": "Readings of a tracker as CSV (?device=)",
+    # brewing
+    "brewing.status": "Schema version of brewing.db, read-only state",
+    "brewing.audit": "Change log, newest first (?table=&id=, ?batch=, ?limit=)",
+    "brewing.instruments": {"GET": "Instruments: calibration defaults, pycnometer flasks, tares",
+                            "PUT": "Change the instruments"},
+    "brewing.prices": {"GET": "Price list (copied into each new batch)", "PUT": "Change the price list"},
+    "brewing.calc": "Plan -> amounts in g / ml (computes only)",
+    "brewing.rice_preview": "Draft rice lot -> net weights and gains (computes only)",
+    "brewing.templates": {"GET": "Recipe templates", "POST": "Create a template {name, plan}"},
+    "brewing.template_item": {"GET": "A template with its amounts", "PUT": "Change a template",
+                              "DELETE": "Delete a template"},
+    "brewing.references": {"GET": "Reference courses", "POST": "Create a reference {name, points} or {name, batch_id}"},
+    "brewing.reference_item": {"GET": "A reference course", "PUT": "Change a reference course",
+                               "DELETE": "Delete a reference course"},
+    "brewing.batches": {"GET": "All batches", "POST": "Create a batch {template_id, name}"},
+    "brewing.batch_item": {"GET": "A batch: plan, amounts, settings", "PUT": "Change name, settings, plan (planned)",
+                           "DELETE": "Delete a batch"},
+    "brewing.batch_action": "start {ts} | finish | reopen | template {name}",
+    "brewing.events": {"GET": "Events of a batch (measurements, notes, additions, rice lots, tasks, pressing)",
+                       "POST": "Log an event {kind, ts, data, note}"},
+    "brewing.event_item": {"PUT": "Change an event", "DELETE": "Delete an event"},
+    "brewing.analysis": "Evaluated measurements, forecast, reference, temperatures, plan vs. actual, warnings",
+    "brewing.batch_yield": "Expected / pressed yield, dilution, costs",
+    "brewing.preview": "Draft measurement -> computed values (computes only)",
+    "brewing.batch_lots": "Rice lots with net weights and gains",
+    "brewing.batch_rice": "Rice guide values and gain targets",
+    "brewing.batch_reference": "The reference course of a batch {reference}",
+    "brewing.batch_koji": "Koji lots with their fermenter run",
+    "brewing.links": "Which batch a tracker or a fermenter run belongs to",
+    "brewing.batch_schedule": "Tasks with dates",
+    "brewing.batch_tasks": "Change the tasks of a batch",
+    "brewing.batch_export": "Export: xlsx (workbook) or csv (measurements)",
+    "brewing.batch_ics": "Open tasks as calendar (iCalendar)",
+    "brewing.water": "Water: values, sources, profiles, salts, settings",
+    "brewing.water_sources": "Create a water source",
+    "brewing.water_source_item": {"GET": "A water source", "PUT": "Change a water source",
+                                  "DELETE": "Delete a water source"},
+    "brewing.water_profiles": "Create a target profile ({name, from} copies one)",
+    "brewing.water_profile_item": {"GET": "A target profile", "PUT": "Change a target profile",
+                                   "DELETE": "Delete a target profile"},
+    "brewing.water_settings": "Salts on hand, last used profile",
+    "brewing.water_calc": "Best and cheapest blend, or a manual blend evaluated (computes only)",
+    "brewing.water_apply": "Write a blend into a template or planned batch",
+    # backup
+    "backup.get_status": "Backup state, USB stick, reminder, restore result",
+    "backup.download": "The backup as a ZIP",
+    "backup.usb_now": "Back up to the USB stick now",
+    "backup.put_settings": "Backup settings {remind, remind_hours, usb_hour, usb_keep}",
+    "backup.post_restore": {"POST": "Upload a backup (multipart file); applied at the next start",
+                            "DELETE": "Drop a waiting restore"},
+    # access
+    "auth.status": "Protection on, password set, logged in",
+    "auth.whoami": "How this request is authorised (token name and scope)",
+    "auth.login": "Browser login {password}",
+    "auth.logout": "Browser logout",
+    "auth.password": "Set or change the dashboard password {current, new} (browser only)",
+    "auth.settings": "Protection on / off {protect} (browser only)",
+    "auth.tokens": {"GET": "API tokens (browser only)", "POST": "Create a token {name, scope} (browser only)"},
+    "auth.token_item": "Delete a token (browser only)",
+    "openapi.spec": "This description (OpenAPI 3.1)",
+    "openapi.docs": "This description as a page",
+    "openapi.mcp_script": "The MCP server (mcp/fermenter_mcp.py) to save on the computer Claude runs on",
+}
+TAGS = [("Fermenter", ""), ("Tracker", "track"), ("Batches", "batches"), ("Recipes", ""), ("Water", "water"),
+        ("Backup", "backup"), ("Access", "auth"), ("API", "")]
+
+
+def _tag(path: str) -> str:
+    p = path[len("/api/"):] if path.startswith("/api/") else path
+    first = p.split("/")[0]
+    if first.startswith("track"):
+        return "Tracker"
+    if first == "batches":
+        return "Batches"
+    if first in ("templates", "references", "sake", "brewing"):
+        return "Recipes"
+    if first == "water":
+        return "Water"
+    if first == "backup":
+        return "Backup"
+    if first == "auth":
+        return "Access"
+    if first in ("openapi.json", "docs", "mcp"):
+        return "API"
+    return "Fermenter"
+
+
+def _summary(endpoint, method, view):
+    s = SUMMARY.get(endpoint)
+    if isinstance(s, dict):
+        s = s.get(method)
+    if s:
+        return s
+    doc = (view.__doc__ or "").strip().splitlines()
+    return doc[0] if doc else endpoint.split(".")[-1].replace("_", " ")
+
+
+def _security(method, path, endpoint):
+    if (method, path) in auth.DEVICE or path in auth.PUBLIC:
+        return []                                   # no token needed
+    return [{"token": []}]
+
+
+def operations():
+    """[(tag, method, openapi path, summary, endpoint, needs token, read token ok)]"""
+    out = []
+    for r in current_app.url_map.iter_rules():
+        if not r.rule.startswith("/api/"):
+            continue
+        view = current_app.view_functions[r.endpoint]
+        path = re.sub(r"<(?:[^:<>]+:)?([^<>]+)>", r"{\1}", r.rule)
+        for m in sorted(r.methods - {"HEAD", "OPTIONS"}):
+            read_ok = m == "GET" or r.endpoint in auth.COMPUTE
+            if r.rule.startswith("/api/auth/") and r.rule not in auth.TOKEN_OK:
+                read_ok = None                      # browser only
+            out.append((_tag(r.rule), m, path, _summary(r.endpoint, m, view), r.endpoint, r.rule,
+                        bool(_security(m, r.rule, r.endpoint)), read_ok))
+    order = {t: i for i, (t, _) in enumerate(TAGS)}
+    out.sort(key=lambda o: (order.get(o[0], 99), o[2], o[1]))
+    return out
+
+
+@bp.route("/api/openapi.json")
+def spec():
+    paths = {}
+    for tag, m, path, summ, ep, rule, needs, read_ok in operations():
+        op = {"summary": summ, "operationId": f"{ep.replace('.', '_')}_{m.lower()}", "tags": [tag],
+              "responses": {"200": {"description": "JSON (exports: the file)"},
+                            "4XX": {"description": "{error: message}"}}}
+        params = [{"name": n, "in": "path", "required": True,
+                   "schema": {"type": "integer" if f"<int:{n}>" in rule else "string"}}
+                  for n in re.findall(r"{([^}]+)}", path)]
+        if params:
+            op["parameters"] = params
+        if not needs:
+            op["security"] = []
+        if read_ok is not None:
+            op["x-token-scope"] = "read" if read_ok else "write"
+        else:
+            op["x-token-scope"] = "none (browser only)"
+        if m in ("POST", "PUT") and ep != "backup.post_restore":
+            op["requestBody"] = {"content": {"application/json": {"schema": {"type": "object"}}}}
+        paths.setdefault(path, {})[m.lower()] = op
+    return jsonify({
+        "openapi": "3.1.0",
+        "info": {"title": TITLE, "version": VERSION, "description":
+                 "Token: Authorization: Bearer <token> (System page -> API & access). Needed once the "
+                 "dashboard is protected; a token that is sent is always checked. x-token-scope: the "
+                 "scope a token needs. GET requests also take ?token=."},
+        "servers": [{"url": "/"}],
+        "components": {"securitySchemes": {"token": {"type": "http", "scheme": "bearer"}}},
+        "security": [{"token": []}],
+        "tags": [{"name": t} for t, _ in TAGS],
+        "paths": paths})
+
+
+@bp.route("/api/docs")
+def docs():
+    rows, last = [], None
+    for tag, m, path, summ, ep, rule, needs, read_ok in operations():
+        if tag != last:
+            rows.append(f'<tr class="sec"><td colspan="4">{tag}</td></tr>')
+            last = tag
+        scope = "–" if not needs else ("browser only" if read_ok is None else "read" if read_ok else "write")
+        rows.append(f"<tr><td><b>{m}</b></td><td><code>{html.escape(path)}</code></td>"
+                    f"<td>{html.escape(summ)}</td><td>{scope}</td></tr>")
+    v = int(os.path.getmtime(STYLE))
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>{TITLE}</title>
+<link rel="stylesheet" href="/static/style.css?v={v}"></head><body>
+<header><h1><img class="logo" src="/static/fmcff_logo.png" alt="">API</h1></header>
+<section class="card"><div class="card-head"><h2>{TITLE}</h2></div>
+<p class="hint">JSON over HTTP. With a token: <code>Authorization: Bearer fmc_…</code> (tokens: dashboard → System →
+API &amp; access). Without protection the API is open in the network; a token that is sent is always checked.
+Token column: the scope a token needs (– = none, devices). Machine-readable: <a href="/api/openapi.json">openapi.json</a>.
+Example: <code>curl -H "Authorization: Bearer fmc_…" http://&lt;host&gt;:8080/api/batches</code></p>
+<div class="tablewrap"><table class="apitable"><thead><tr><th>Method</th><th>Path</th><th>What</th><th>Token</th></tr></thead>
+<tbody>{"".join(rows)}</tbody></table></div></section></body></html>"""
+
+
+@bp.route("/api/mcp/" + MCP_FILE)
+def mcp_script():
+    return send_from_directory(MCP_DIR, MCP_FILE, as_attachment=True, mimetype="text/x-python")

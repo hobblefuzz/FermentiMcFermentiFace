@@ -60,6 +60,8 @@ the setpoints.
 - `data/telemetry.db` — SQLite log of every poll (ts, core, chamber, rh, heater, fan1/2)
 - `data/profile.json` — the saved profile points
 - `data/backup.json` — backup settings and state; `data/backups/` — the state before a restore
+- `data/auth.json` — access: protection on/off, password hash, API tokens (hashes only);
+  `data/session.key` — browser session key. Both stay on the device: not part of backups
 - `data/brewing.db` — recipe templates, sake batches, their rice lots, additions,
   measurements and notes, reference courses, instrument settings, price list,
   water sources and water target profiles
@@ -72,8 +74,8 @@ the setpoints.
 ## Backup
 
 System → Backup (`backup.py`). A backup is one ZIP file: all databases of `data/`
-(copied consistently while the server runs) and all settings files, plus
-`manifest.json` with checksums.
+(copied consistently while the server runs) and all settings files except access
+(`auth.json`), plus `manifest.json` with checksums.
 
 - **Download** — `⬇ Download backup`; save it on a PC, phone or cloud drive
 - **USB stick** (Raspberry Pi) — once a day from a set hour: mount the stick, write the
@@ -121,6 +123,39 @@ Page 💧 Water (`sake/water.py`, solver `sake/lp.py`):
   price per L, profile) and the salts as additions per L of total water;
   the costs then use the blend's price for the brewing water
 
+## API & access
+
+System → API & access (`auth.py`).
+
+| | |
+|---|---|
+| **Protect the dashboard** | off (default): open to everyone in the network. On: every request needs a token or, in the browser, the dashboard password (login lasts 30 days) |
+| **Password** | at least 8 characters; changing it ends all other browser sessions |
+| **API tokens** | name + scope `read` or `read + write`; shown once at creation, stored as a hash; delete = revoked at once |
+| **Devices** | ESP32 (`POST /api/poll`) and tracker nodes (`POST /api/track`, `/api/track/ping`) need no token |
+
+- Send a token as `Authorization: Bearer fmc_…`; GET requests also take `?token=fmc_…`
+  (e.g. a calendar subscription)
+- A token is checked whenever one is sent, also with protection off: unknown → 401,
+  `read` token on a changing request → 403. Read tokens may also use the computing POSTs
+  (`/api/sake/calc`, `/api/sake/rice`, `/api/batches/<id>/preview`, `/api/water/calc`)
+- Tokens cannot manage access (`/api/auth/…`, except `whoami` and `status`)
+- Changes made with a token are logged as `token:<name>` (`created_by` / `updated_by`, audit log)
+- All endpoints: `/api/docs` (page), `/api/openapi.json` (OpenAPI 3.1)
+- Password forgotten — on the server, in `dashboard/`:
+
+```bash
+sudo -u fermenter venv/bin/python auth.py off
+```
+
+## MCP server (Claude)
+
+`mcp/fermenter_mcp.py`: lets Claude Desktop / Claude Code read the batches, fermenter and
+trackers and, with a write token, log measurements, notes, additions and finished tasks.
+Runs on the computer Claude runs on; Python 3.9+, no packages. Set-up and tools:
+[`mcp/README.md`](../mcp/README.md). The API & access card shows the set-up lines with
+a new token filled in.
+
 ## API quick reference
 
 | Method | Path | Purpose |
@@ -159,6 +194,12 @@ Page 💧 Water (`sake/water.py`, solver `sake/lp.py`):
 | POST | `/api/backup/usb` | back up to the USB stick now |
 | PUT | `/api/backup/settings` | `{remind, remind_hours, usb_hour, usb_keep}` |
 | POST/DELETE | `/api/backup/restore` | upload a backup (multipart `file`), applied at the next start · drop a waiting restore |
+| GET | `/api/auth/status` · `/api/auth/whoami` | protection, password set, logged in · how this request is authorised (token name, scope) |
+| POST | `/api/auth/login` · `/api/auth/logout` | browser session `{password}` |
+| PUT | `/api/auth/password` · `/api/auth/settings` | `{current, new}` · `{protect}` (browser only) |
+| GET/POST/DELETE | `/api/auth/tokens` · `/api/auth/tokens/<id>` | list · create `{name, scope}` (the token is in the reply only) · revoke (browser only) |
+| GET | `/api/openapi.json` · `/api/docs` | API description (OpenAPI 3.1) · as a page |
+| GET | `/api/mcp/fermenter_mcp.py` | the MCP server file to download |
 | GET | `/api/water` | value list, water sources, profiles (built-in + own), salts with price and stock, settings |
 | POST | `/api/water/sources` · `/api/water/profiles` | create; a profile with `{name, from: key \| id}` copies one |
 | GET/PUT/DELETE | `/api/water/sources/<id>` · `/api/water/profiles/<id>` | edit, delete |

@@ -4,7 +4,8 @@ A backup is one ZIP file with every database (*.db, copied with SQLite's
 online backup API, so it is consistent while the server writes) and every
 settings file (*.json) at the top level of data/, plus manifest.json
 (app, format, time, brewing schema, SHA-256 per file).  Not included:
-backup.json (this module's own state), *.bak files, sub-folders.
+backup.json (this module's own state), auth.json (password hash and tokens
+stay on the device), session.key, *.bak files, sub-folders.
 
 USB stick (a dedicated Pi): a FAT32 or exFAT stick named FERMBACKUP.  An
 /etc/fstab entry with the option "user" (deploy/usb-backup.sh) lets the
@@ -58,6 +59,7 @@ FSTAB = "/etc/fstab"
 NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+\.(db|json)$")
 FILE_RE = re.compile(r"^fermenter-backup-\d{8}-\d{6}\.zip$")
 STATE_FILE = "backup.json"
+NOT_BACKED_UP = {STATE_FILE, "auth.json"}     # own state; access (password hash, tokens) stays on the device
 SAFETY_DIR = "backups"
 SAFETY_KEEP = 5
 PENDING = "restore-pending.zip"
@@ -132,7 +134,7 @@ def data_files() -> list[str]:
     """Names of the files a backup holds (top level of data/)."""
     out = []
     for n in sorted(os.listdir(DATA)):
-        if n in (STATE_FILE, PENDING) or not NAME_RE.match(n) or not os.path.isfile(os.path.join(DATA, n)):
+        if n in NOT_BACKED_UP or n == PENDING or not NAME_RE.match(n) or not os.path.isfile(os.path.join(DATA, n)):
             continue
         out.append(n)
     return out
@@ -364,13 +366,13 @@ def check_zip(path: str, tmp: str) -> dict:
         files = man.get("files") if isinstance(man.get("files"), list) else []
         listed = {f.get("name") for f in files if isinstance(f, dict)}
         for n in names:
-            if n != "manifest.json" and (n not in listed or not NAME_RE.match(n) or n == STATE_FILE):
+            if n != "manifest.json" and (n not in listed or not NAME_RE.match(n) or n in NOT_BACKED_UP):
                 raise BadBackup(f"unexpected file in the backup: {n}")
         if not files:
             raise BadBackup("the backup holds no files")
         for f in files:
             n = f.get("name")
-            if n not in names or not NAME_RE.match(n or "") or n == STATE_FILE:
+            if n not in names or not NAME_RE.match(n or "") or n in NOT_BACKED_UP:
                 raise BadBackup(f"file missing or not allowed: {n}")
             dst = os.path.join(tmp, n)
             with z.open(n) as src, open(dst, "wb") as out:

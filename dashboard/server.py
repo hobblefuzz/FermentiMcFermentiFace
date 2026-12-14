@@ -15,6 +15,8 @@ Endpoints:
   /api/templates, /api/batches, /api/sake/calc   recipes + batch log (see brewing.py);
                              koji runs = stretches of this log (_ferm_runs)
   /api/backup                download, USB stick, restore (see backup.py)
+  /api/auth                  tokens, optional password (see auth.py)
+  /api/openapi.json, /api/docs   description of all endpoints (openapi.py)
   GET  /                     live status page
 """
 
@@ -31,7 +33,9 @@ import subprocess
 from flask import Flask, request, jsonify, render_template, Response
 
 from curve import Profile
+import auth
 import backup
+import openapi
 import brewing
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -49,6 +53,7 @@ TRACKER_CFG_FILE = os.path.join(DATA, "tracker_config.json")  # per-tracker sett
 app = Flask(__name__)
 app.config["TEMPLATES_AUTO_RELOAD"] = True   # pick up index.html edits without a restart
 app.jinja_env.auto_reload = True
+auth.init(app, DATA)        # tokens, optional password (off by default)
 
 # recipe templates + batches (data/brewing.db); batch temperatures come from the tracker log
 brewing.init(DATA, temps=lambda dev, t0, t1: _tracker_temps(dev, t0, t1),
@@ -56,6 +61,7 @@ brewing.init(DATA, temps=lambda dev, t0, t1: _tracker_temps(dev, t0, t1),
              runs=lambda: _ferm_runs(), series=lambda t0, t1: _ferm_series(t0, t1))
 app.register_blueprint(brewing.bp)
 app.register_blueprint(backup.bp)
+app.register_blueprint(openapi.bp)
 
 profile = Profile()
 profile.load(PROFILE_FILE)

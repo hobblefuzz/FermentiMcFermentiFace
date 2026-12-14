@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FermentiMcFermentiFace · login</title>
+  <link rel="stylesheet" href="/static/style.css?v={{ v }}">
+</head>
+<body>
+  <header>
+    <h1><img class="logo" src="/static/fmcff_logo.png" alt="">FermentiMcFermentiFace</h1>
+  </header>
+  <section class="card login">
+    <div class="card-head"><h2>Login</h2></div>
+    <form id="lf">
+      <label>Dashboard password <input type="password" id="pw" class="txt" autocomplete="current-password" autofocus></label>
+      <div class="btns"><button class="go" type="submit">Log in</button></div>
+      <p id="msg" class="bad" hidden></p>
+    </form>
+    <p class="hint">The dashboard is protected. Forgot the password? On the server, in <code>dashboard/</code>:
+      <code>venv/bin/python auth.py off</code> switches the protection off.</p>
+  </section>
+  <script>
+    document.getElementById("lf").onsubmit = async e => {
+      e.preventDefault();
+      const r = await fetch("/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: document.getElementById("pw").value }) });
+      if (r.ok) { location.reload(); return; }
+      const d = await r.json().catch(() => ({}));
+      const m = document.getElementById("msg");
+      m.textContent = d.error || "Login failed"; m.hidden = false;
+    };
+  </script>
+</body>
+</html>

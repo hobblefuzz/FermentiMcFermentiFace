@@ -21,6 +21,16 @@ const MANUAL_GROUPS = [
 ];
 
 const $ = id => document.getElementById(id);
+// Protected dashboard (auth.py): when the login has run out, an API call
+// answers 401 - reloading shows the login page.
+{
+  const f = window.fetch.bind(window);
+  window.fetch = async (...a) => {
+    const r = await f(...a);
+    if (r.status === 401 && !String(a[0]).startsWith("/api/auth/")) location.reload();
+    return r;
+  };
+}
 const live = $("live"), profState = $("profState"), profBody = $("profBody"),
       ranges = $("ranges"), canvas = $("chart"), tip = $("tip");
 const mCanvas = $("mChart"), mLive = $("mLive"), mTip = $("mTip");
