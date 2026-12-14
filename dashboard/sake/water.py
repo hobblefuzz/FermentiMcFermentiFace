@@ -1,340 +1,432 @@
-"""Brewing water: blend two waters, add salts, check against target bands.
+"""Brewing water: water sources, salts, target profiles and blends.
 
 Ported from the "Brauwasser-Rezeptrechner" spreadsheet (sheets Rezept,
-Wasserdaten, Salze, Zielprofil). New: `optimize()` suggests a blend share and
-salt doses that bring every value into its band.
+Wasserdaten, Salze, Zielprofil) and extended:
 
-Bands are the range observed in 11 Japanese brewing waters (Okuda et al.,
-J. Brew. Soc. Japan 117(8), 2022): what is usual, not a legal limit.
-Salt mass fractions refer to the hydrate form as sold.
+- any number of water sources (analyses), blended in shares
+- salts add ions; their mass fractions refer to the form as sold (hydrates)
+- a target profile gives every value a lower and an upper side, each with a
+  priority:
+    must    the limit has to hold
+    should  the limit should hold; it may be missed by up to `tol` % (no
+            tol: by any amount), every % beyond the limit counts against
+            the result (times the value's weight)
+    ignore  not considered (still shown)
+- suggest(): blend shares and salt doses as a linear program in stages
+  (sake/lp.py):
+    1. keep the must limits and the tolerance caps; if that is impossible,
+       come as close as possible (mix() then marks what is out)
+    2. "best": the least weighted deviation from the should limits
+    3. for that, the lowest price and as little salt as possible
+  "cheapest": stage 1, then the lowest price
+  Limits are aimed at with a small margin inside, so rounding the amounts
+  for the scale does not push a value over.
+
+The built-in profile uses the range observed in 11 Japanese brewing waters
+(Okuda et al., J. Brew. Soc. Japan 117(8), 2022): what is usual, not a legal
+limit. Iron and manganese: NRIB requirement <= 0.02 mg/L.
 """
 
 from __future__ import annotations
 
+import copy
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
-IONS = ("Ca", "Mg", "Na", "K", "Cl", "SO4", "HCO3")
-ROWS = IONS + ("hardness",)          # hardness in °dH
-DH_TO_CACO3 = 17.848                 # °dH -> mg/l CaCO3
+from . import lp
+
+# key, label, unit — values a profile can limit; all blend linearly
+PARAMS = [
+    ("Ca", "Calcium", "mg/L"), ("Mg", "Magnesium", "mg/L"), ("Na", "Sodium", "mg/L"),
+    ("K", "Potassium", "mg/L"), ("Cl", "Chloride", "mg/L"), ("SO4", "Sulfate", "mg/L"),
+    ("HCO3", "Hydrogen carbonate", "mg/L"), ("NO3", "Nitrate", "mg/L"), ("Fe", "Iron", "mg/L"),
+    ("Mn", "Manganese", "mg/L"), ("Si", "Silicon", "mg/L"), ("hardness", "Total hardness", "°dH"),
+]
+KEYS = [k for k, _, _ in PARAMS]
+MEASURED = KEYS[:-1]                 # entered in an analysis; hardness comes from Ca and Mg
+ANALYSIS = MEASURED + ["pH"]         # pH is stored and shown, it does not blend linearly
+PRIOS = ("must", "should", "ignore")
+DH_TO_CACO3 = 17.848                 # °dH -> mg/L CaCO3
+MARGIN = 0.01                        # aim 1 % inside each limit
+ROUND_L = 0.01                       # litres per water source
+ROUND_G = 0.01                       # grams of salt
+SALT_EFFORT = 1e-4                   # per g/L of salt: prefer fewer salts when prices tie
 
 
 def hardness_dh(ca: float, mg: float) -> float:
     return (ca / 40.078 + mg / 24.305) * 5.6
 
 
+def _num(v):
+    if v is None or v == "" or isinstance(v, bool):
+        return None
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return x if math.isfinite(x) and x >= 0 else None
+
+
 # --------------------------------------------------------------------------
-# Data
+# Salts
 # --------------------------------------------------------------------------
 
-@dataclass
+@dataclass(frozen=True)
 class Salt:
     name: str
     formula: str
-    fractions: dict[str, float]      # ion mass per salt mass (hydrate form)
-    price_per_kg: float | None = None
+    fractions: dict                  # ion mass per salt mass (form as sold)
     note: str = ""
+    max_g_l: float = 1.0
+
+    @property
+    def addition(self) -> str:
+        """Its name in a plan's additions and in the price list."""
+        return f"{self.name} {self.formula}"
 
 
 SALTS = {
     "epsom": Salt("Epsom salt", "MgSO4·7H2O", {"Mg": 0.09861, "SO4": 0.38975},
-                  note="Sold as the heptahydrate."),
+                  "Sold as the heptahydrate."),
     "gypsum": Salt("Gypsum", "CaSO4·2H2O", {"Ca": 0.23278, "SO4": 0.55796},
-                   note="Brewing gypsum is the dihydrate. Dissolves up to ~2 g/l."),
+                   "Brewing gypsum is the dihydrate. Dissolves up to ~2 g/L."),
     "k2so4": Salt("Potassium sulfate", "K2SO4", {"K": 0.44873, "SO4": 0.55124},
-                  note="Anhydrous; no hydrate form."),
+                  "Anhydrous; no hydrate form."),
     "cacl2": Salt("Calcium chloride", "CaCl2·2H2O", {"Ca": 0.27262, "Cl": 0.48232},
-                  note="Also sold anhydrous, as hexahydrate or as 77-80 % flakes: check the pack."),
+                  "Also sold anhydrous, as hexahydrate or as 77-80 % flakes: check the pack."),
+    "mgcl2": Salt("Magnesium chloride", "MgCl2·6H2O", {"Mg": 0.11955, "Cl": 0.34877},
+                  "Sold as the hexahydrate (nigari is mostly this)."),
     "nacl": Salt("Table salt", "NaCl", {"Na": 0.39339, "Cl": 0.60666},
-                 note="No iodine, no anti-caking agent."),
+                 "No iodine, no anti-caking agent."),
     "kcl": Salt("Potassium chloride", "KCl", {"K": 0.52446, "Cl": 0.47555}),
+    "nahco3": Salt("Baking soda", "NaHCO3", {"Na": 0.27367, "HCO3": 0.72633},
+                   "Raises hydrogen carbonate (alkalinity) and sodium."),
 }
+SALT_NAMES = {s.addition: k for k, s in SALTS.items()}
 
 
-@dataclass
-class Water:
-    name: str
-    ions: dict[str, float]           # mg/l, keys from IONS
-    fe: float | None = None          # mg/l
-    mn: float | None = None
-    si: float | None = None
-    ph: float | None = None
-    price_per_l: float | None = None
-    tap: bool = False                # tap water: no bottles on the shopping list
-    source: str = ""
-
-
-WATERS = {
-    "volvic": Water("Volvic", {"Ca": 11.5, "Mg": 8, "Na": 11.6, "K": 6.2, "Cl": 13.5,
-                               "SO4": 8.1, "HCO3": 71}, si=14.8, ph=7.0,
-                    source="Manufacturer's mineral analysis; Fe and Mn not declared."),
-    "saskia_loeningen": Water("Saskia (spring Löningen)",
-                              {"Ca": 29.2, "Mg": 3.1, "Na": 14.9, "K": 1.5, "Cl": 34.7,
-                               "SO4": 46.5, "HCO3": 32.1},
-                              fe=0.01, mn=0.01, si=8.6, ph=6.5,
-                              source="Full analysis 2021; Fe/Mn = detection limit."),
-    "distilled": Water("Distilled / RO water", {ion: 0.0 for ion in IONS}),
-}
-
-
-@dataclass
-class Band:
-    low: float
-    target: float
-    high: float
-    direction: str                   # high | low | mid | neutral
-    weight: float = 1.0              # priority of the target in optimize()
-
-
-# Okuda 2022 bands; targets aim at lower amino acids for low-polished rice.
-DEFAULT_PROFILE = {
-    "Ca": Band(0.9, 20, 24.1, "mid"),
-    "Mg": Band(0.3, 8, 16.3, "mid"),
-    "Na": Band(2.9, 67.5, 67.5, "neutral"),
-    "K": Band(0.8, 5.2, 5.2, "neutral"),
-    "Cl": Band(1.9, 24, 27.5, "mid"),
-    "SO4": Band(1.8, 90, 94.2, "high"),
-    "HCO3": Band(22, 40, 181.3, "low"),
-    "hardness": Band(0.22, 4.5, 5.83, "low"),
-}
-MID_TOLERANCE = 0.25                 # "mid": target hit within ±25 %
+def salt_value(key: str, param: str) -> float:
+    """mg/L (°dH for hardness) added by 1 g/L of the salt."""
+    f = SALTS[key].fractions
+    if param == "hardness":
+        return hardness_dh(f.get("Ca", 0.0) * 1000, f.get("Mg", 0.0) * 1000)
+    return f.get(param, 0.0) * 1000
 
 
 # --------------------------------------------------------------------------
-# Calculation
+# Water sources and profiles (JSON-friendly dicts)
 # --------------------------------------------------------------------------
 
-def blend(water_a: Water, water_b: Water | None = None, share_a: float = 1.0) -> dict[str, float]:
-    b = water_b or water_a
-    return {i: water_a.ions.get(i, 0.0) * share_a + b.ions.get(i, 0.0) * (1 - share_a)
-            for i in IONS}
+def clean_source(d) -> dict:
+    """An analysis: values in mg/L (None = not known, which is not 0)."""
+    d = d if isinstance(d, dict) else {}
+    vals = d.get("values") if isinstance(d.get("values"), dict) else {}
+    tap = bool(d.get("tap"))
+    return {"name": str(d.get("name") or "").strip()[:60],
+            "values": {k: _num(vals.get(k)) for k in ANALYSIS},
+            "price_l": _num(d.get("price_l")), "tap": tap,
+            "bottle_l": None if tap else (_num(d.get("bottle_l")) or 1.5),
+            "date": str(d.get("date") or "").strip()[:20],
+            "note": str(d.get("note") or "")[:2000]}
 
 
-def salt_ions(doses_g_per_l: dict[str, float]) -> dict[str, float]:
-    """mg/l of each ion added by salt doses in g per litre."""
-    out = {i: 0.0 for i in IONS}
-    for key, dose in doses_g_per_l.items():
-        for ion, frac in SALTS[key].fractions.items():
-            out[ion] += dose * frac * 1000
-    return out
+def source_value(src: dict, param: str):
+    v = src["values"]
+    if param == "hardness":
+        ca, mg = v.get("Ca"), v.get("Mg")
+        return None if ca is None or mg is None else hardness_dh(ca, mg)
+    return v.get(param)
 
 
-def profile(base: dict[str, float], doses_g_per_l: dict[str, float]) -> dict[str, float]:
-    """Final ion values plus hardness (°dH)."""
-    add = salt_ions(doses_g_per_l)
-    v = {i: base[i] + add[i] for i in IONS}
-    v["hardness"] = hardness_dh(v["Ca"], v["Mg"])
-    return v
+def _side(s) -> dict:
+    s = s if isinstance(s, dict) else {}
+    value = _num(s.get("value"))
+    prio = s.get("prio") if s.get("prio") in PRIOS and value is not None else "ignore"
+    return {"prio": prio, "value": value, "tol": _num(s.get("tol")) if prio == "should" else None}
 
 
-def doses_for_volume(salts_total_g: dict[str, float], volume_l: float) -> dict[str, float]:
-    """g/l when a fixed amount of salt ends up in `volume_l` (e.g. more water than planned)."""
-    return {k: g / volume_l for k, g in salts_total_g.items()}
+def clean_profile(d) -> dict:
+    d = d if isinstance(d, dict) else {}
+    src = d.get("limits") if isinstance(d.get("limits"), dict) else {}
+    limits = {}
+    for k in KEYS:
+        x = src.get(k) if isinstance(src.get(k), dict) else {}
+        w = _num(x.get("weight"))
+        limits[k] = {"low": _side(x.get("low")), "high": _side(x.get("high")),
+                     "weight": 1.0 if w is None else w}
+    return {"name": str(d.get("name") or "").strip()[:60], "note": str(d.get("note") or "")[:2000],
+            "limits": limits}
 
 
-@dataclass
-class RowEval:
-    row: str
-    value: float
-    band: Band
-    position: float | None           # 0 = low end, 1 = high end of the band
-    status: str                      # below | in | above
-    target: str                      # reached | below_target | above_target | off_target | no_target
+def _lim(low=None, high=None, weight=1.0):
+    def side(x):
+        if x is None:
+            return None
+        prio, value, *tol = x
+        return {"prio": prio, "value": value, "tol": tol[0] if tol else None}
+    return {"low": side(low), "high": side(high), "weight": weight}
 
 
-def _target_status(x: float, b: Band) -> str:
-    if b.direction == "neutral":
-        return "no_target"
-    if b.direction == "high":
-        return "reached" if x >= b.target else "below_target"
-    if b.direction == "low":
-        return "reached" if x <= b.target else "above_target"
-    return "reached" if abs(x - b.target) <= MID_TOLERANCE * b.target else "off_target"
+OKUDA_NOTE = ("Range observed in 11 Japanese brewing waters (Okuda et al., J. Brew. Soc. Japan 117(8), 2022): "
+              "what is usual, not a legal limit. Should values: targets for low-polished, protein-rich rice "
+              "(more sulfate lowers the amino acids). Iron and manganese: NRIB requirement <= 0.02 mg/L.")
+
+BUILTIN_PROFILES = {
+    "okuda2022": clean_profile({
+        "name": "Okuda 2022 · Japanese brewing waters", "note": OKUDA_NOTE,
+        "limits": {
+            "Ca": _lim(("should", 15.0), ("must", 24.1)),
+            "Mg": _lim(("should", 6.0), ("should", 10.0, 60.0)),
+            "Na": _lim(("should", 2.9), ("must", 67.5)),
+            "K": _lim(("should", 0.8), ("must", 5.2)),
+            "Cl": _lim(("should", 18.0), ("must", 27.5)),
+            "SO4": _lim(("should", 90.0), ("must", 94.2)),
+            "HCO3": _lim(("must", 22.0), ("should", 40.0)),
+            "Fe": _lim(None, ("must", 0.02)),
+            "Mn": _lim(None, ("must", 0.02)),
+            "hardness": _lim(None, ("should", 4.5, 30.0)),
+        }}),
+}
 
 
-def evaluate(values: dict[str, float], prof: dict[str, Band] | None = None) -> list[RowEval]:
-    prof = prof or DEFAULT_PROFILE
-    out = []
-    for r in ROWS:
-        b = prof[r]
-        x = values[r]
-        span = b.high - b.low
-        status = "below" if x < b.low else "above" if x > b.high else "in"
-        out.append(RowEval(r, x, b, (x - b.low) / span if span else None, status,
-                           _target_status(x, b)))
-    return out
+def hard_limit(side: str, s: dict):
+    """The limit that must hold on a side (must value, or should ± tolerance), else None."""
+    if s["prio"] == "must":
+        return s["value"]
+    if s["prio"] == "should" and s["tol"] is not None:
+        f = s["tol"] / 100
+        return s["value"] * (1 - f) if side == "low" else s["value"] * (1 + f)
+    return None
 
 
-def quality(water: Water) -> dict[str, str]:
-    """Hard requirements of the base water (NRIB): iron and manganese ≤ 0.02 mg/l."""
-    def check(v):
-        return "unknown" if v is None else "ok" if v <= 0.02 else "exceeded"
-    return {"fe": check(water.fe), "mn": check(water.mn)}
-
-
-def shopping_list(volume_l: float, water_a: Water, water_b: Water | None, share_a: float,
-                  doses_g_per_l: dict[str, float], bottle_l: float = 1.5) -> dict:
-    """Litres, bottles, grams and costs for one batch (prices where known)."""
-    items = []
-    for w, share in ((water_a, share_a), (water_b, 1 - share_a)):
-        if w is None or share <= 0:
+def judge(v, lim: dict) -> dict:
+    """status: ok | tol (should missed, within the tolerance) | bad | none (no limits) | unknown."""
+    active = [sd for sd in ("low", "high") if lim[sd]["prio"] != "ignore"]
+    if not active:
+        return {"status": "none", "side": None, "dev_pct": None}
+    if v is None:
+        return {"status": "unknown", "side": None, "dev_pct": None}
+    for sd in active:
+        s = lim[sd]
+        lo = sd == "low"
+        miss = (s["value"] - v) if lo else (v - s["value"])
+        if miss <= 1e-9 * max(1.0, s["value"]):
             continue
-        litres = volume_l * share
-        items.append({
-            "name": w.name, "amount": litres, "unit": "l",
-            "bottles": None if w.tap else math.ceil(litres / bottle_l - 1e-9),
-            "cost": litres * w.price_per_l if w.price_per_l is not None else None,
-        })
-    for key, dose in doses_g_per_l.items():
-        if dose <= 0:
-            continue
-        s = SALTS[key]
-        grams = dose * volume_l
-        items.append({"name": s.name, "amount": grams, "unit": "g", "bottles": None,
-                      "cost": grams / 1000 * s.price_per_kg if s.price_per_kg is not None else None})
-    known = [i["cost"] for i in items if i["cost"] is not None]
-    total = sum(known) if known else None
-    return {"items": items, "total": total,
-            "per_l": total / volume_l if total is not None and volume_l else None}
+        dev = 100 * miss / s["value"] if s["value"] else None
+        cap = hard_limit(sd, s)
+        out = cap is not None and ((v < cap - 1e-9) if lo else (v > cap + 1e-9))
+        return {"status": "bad" if s["prio"] == "must" or out else "tol", "side": sd, "dev_pct": dev}
+    return {"status": "ok", "side": None, "dev_pct": None}
 
 
 # --------------------------------------------------------------------------
-# Optimizer
+# Blends
 # --------------------------------------------------------------------------
 
-@dataclass
-class Suggestion:
-    share_a: float                   # share of water A (1.0 = no blend)
-    doses: dict[str, float]          # g per litre
-    values: dict[str, float]
-    evaluation: list[RowEval]
-    notes: dict[str, str] = field(default_factory=dict)   # row -> why it is out of band
+def mix(sources: list[dict], litres: list[float], grams: dict, profile: dict,
+        salt_prices: dict | None = None) -> dict:
+    """Values, evaluation, costs and shopping list of an actual blend.
 
-
-def _row_vec(ions: dict[str, float]) -> list[float]:
-    v = [ions.get(i, 0.0) for i in IONS]
-    return v + [hardness_dh(v[0], v[1])]
-
-
-def optimize(water_a: Water, salts: list[str], water_b: Water | None = None,
-             share_a: float | None = None, prof: dict[str, Band] | None = None,
-             margin: float = 0.03, max_dose: float = 1.0) -> Suggestion:
-    """Suggest a blend share and salt doses (g/l) for the target profile.
-
-    Salts only add ions: a value the base water already exceeds can only come
-    down by blending with a softer water (water_b, e.g. distilled). Leave
-    share_a None to let the optimizer choose the blend, or fix it.
-
-    Minimises, in this order of weight: leaving a band (kept `margin` = 3 %
-    inside each limit), missing a target in its direction (Band.weight), and
-    the total amount of salt. Convex problem, solved by accelerated projected
-    gradient descent.
+    sources: clean sources (with "id"); litres: per source; grams: salt key -> g.
     """
-    prof = prof or DEFAULT_PROFILE
-    A = _row_vec(water_a.ions)
-    B = _row_vec(water_b.ions) if water_b else A
-    free_blend = water_b is not None and share_a is None
-    fixed = 1.0 if share_a is None else share_a
+    salt_prices = salt_prices or {}
+    vol = sum(litres)
+    shares = [x / vol if vol else 0.0 for x in litres]
+    doses = {k: g / vol if vol else 0.0 for k, g in grams.items() if g > 0}
+    values, unknown, base = {}, [], {}
+    for p in KEYS:
+        known = [source_value(s, p) for s in sources]
+        b = sum(sh * (v or 0.0) for sh, v in zip(shares, known))
+        base[p] = b
+        values[p] = b + sum(d * salt_value(k, p) for k, d in doses.items())
+        if any(sh > 1e-9 and v is None for sh, v in zip(shares, known)):
+            unknown.append(p)
+    ev = {p: judge(None if p in unknown else values[p], profile["limits"][p]) for p in KEYS}
 
-    # x = c + M v ; v = [blend share?] + salt doses
-    cols, lb, ub = [], [], []
-    if free_blend:
-        c = B[:]
-        cols.append([a - b for a, b in zip(A, B)])
-        lb.append(0.0); ub.append(1.0)
-    else:
-        c = [a * fixed + b * (1 - fixed) for a, b in zip(A, B)]
-    for key in salts:
-        col = _row_vec({ion: f * 1000 for ion, f in SALTS[key].fractions.items()})
-        cols.append(col); lb.append(0.0); ub.append(max_dose)
-    nv, nr = len(cols), len(ROWS)
-
-    W_BAND, LAMBDA = 1000.0, 0.01
-    lo_m, hi_m, span, tgt, cur_max = [], [], [], [], []
-    for r in ROWS:
-        b = prof[r]
-        s = (b.high - b.low) or 1.0
-        lo, hi = b.low * (1 + margin), b.high * (1 - margin)
-        if lo > hi:
-            lo = hi = (b.low + b.high) / 2
-        lo_m.append(lo); hi_m.append(hi); span.append(s)
-        tgt.append((b.target, b.direction, b.weight))
-        cur_max.append(2 * W_BAND / s ** 2 + (2 * b.weight / b.target ** 2 if b.target else 0.0))
-
-    def grad_obj(v):
-        x = [c[i] + sum(cols[j][i] * v[j] for j in range(nv)) for i in range(nr)]
-        g_x, f = [0.0] * nr, 0.0
-        for i in range(nr):
-            xi = x[i]
-            viol = (lo_m[i] - xi) if xi < lo_m[i] else (xi - hi_m[i]) if xi > hi_m[i] else 0.0
-            if viol:
-                f += W_BAND * (viol / span[i]) ** 2
-                g_x[i] += 2 * W_BAND * viol / span[i] ** 2 * (-1 if xi < lo_m[i] else 1)
-            t, d, wt = tgt[i]
-            if t and d != "neutral":
-                dev = xi - t
-                if (d == "mid") or (d == "high" and dev < 0) or (d == "low" and dev > 0):
-                    f += wt * (dev / t) ** 2
-                    g_x[i] += 2 * wt * dev / t ** 2
-        g = [sum(g_x[i] * cols[j][i] for i in range(nr)) for j in range(nv)]
-        for j in range(1 if free_blend else 0, nv):
-            f += LAMBDA * v[j]
-            g[j] += LAMBDA
-        return f, g
-
-    # Jacobi preconditioning and a step size from the largest curvature
-    diag = [sum(cur_max[i] * cols[j][i] ** 2 for i in range(nr)) or 1.0 for j in range(nv)]
-    p = [1 / math.sqrt(d) for d in diag]
-    H = [[sum(cur_max[i] * cols[a][i] * cols[b][i] for i in range(nr)) * p[a] * p[b]
-          for b in range(nv)] for a in range(nv)]
-    vec = [1.0] * nv
-    lam = 1.0
-    for _ in range(50):
-        w = [sum(H[a][b] * vec[b] for b in range(nv)) for a in range(nv)]
-        lam = math.sqrt(sum(x * x for x in w)) or 1.0
-        vec = [x / lam for x in w]
-    step = 1 / lam
-
-    def clip(u):
-        return [min(max(u[j], lb[j] / p[j]), ub[j] / p[j]) for j in range(nv)]
-
-    u = clip([(1.0 if (free_blend and j == 0) else 0.0) / p[j] for j in range(nv)])
-    y, t_k, f_prev = u[:], 1.0, None
-    for _ in range(20000):
-        f, g = grad_obj([y[j] * p[j] for j in range(nv)])
-        u_new = clip([y[j] - step * g[j] * p[j] for j in range(nv)])
-        f_new, _ = grad_obj([u_new[j] * p[j] for j in range(nv)])
-        if f_prev is not None and f_new > f_prev:          # adaptive restart
-            t_k, y = 1.0, u[:]
+    items, missing = [], []
+    for s, x in zip(sources, litres):
+        if x <= 0:
             continue
-        t_next = (1 + math.sqrt(1 + 4 * t_k * t_k)) / 2
-        y = [u_new[j] + (t_k - 1) / t_next * (u_new[j] - u[j]) for j in range(nv)]
-        if f_prev is not None and abs(f_prev - f_new) < 1e-13 and \
-                max(abs(a - b) for a, b in zip(u_new, u)) < 1e-10:
-            u = u_new
-            break
-        u, t_k, f_prev = u_new, t_next, f_new
-    v = [u[j] * p[j] for j in range(nv)]
+        cost = None if s["price_l"] is None else x * s["price_l"]
+        if cost is None:
+            missing.append(s["name"])
+        items.append({"kind": "water", "id": s.get("id"), "name": s["name"], "amount": x, "unit": "L",
+                      "share": x / vol if vol else None,
+                      "bottles": None if s["tap"] else math.ceil(x / (s["bottle_l"] or 1.5) - 1e-9),
+                      "cost": cost})
+    for k, g in grams.items():
+        if g <= 0:
+            continue
+        pr = salt_prices.get(k)
+        if pr is None:
+            missing.append(SALTS[k].addition)
+        items.append({"kind": "salt", "key": k, "name": SALTS[k].addition, "amount": g, "unit": "g",
+                      "dose": g / vol if vol else None, "bottles": None,
+                      "cost": None if pr is None else g / 1000 * pr})
+    total = sum(i["cost"] for i in items if i["cost"] is not None)
 
-    share = round(v[0], 2) if free_blend else fixed
-    doses = {}
-    for k, key in enumerate(salts):
-        d = round(v[k + (1 if free_blend else 0)], 3)
-        if d > 0:
-            doses[key] = d
-    base = blend(water_a, water_b, share)
-    values = profile(base, doses)
-    ev = evaluate(values, prof)
-    added = salt_ions(doses)
-    added["hardness"] = hardness_dh(added["Ca"], added["Mg"])
     notes = {}
-    for e in ev:
-        if e.status == "above" and added[e.row] < 0.01 * e.value:
-            notes[e.row] = "base water above the band; only blending with a softer water lowers it"
-        elif e.status == "below" and not any(
-                _row_vec({i: f for i, f in SALTS[k].fractions.items()})[ROWS.index(e.row)] > 0
-                for k in salts):
-            notes[e.row] = "none of the allowed salts adds this"
-        elif e.status != "in":
-            notes[e.row] = "conflicts with another band (e.g. sulfate vs. hardness)"
-    return Suggestion(share, doses, values, ev, notes)
+    for p, e in ev.items():
+        if e["status"] != "bad":
+            continue
+        lim = profile["limits"][p][e["side"]]
+        if e["side"] == "high":
+            notes[p] = ("the waters alone are above it; salts only add, a softer water lowers it"
+                        if base[p] > lim["value"] else "the salts push it up: conflicts with another limit")
+        else:
+            adds = any(salt_value(k, p) > 0 for k in grams) or any((source_value(s, p) or 0) > lim["value"]
+                                                                  for s in sources)
+            notes[p] = ("conflicts with another limit (e.g. sulfate against hardness)" if adds
+                        else "none of the selected waters and salts brings it up")
+    used = [(sh, s) for sh, s in zip(shares, sources) if sh > 0]
+    count = {st: sum(1 for e in ev.values() if e["status"] == st) for st in ("ok", "tol", "bad", "unknown")}
+    return {"volume_l": vol, "litres": litres, "grams": {k: g for k, g in grams.items() if g > 0},
+            "values": values, "unknown": unknown, "eval": ev, "notes": notes, "count": count, "items": items,
+            "cost": {"total": total, "per_l": total / vol if vol else None, "missing": missing},
+            "water_price_l": (sum(sh * s["price_l"] for sh, s in used)
+                              if used and all(s["price_l"] is not None for _, s in used) else None)}
+
+
+def realize(shares: list[float], doses: dict, volume_l: float) -> tuple[list[float], dict]:
+    """Litres per source and grams per salt, rounded for measuring; the
+    largest share takes the rounding so the litres add up to the volume."""
+    litres = [round(sh * volume_l / ROUND_L) * ROUND_L if sh > 1e-6 else 0.0 for sh in shares]
+    if any(litres):
+        i = max(range(len(shares)), key=lambda j: shares[j])
+        litres[i] = max(0.0, litres[i] + volume_l - sum(litres))
+    litres = [round(x, 6) for x in litres]
+    grams = {}
+    for k, d in doses.items():
+        g = round(d * volume_l / ROUND_G) * ROUND_G
+        if g > 0:
+            grams[k] = round(g, 6)
+    return litres, grams
+
+
+def suggest(sources: list[dict], salts: list[str], profile: dict, salt_prices: dict | None = None,
+            margin: float = MARGIN) -> dict:
+    """{"best": (shares, doses), "cheapest": (shares, doses)}: shares per
+    source (adding up to 1), doses in g/L per salt key."""
+    if not sources:
+        raise ValueError("no water source selected")
+    salt_prices = salt_prices or {}
+    salts = [k for k in salts if k in SALTS]
+    ns = len(sources)
+    n0 = ns + len(salts)
+    coef = {p: [source_value(s, p) or 0.0 for s in sources] + [salt_value(k, p) for k in salts] for p in KEYS}
+
+    cons = []                      # (kind, param, side, limit, norm, weight)
+    for p in KEYS:
+        lim = profile["limits"][p]
+        for sd in ("low", "high"):
+            s = lim[sd]
+            if s["prio"] == "ignore":
+                continue
+            inside = (1 + margin) if sd == "low" else (1 - margin)
+            norm = s["value"] if s["value"] > 0 else 1.0
+            cons.append(("hard" if s["prio"] == "must" else "soft", p, sd, s["value"] * inside, norm,
+                         lim["weight"]))
+            cap = hard_limit(sd, s) if s["prio"] == "should" else None
+            if cap is not None:
+                cons.append(("hard", p, sd, cap * inside, norm, lim["weight"]))
+    n = n0 + len(cons)
+    A, b = [], []
+    for i, (_, p, sd, limit, _, _) in enumerate(cons):
+        sign = -1.0 if sd == "low" else 1.0            # sign·value - slack <= sign·limit
+        row = [sign * c for c in coef[p]] + [0.0] * len(cons)
+        row[n0 + i] = -1.0
+        A.append(row)
+        b.append(sign * limit)
+    eq = [[1.0] * ns + [0.0] * (n - ns)]
+    upper = [None] * ns + [SALTS[k].max_g_l for k in salts] + [None] * len(cons)
+
+    def objective(kind):
+        c = [0.0] * n
+        for i, (k, _, _, _, norm, w) in enumerate(cons):
+            if k == kind:
+                c[n0 + i] = max(w, 1e-6) / norm
+        return c
+    # without a price a water or salt counts as the dearest of its kind: never cheap by omission
+    known = [s["price_l"] for s in sources if s["price_l"] is not None]
+    dear_w = max(known) if known else 1.0
+    known = [salt_prices.get(k) for k in salts if salt_prices.get(k) is not None]
+    dear_s = max(known) if known else 0.0
+    cost = ([dear_w if s["price_l"] is None else s["price_l"] for s in sources]
+            + [(dear_s if salt_prices.get(k) is None else salt_prices[k]) / 1000 + SALT_EFFORT for k in salts]
+            + [0.0] * len(cons))
+
+    def run(c, extra=()):
+        return lp.solve(c, A + [r for r, _ in extra], b + [v for _, v in extra], eq, [1.0], upper)
+
+    def keep(c, f):                # "no worse than f" as an extra row
+        return c, f + 1e-7 + 1e-6 * abs(f)
+
+    hard, soft = objective("hard"), objective("soft")
+    _, f1 = run(hard)
+    _, f2 = run(soft, [keep(hard, f1)])
+    best, _ = run(cost, [keep(hard, f1), keep(soft, f2)])
+    cheap, _ = run(cost, [keep(hard, f1)])
+
+    def split(x):
+        return [max(0.0, v) for v in x[:ns]], {k: x[ns + j] for j, k in enumerate(salts) if x[ns + j] > 1e-9}
+    return {"best": split(best), "cheapest": split(cheap)}
+
+
+# --------------------------------------------------------------------------
+# Plans
+# --------------------------------------------------------------------------
+
+def clean_plan_water(d) -> dict | None:
+    """plan["water"]: the blend a recipe was planned with (its salts are additions)."""
+    if not isinstance(d, dict) or not isinstance(d.get("sources"), list):
+        return None
+    sources = []
+    for s in d["sources"]:
+        if isinstance(s, dict) and _num(s.get("share")):
+            sid = s.get("id")
+            sources.append({"id": sid if isinstance(sid, int) and not isinstance(sid, bool) else None,
+                            "uid": str(s.get("uid") or "")[:40] or None,
+                            "name": str(s.get("name") or "").strip()[:60] or "Water",
+                            "share": _num(s.get("share")), "price_l": _num(s.get("price_l"))})
+    if not sources:
+        return None
+    prof = d.get("profile") if isinstance(d.get("profile"), dict) else {}
+    ref = prof.get("ref")
+    salts = d.get("salts") if isinstance(d.get("salts"), dict) else {}
+    return {"sources": sources,
+            "price_l": (sum(s["share"] * s["price_l"] for s in sources)
+                        if all(s["price_l"] is not None for s in sources) else None),
+            "profile": {"ref": ref if isinstance(ref, (int, str)) and not isinstance(ref, bool) else None,
+                        "name": str(prof.get("name") or "")[:60]},
+            "salts": {k: _num(v) for k, v in salts.items() if k in SALTS and _num(v)},
+            "volume_l": _num(d.get("volume_l"))}
+
+
+def apply_to_plan(plan: dict, sources: list[dict], litres: list[float], grams: dict,
+                  profile_ref, profile_name: str) -> dict:
+    """The plan with this blend: plan["water"] set, the salts as additions
+    (g per L of total water). Salt additions not in the blend are removed;
+    a salt keeps the stage it had, a new one goes into the first stage."""
+    p = copy.deepcopy(plan)
+    vol = sum(litres)
+    doses = {k: g / vol for k, g in grams.items() if g > 0 and vol and k in SALTS}
+    first = p["stages"][0]["name"] if p.get("stages") else None
+    adds, done = [], set()
+    for a in p.get("additions", []):
+        key = SALT_NAMES.get(a.get("name"))
+        if key is None:
+            adds.append(a)
+        elif key in doses and key not in done:
+            adds.append({**a, "dose": round(doses[key], 6), "basis": "water_total", "unit": "g"})
+            done.add(key)
+    for k, d in doses.items():
+        if k not in done:
+            adds.append({"name": SALTS[k].addition, "dose": round(d, 6), "basis": "water_total",
+                         "unit": "g", "stage": first})
+    p["additions"] = adds
+    p["water"] = clean_plan_water({
+        "sources": [{"id": s.get("id"), "uid": s.get("uid"), "name": s["name"], "share": x / vol,
+                     "price_l": s["price_l"]} for s, x in zip(sources, litres) if x > 0 and vol],
+        "profile": {"ref": profile_ref, "name": profile_name},
+        "salts": doses, "volume_l": round(vol, 3)})
+    return p

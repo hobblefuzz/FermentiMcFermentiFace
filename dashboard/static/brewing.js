@@ -147,6 +147,19 @@
           </div>
         </section>
 
+        ${p.water || (opts.water && !ro) ? `<section class="card">
+          <div class="card-head"><div class="htitle"><h2>Brewing water</h2>
+            <span class="help" data-tip="The blend of waters this recipe is planned with, from the water calculator. Its salts are in the additions above (per L of total water); its price per litre goes into the costs instead of the price list's water. Litres follow the total water of the plan.">?</span></div>
+            ${opts.water && !ro ? '<div class="headbtns"><button data-water>💧 Water calculator</button></div>' : ""}</div>
+          ${p.water ? `<div class="tablewrap"><table class="ptable">
+            <thead><tr><th>Water</th><th>Share [%]</th><th>Amount [L]</th><th>Price [per L]</th></tr></thead>
+            <tbody>${p.water.sources.map((w, i) => `<tr><td>${esc(w.name)}</td><td class="out">${fx(100 * w.share, 1)}</td>
+              <td class="out" data-out="w.${i}"></td><td class="out">${w.price_l == null ? "–" : fx(w.price_l, 2)}</td></tr>`).join("")}</tbody>
+          </table></div>
+          <p class="hint">Target profile: ${esc(p.water.profile.name || "–")} · blend ${p.water.price_l == null ? "without a complete price" : `${fx(p.water.price_l, 3)} per L`}.</p>`
+          : '<p class="hint">No blend planned: the costs use the water price of the price list. The water calculator suggests a blend and its salts and writes them into this plan.</p>'}
+        </section>` : ""}
+
         <section class="card">
           <div class="card-head"><div class="htitle"><h2>Targets &amp; analysis</h2>
             <span class="help" data-tip="Used by the measurements and forecasts of a batch. Bound water: water taken up by the rice when soaking and steaming, in % of the dry rice — enters the dissolution value. Expected yield: genshu in % of water + koji × 1.2 + kakemai × 1.4 (litres, as the spreadsheet); a pressed batch shows its real value to set this. Bottling ABV: what the genshu is diluted to. Rice gains: expected weight over the dry input after each step; rice lots are compared against them (a batch has them in its rice lots card). Warning limits for the measurements are set per batch.">?</span></div></div>
@@ -185,6 +198,11 @@
           <div data-tasks></div>
         </section>`}`;
       wire();
+      const wb = root.querySelector("[data-water]");
+      if (wb) wb.onclick = async () => {
+        try { if (opts.beforeWater) await opts.beforeWater(); location.hash = "water/calc/" + opts.water; }
+        catch (e) { fail(e); }
+      };
       if (!refsCache) loadRefs().then(list => {                 // fill the reference select once loaded
         const sel = root.querySelector("[data-refsel]");
         if (sel) sel.innerHTML = refOptions(list, p.reference);
@@ -296,6 +314,7 @@
       out("press_day", am.press_day == null ? "–" : fx(am.press_day, 0));
       const base = (am.water_ml + am.koji_g * 1.2 + am.kakemai_g * 1.4) / 1000;   // sake/pressing.py
       out("genshu", `${fx(base * p.yield.pct / 100, 2)} L`);
+      (p.water ? p.water.sources : []).forEach((w, i) => out(`w.${i}`, fx(w.share * am.water_ml / 1000, 2)));
     }
 
     render();
@@ -626,7 +645,8 @@
       ${started ? `<div id="bAnalysis"></div>
       <details class="plandetails"><summary>Plan · frozen at the start</summary><div id="bEditor"></div></details>`
       : '<div id="bEditor"></div><div id="bLots"></div><div id="bKoji"></div><div id="bSched"></div><div id="bCosts"></div>'}`;
-    const ed = planEditor($("bEditor"), b.plan, b.amounts, { readonly: !planned, batch: true, onChange: () => setDirty(true) });
+    const ed = planEditor($("bEditor"), b.plan, b.amounts, { readonly: !planned, batch: true, onChange: () => setDirty(true),
+      water: `batch/${id}`, beforeWater: async () => { if (dirty) await save(); } });
     const av = started ? analysisView($("bAnalysis"), b) : null;
     ["bName", "bTracker", "bBrixOff", "bAbvOff"].forEach(k => $(k) && $(k).addEventListener("input", () => setDirty(true)));
     const save = async () => {
@@ -2232,7 +2252,8 @@
         </div>
       </section>
       <div id="tEditor"></div>`;
-    const ed = planEditor($("tEditor"), t.plan, t.amounts, { onChange: () => setDirty(true) });
+    const ed = planEditor($("tEditor"), t.plan, t.amounts, { onChange: () => setDirty(true),
+      water: `template/${id}`, beforeWater: async () => { if (dirty) await save(); } });
     $("tName").oninput = () => setDirty(true);
     const save = async () => { await api("PUT", "/api/templates/" + id, { name: $("tName").value, plan: ed.plan() }); setDirty(false); };
     $("tSave").onclick = async () => { try { await save(); flash($("tSave")); } catch (e) { fail(e); } };
@@ -2454,6 +2475,9 @@
     table();
     draw();
   }
+
+  // helpers shared with water.js (loaded after this file)
+  window.brewingKit = { $, esc, fx, api, fail, fmtDate, setDirty };
 
   // ───────────────────────────────────────── routing
   document.addEventListener("viewshown", e => {

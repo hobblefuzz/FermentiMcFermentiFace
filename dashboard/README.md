@@ -60,12 +60,35 @@ the setpoints.
 - `data/telemetry.db` — SQLite log of every poll (ts, core, chamber, rh, heater, fan1/2)
 - `data/profile.json` — the saved profile points
 - `data/brewing.db` — recipe templates, sake batches, their rice lots, additions,
-  measurements and notes, reference courses, instrument settings, price list
+  measurements and notes, reference courses, instrument settings, price list,
+  water sources and water target profiles
   - every record has a UUID, `created_by` / `updated_by` (empty until there are user profiles)
     and a deletion mark: deleting hides a record, it stays stored
   - `audit` table: append-only log of every insert, change and deletion with the old and new row
   - schema updates run as numbered steps at start-up, after a backup copy
     `brewing.db.schema<N>-<time>.bak`; a database from a newer version is opened read-only
+
+## Brewing water
+
+Page 💧 Water (`sake/water.py`, solver `sake/lp.py`):
+
+- water sources: analysis in mg/L (Ca, Mg, Na, K, Cl, SO4, HCO3, NO3, Fe, Mn, Si, pH),
+  price per L, bottle size or tap water; an empty value means unknown, not 0
+- target profiles: per value a lower and an upper side, each *must*, *should* (with an
+  optional tolerance in %) or *ignore*, plus a weight; built-in profile Okuda 2022
+  (read-only, can be duplicated); total hardness from Ca and Mg
+- salts: Epsom salt, gypsum, potassium sulfate, calcium chloride, magnesium chloride,
+  table salt, potassium chloride, baking soda; ticked = on hand; prices from the price list
+- calculator: shares of the selected waters and salt doses for a volume, as two suggestions
+  - *Best values*: all must limits, then the smallest should misses (% of the limit × weight),
+    then the lowest price
+  - *Cheapest*: all must limits, then the lowest price
+  - rounded to 10 ml and 0.01 g, evaluated after rounding: ✓ / ~ (tolerance) / ✕ / ? (unknown)
+  - per value a note when it cannot be reached with the selected waters and salts
+  - *Adjust by hand*: own amounts, evaluated live
+- *Apply* writes the blend into a template or planned batch: `plan.water` (sources, shares,
+  price per L, profile) and the salts as additions per L of total water;
+  the costs then use the blend's price for the brewing water
 
 ## API quick reference
 
@@ -100,6 +123,12 @@ the setpoints.
 | GET/PUT | `/api/brewing/prices` | price list, copied into each new batch |
 | GET | `/api/brewing/status` | schema version of `brewing.db`, read-only state |
 | GET | `/api/brewing/audit` | change log, newest first: `?table=&id=` one record, `?batch=` a batch with its events, `?limit=` |
+| GET | `/api/water` | value list, water sources, profiles (built-in + own), salts with price and stock, settings |
+| POST | `/api/water/sources` · `/api/water/profiles` | create; a profile with `{name, from: key \| id}` copies one |
+| GET/PUT/DELETE | `/api/water/sources/<id>` · `/api/water/profiles/<id>` | edit, delete |
+| PUT | `/api/water/settings` | salts on hand, last used profile |
+| POST | `/api/water/calc` | `{sources, salts, profile, volume_l}` → best and cheapest blend; `{…, manual: {litres, grams}}` → that blend evaluated |
+| POST | `/api/water/apply` | blend → `plan.water` and salt additions of a template or planned batch |
 
 ## Tests
 

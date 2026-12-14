@@ -440,20 +440,22 @@ class SchemaAndAudit(unittest.TestCase):
         self.assertEqual(b.execute("SELECT value FROM meta WHERE key='schema'").fetchone()[0], "3")
         b.close()
         c = self.db()
-        self.assertEqual(c.execute("SELECT value FROM meta WHERE key='schema'").fetchone()[0], "4")
+        self.assertEqual(c.execute("SELECT value FROM meta WHERE key='schema'").fetchone()[0],
+                         str(self.brewing.SCHEMA_VERSION))
         uids = []
-        for t in self.brewing.RECORDS:
+        for t in ("templates", "batches", "batch_events", "reference_curves"):
             uids += [r[0] for r in c.execute(f"SELECT uid FROM {t}")]
         self.assertEqual(len(uids), 6)                      # 2 templates, batch, 2 events, reference
         self.assertEqual(len(set(uids)), 6)
         self.assertTrue(all(len(u) == 36 for u in uids))
         self.assertEqual([tuple(r) for r in c.execute("SELECT created, updated FROM batch_events")],
                          [(11, 11), (13, 13)])
-        # the migration itself is one audit entry: the version change
-        log = [dict(r) for r in c.execute("SELECT tbl, uid, action, old, new FROM audit")]
-        self.assertEqual(len(log), 1)
-        self.assertEqual((log[0]["tbl"], log[0]["uid"], log[0]["action"]), ("meta", "schema", "update"))
-        self.assertEqual((json.loads(log[0]["old"])["value"], json.loads(log[0]["new"])["value"]), (3, 4))
+        # each migration step is one audit entry, the version change; no entries for the backfills
+        log = [dict(r) for r in c.execute("SELECT tbl, uid, action, old, new FROM audit WHERE uid='schema'")]
+        self.assertEqual([(x["action"], json.loads(x["old"])["value"], json.loads(x["new"])["value"]) for x in log],
+                         [("update", 3, 4), ("update", 4, 5)])
+        self.assertEqual(c.execute("SELECT COUNT(*) FROM audit WHERE tbl IN "
+                                   "('templates', 'batches', 'batch_events', 'reference_curves')").fetchone()[0], 0)
         c.close()
         # ids of templates deleted before the migration are not handed out again
         t = self.c.post("/api/templates", json={"name": "D"}).get_json()
@@ -527,7 +529,7 @@ class SchemaAndAudit(unittest.TestCase):
         before = sorted(os.listdir(self.tmp.name))
         self.brewing.init(self.tmp.name)
         s = self.c.get("/api/brewing/status").get_json()
-        self.assertEqual((s["schema"], s["supported"], s["read_only"]), (99, 4, True))
+        self.assertEqual((s["schema"], s["supported"], s["read_only"]), (99, self.brewing.SCHEMA_VERSION, True))
         self.assertEqual(len(self.c.get("/api/templates").get_json()), 1)              # reading works
         r = self.c.post("/api/batches", json={"name": "x"})
         self.assertEqual(r.status_code, 409)
@@ -538,6 +540,74 @@ class SchemaAndAudit(unittest.TestCase):
         self.brewing.READONLY = None
 
 
+
+
+@unittest.skipIf(flask is None, "Flask not installed")
+class WaterApi(unittest.TestCase):
+    def setUp(self):
+        import brewing
+        self.tmp = tempfile.TemporaryDirectory()
+        brewing.init(self.tmp.name)
+        app = flask.Flask(__name__)
+        app.register_blueprint(brewing.bp)
+        self.c = app.test_client()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_library_calculator_and_plan(self):
+        w = self.c.get("/api/water").get_json()
+        self.assertEqual([x["name"] for x in w["sources"]], ["Distilled / RO water", "Volvic"])
+        self.assertEqual(w["profiles"][0]["key"], "okuda2022")
+        self.assertTrue(w["profiles"][0]["builtin"])
+        self.assertEqual([x["key"] for x in w["salts"] if x["available"]], ["epsom"])
+        self.assertEqual({x["key"]: x["price_kg"] for x in w["salts"]}["epsom"], 55.0)   # from the price list
+        dist = w["sources"][0]["id"]
+        sp = self.c.post("/api/water/sources", json={"name": "Spring A", "values": {
+            "Ca": 29.2, "Mg": 3.1, "Na": 14.9, "K": 1.5, "Cl": 34.7, "SO4": 46.5, "HCO3": 32.1, "Fe": 0.01,
+            "Mn": 0.01}, "price_l": "0.15"}).get_json()
+        self.assertEqual((sp["values"]["Ca"], sp["values"]["NO3"], sp["bottle_l"]), (29.2, None, 1.5))
+        self.assertEqual(self.c.post("/api/water/sources", json={"name": "Spring A"}).status_code, 409)
+        self.c.put(f"/api/water/sources/{dist}", json={"price_l": 0.29})
+
+        pr = self.c.post("/api/water/profiles", json={"name": "Mine", "from": "okuda2022"}).get_json()
+        self.assertFalse(pr["builtin"])
+        self.assertEqual(pr["limits"]["SO4"]["low"], {"prio": "should", "value": 90.0, "tol": None})
+        st = self.c.put("/api/water/settings", json={"salts": ["k2so4", "epsom", "bogus"]}).get_json()
+        self.assertEqual(st["salts"], ["epsom", "k2so4"])
+
+        r = self.c.post("/api/water/calc", json={"sources": [sp["id"], dist], "salts": st["salts"],
+                                                 "profile": pr, "volume_l": 4.55}).get_json()
+        best = r["best"]
+        self.assertAlmostEqual(sum(best["litres"]), 4.55)
+        self.assertEqual(best["count"]["bad"], 0)
+        self.assertFalse(r["same"])
+        m = self.c.post("/api/water/calc", json={"sources": [sp["id"]], "profile": pr, "manual": {
+            "litres": {str(sp["id"]): 4.55}, "grams": {"epsom": 0.34}}}).get_json()["manual"]
+        self.assertEqual(m["eval"]["Ca"]["status"], "bad")
+        self.assertEqual(self.c.post("/api/water/calc", json={"sources": [], "profile": pr}).status_code, 400)
+
+        tid = self.c.get("/api/templates").get_json()[0]["id"]
+        body = {"template_id": tid, "sources": [sp["id"], dist],
+                "litres": {str(sp["id"]): best["litres"][0], str(dist): best["litres"][1]},
+                "grams": best["grams"], "profile": {"ref": pr["id"], "name": pr["name"]}}
+        t = self.c.post("/api/water/apply", json=body).get_json()
+        self.assertEqual([s["name"] for s in t["plan"]["water"]["sources"]], ["Spring A", "Distilled / RO water"])
+        self.assertEqual(t["plan"]["water"]["profile"], {"ref": pr["id"], "name": "Mine"})
+        names = [a["name"] for a in t["plan"]["additions"]]
+        self.assertIn("Lactic acid 88 %", names)
+        b = self.c.post("/api/batches", json={"template_id": tid}).get_json()
+        costs = self.c.get(f"/api/batches/{b['id']}/yield").get_json()["costs"]
+        water_line = costs["lines"][1]
+        self.assertEqual(water_line["name"], "Water (planned blend)")
+        self.assertAlmostEqual(water_line["price"], t["plan"]["water"]["price_l"])
+        self.c.post(f"/api/batches/{b['id']}/start", json={})
+        self.assertEqual(self.c.post("/api/water/apply", json={**body, "template_id": None,
+                                                               "batch_id": b["id"]}).status_code, 409)
+
+        self.assertTrue(self.c.delete(f"/api/water/sources/{sp['id']}").get_json()["ok"])
+        self.assertEqual(len(self.c.get("/api/water").get_json()["sources"]), 2)
+        self.assertEqual(self.c.post("/api/water/sources", json={"name": "Spring A"}).status_code, 200)
 
 
 class KojiRunTest(unittest.TestCase):

@@ -12,6 +12,7 @@ import copy
 
 from . import recipe as R
 from . import schedule as S
+from . import water as W
 
 ADDITION_BASES = ("water_total", "water_stage", "rice_total", "fixed")
 
@@ -48,6 +49,8 @@ DEFAULT_PLAN = {
              "soaked": 30.0, "steamed": 40.0, "dekoji": 20.0, "dried": 18.0},
     # reference course the batch is compared with (id in brewing.db, sake/reference.py)
     "reference": None,
+    # brewing-water blend from the water calculator (sake/water.py); its salts are additions
+    "water": None,
     "notes": "",
 }
 
@@ -116,6 +119,7 @@ def normalize(plan: dict | None) -> dict:
         out["yeast"]["stage"] = names[0] if names else None
     out["notes"] = str(p.get("notes") or "")
     out["reference"] = ref_id(p.get("reference"))
+    out["water"] = W.clean_plan_water(p.get("water"))
     # brewing schedule: tasks hung on start / a stage / pressing (sake/schedule.py)
     out["tasks"] = S.normalize_tasks(p.get("tasks"), names)
     return out

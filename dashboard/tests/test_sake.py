@@ -14,7 +14,7 @@ from dataclasses import replace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from sake import analysis as A, forecast as F, recipe as R, rice, water as W  # noqa: E402
+from sake import analysis as A, forecast as F, lp, plan as P, recipe as R, rice, water as W  # noqa: E402
 from sake.numeric import linfit, xround  # noqa: E402
 
 DAY = 86400
@@ -264,74 +264,144 @@ class Rice(unittest.TestCase):
         self.assertEqual(rice.dry_equivalent(200, 500, {}), 200)
 
 
+SPRING = {"name": "Spring A", "values": {"Ca": 29.2, "Mg": 3.1, "Na": 14.9, "K": 1.5, "Cl": 34.7, "SO4": 46.5,
+                                         "HCO3": 32.1, "NO3": 0.5, "Fe": 0.01, "Mn": 0.01, "Si": 8.6, "pH": 6.5},
+          "price_l": 0.15}                                # the spreadsheet's spring water
+DISTILLED = {"name": "Distilled", "values": {k: 0 for k in W.MEASURED}, "price_l": 0.29}
+SALT_PRICES = {"epsom": 2.0, "gypsum": 3.0, "k2so4": 6.0}
+
+
+def waters(*ds):
+    out = []
+    for i, d in enumerate(ds):
+        out.append({**W.clean_source(d), "id": i + 1})
+    return out
+
+
+class LinearProgram(unittest.TestCase):
+    def test_solve(self):
+        x, f = lp.solve([-1, -1], [[1, 2], [3, 1]], [4, 6])
+        self.assertAlmostEqual(f, -2.8)
+        self.assertAlmostEqual(x[0], 1.6)
+        x, f = lp.solve([1, 1], [[-1, -1]], [-2], [[1, -1]], [0.5])
+        self.assertEqual([round(v, 9) for v in x], [1.25, 0.75])
+        self.assertEqual(lp.solve([-1, 0], upper=[3, None])[0], [3.0, 0.0])
+        self.assertEqual(lp.solve([1, 2, 3], A_eq=[[1, 1, 1], [2, 2, 2]], b_eq=[1, 2])[0], [1.0, 0.0, 0.0])
+        with self.assertRaises(lp.Infeasible):
+            lp.solve([1], [[1]], [-1])
+
+
 class Water(unittest.TestCase):
     def setUp(self):
-        self.base = W.blend(W.WATERS["saskia_loeningen"])
-        self.v = W.profile(self.base, {"epsom": 0.075})
+        self.prof = W.BUILTIN_PROFILES["okuda2022"]
+        self.spring, self.dist = waters(SPRING, DISTILLED)
 
-    def test_profile_matches_spreadsheet(self):
-        v = self.v
+    def test_mix_matches_spreadsheet(self):
+        r = W.mix([self.spring], [4.55], {"epsom": 0.075 * 4.55}, self.prof, SALT_PRICES)
+        v = r["values"]
         self.assertAlmostEqual(v["Ca"], 29.2)
         self.assertAlmostEqual(v["Mg"], 10.49575, places=9)
         self.assertAlmostEqual(v["SO4"], 75.73125, places=9)
         self.assertAlmostEqual(v["hardness"], 6.498319989248695, places=9)
         self.assertAlmostEqual(v["hardness"] * W.DH_TO_CACO3, 115.9820151681107, places=6)
+        self.assertEqual(r["items"][0]["bottles"], 4)                         # 1.5 L bottles
+        self.assertAlmostEqual(r["cost"]["total"], 0.6831825)
+        self.assertAlmostEqual(r["cost"]["per_l"], 0.15015)
+        st = {p: e["status"] for p, e in r["eval"].items()}
+        self.assertEqual((st["Ca"], st["Cl"], st["SO4"], st["hardness"], st["HCO3"], st["NO3"]),
+                         ("bad", "bad", "tol", "bad", "ok", "none"))         # hardness 6.5 > 4.5 + 30 %
+        self.assertIn("waters alone", r["notes"]["Ca"])
 
-    def test_evaluation_matches_spreadsheet(self):
-        ev = {e.row: (e.status, e.target) for e in W.evaluate(self.v)}
-        self.assertEqual(ev, {
-            "Ca": ("above", "off_target"), "Mg": ("in", "off_target"),
-            "Na": ("in", "no_target"), "K": ("in", "no_target"),
-            "Cl": ("above", "off_target"), "SO4": ("in", "below_target"),
-            "HCO3": ("in", "reached"), "hardness": ("above", "above_target")})
-        pos = {e.row: e.position for e in W.evaluate(self.v)}
-        self.assertAlmostEqual(pos["Ca"], 1.2198275862068964, places=9)
+    def test_judge(self):
+        lim = {"low": {"prio": "should", "value": 10.0, "tol": 20.0},
+               "high": {"prio": "must", "value": 20.0, "tol": None}, "weight": 1.0}
+        self.assertEqual(W.judge(15, lim)["status"], "ok")
+        self.assertEqual((W.judge(9, lim)["status"], round(W.judge(9, lim)["dev_pct"], 6)), ("tol", 10.0))
+        self.assertEqual(W.judge(7.9, lim)["status"], "bad")                   # beyond the 20 % tolerance
+        self.assertEqual((W.judge(20.5, lim)["status"], W.judge(20.5, lim)["side"]), ("bad", "high"))
+        self.assertEqual(W.judge(None, lim)["status"], "unknown")
+        ign = W.clean_profile({})["limits"]["Ca"]
+        self.assertEqual(W.judge(5, ign)["status"], "none")
 
-    def test_shopping_list(self):
-        a = replace(W.WATERS["saskia_loeningen"], price_per_l=0.15)
-        salts = dict(W.SALTS)
-        W.SALTS["epsom"] = replace(salts["epsom"], price_per_kg=2.0)
-        try:
-            sl = W.shopping_list(4.55, a, W.WATERS["volvic"], 1.0, {"epsom": 0.075})
-        finally:
-            W.SALTS.update(salts)
-        self.assertEqual(sl["items"][0]["bottles"], 4)
-        self.assertAlmostEqual(sl["items"][1]["amount"], 0.34125)
-        self.assertAlmostEqual(sl["total"], 0.6831825)
-        self.assertAlmostEqual(sl["per_l"], 0.15015)
+    def test_clean_profile(self):
+        p = W.clean_profile({"name": " x ", "limits": {"Ca": {"low": {"prio": "must", "value": "-3"},
+                                                               "high": {"prio": "should", "value": "30", "tol": "10"},
+                                                               "weight": "2"}, "nope": {}}})
+        self.assertEqual(p["name"], "x")
+        self.assertEqual(p["limits"]["Ca"]["low"]["prio"], "ignore")            # no valid value
+        self.assertEqual(p["limits"]["Ca"]["high"], {"prio": "should", "value": 30.0, "tol": 10.0})
+        self.assertEqual(p["limits"]["Ca"]["weight"], 2.0)
+        self.assertNotIn("nope", p["limits"])
+        self.assertAlmostEqual(W.hard_limit("high", p["limits"]["Ca"]["high"]), 33.0)
 
-    def test_quality(self):
-        self.assertEqual(W.quality(W.WATERS["saskia_loeningen"]), {"fe": "ok", "mn": "ok"})
-        self.assertEqual(W.quality(W.WATERS["volvic"])["fe"], "unknown")
+    def suggest(self, salts=("epsom", "gypsum", "k2so4"), prof=None, srcs=None):
+        srcs = srcs or [self.spring, self.dist]
+        prof = prof or self.prof
+        out = {}
+        for k, (sh, d) in W.suggest(srcs, list(salts), prof, SALT_PRICES).items():
+            litres, grams = W.realize(sh, d, 4.55)
+            out[k] = W.mix(srcs, litres, grams, prof, SALT_PRICES)
+        return out
 
-    def test_more_water_than_planned(self):
-        doses = W.doses_for_volume({"epsom": 0.34125}, 4.85)
-        v = W.profile(self.base, doses)
-        self.assertAlmostEqual(v["SO4"], 46.5 + 0.34125 * 0.38975 * 1000 / 4.85, places=9)
-        self.assertLess(self.v["SO4"] - v["SO4"], 2.0)
+    def test_best_and_cheapest(self):
+        s = self.suggest()
+        best, cheap = s["best"], s["cheapest"]
+        for r in (best, cheap):
+            self.assertAlmostEqual(sum(r["litres"]), 4.55)
+            self.assertEqual(r["count"]["bad"], 0)                             # every must limit holds
+        self.assertLessEqual(best["values"]["hardness"], 4.5)
+        self.assertLess(best["values"]["Ca"], 24.1)
+        self.assertGreater(best["values"]["SO4"], cheap["values"]["SO4"] + 15)  # salts for sulfate
+        self.assertEqual(cheap["grams"], {})                                   # no salt needed for the musts
+        self.assertLess(cheap["cost"]["total"], best["cost"]["total"])
+        self.assertGreater(cheap["litres"][0], best["litres"][0])             # more of the cheaper spring water
+        self.assertTrue(all(abs(g * 100 - round(g * 100)) < 1e-9 for g in best["grams"].values()))
 
-    def test_optimizer_blends_into_every_band(self):
-        s = W.optimize(W.WATERS["saskia_loeningen"], ["epsom", "gypsum", "k2so4"],
-                       water_b=W.WATERS["distilled"])
-        self.assertTrue(all(e.status == "in" for e in s.evaluation))
-        self.assertLess(s.share_a, 0.83)       # Ca and Cl need dilution
-        self.assertEqual(s.notes, {})
+    def test_weight_shifts_the_trade_off(self):
+        prof = W.clean_profile(self.prof)
+        prof["limits"]["SO4"]["weight"] = 5.0
+        plain, heavy = self.suggest()["best"], self.suggest(prof=prof)["best"]
+        self.assertGreater(heavy["values"]["SO4"], plain["values"]["SO4"] + 3)
 
-    def test_optimizer_explains_what_salts_cannot_fix(self):
-        s = W.optimize(W.WATERS["saskia_loeningen"], ["epsom"])
-        self.assertEqual(s.share_a, 1.0)
-        self.assertEqual(set(s.notes), {"Ca", "Cl"})
-        self.assertEqual({e.row for e in s.evaluation if e.status != "in"}, {"Ca", "Cl"})
+    def test_conflicts_are_reported(self):
+        r = self.suggest(salts=("epsom",), srcs=[self.spring])["best"]           # no softer water
+        st = {p: e["status"] for p, e in r["eval"].items()}
+        self.assertEqual((st["Ca"], st["Cl"]), ("bad", "bad"))
+        self.assertIn("softer water", r["notes"]["Ca"])
 
-    def test_priority_raises_sulfate(self):
-        prof = dict(W.DEFAULT_PROFILE)
-        plain = W.optimize(W.WATERS["saskia_loeningen"], ["epsom", "gypsum", "k2so4"],
-                           water_b=W.WATERS["distilled"])
-        prof["SO4"] = replace(prof["SO4"], weight=3)
-        prio = W.optimize(W.WATERS["saskia_loeningen"], ["epsom", "gypsum", "k2so4"],
-                          water_b=W.WATERS["distilled"], prof=prof)
-        self.assertGreater(prio.values["SO4"], plain.values["SO4"] + 3)
-        self.assertTrue(all(e.status == "in" for e in prio.evaluation))
+    def test_missing_price_is_not_free(self):
+        _, free, dear = waters(SPRING, {**SPRING, "name": "Spring B", "price_l": None},
+                               {**SPRING, "name": "Spring C", "price_l": 0.4})
+        s = W.suggest([free, self.spring, dear], [], self.prof, SALT_PRICES)
+        self.assertGreater(s["cheapest"][0][1], 0.99)                      # B counts as dear as C
+
+    def test_unknown_values(self):
+        other = waters({"name": "Bottled", "values": {"Ca": 11.5, "Mg": 8, "Na": 11.6, "K": 6.2, "Cl": 13.5,
+                                                      "SO4": 8.1, "HCO3": 71}})[0]
+        r = W.mix([other], [1.0], {}, self.prof)
+        self.assertEqual(r["eval"]["Fe"]["status"], "unknown")                 # not declared is not 0
+        self.assertIn("Fe", r["unknown"])
+        self.assertIsNone(r["water_price_l"])
+        self.assertEqual(r["cost"]["missing"], ["Bottled"])
+
+    def test_apply_to_plan(self):
+        plan = P.normalize(None)                                               # has Epsom salt at the Moto
+        plan["additions"].append({"name": "Gypsum CaSO4·2H2O", "dose": 0.1, "basis": "water_total",
+                                  "unit": "g", "stage": "Tomezoe"})
+        out = W.apply_to_plan(plan, [self.spring, self.dist], [3.15, 1.4], {"epsom": 0.23, "k2so4": 0.04},
+                              "okuda2022", "Okuda")
+        adds = {a["name"]: a for a in out["additions"]}
+        self.assertNotIn("Gypsum CaSO4·2H2O", adds)                            # not in the blend: removed
+        self.assertAlmostEqual(adds["Epsom salt MgSO4·7H2O"]["dose"], round(0.23 / 4.55, 6))
+        self.assertEqual(adds["Epsom salt MgSO4·7H2O"]["stage"], "Moto")       # keeps its stage
+        self.assertEqual(adds["Potassium sulfate K2SO4"]["stage"], "Moto")     # new: first stage
+        self.assertIn("Lactic acid 88 %", adds)                                # other additions stay
+        w = out["water"]
+        self.assertEqual([round(s["share"], 4) for s in w["sources"]], [0.6923, 0.3077])
+        self.assertAlmostEqual(w["price_l"], (3.15 * 0.15 + 1.4 * 0.29) / 4.55)
+        n = P.normalize(out)
+        self.assertEqual(n["water"], w)
+        self.assertIsNone(P.normalize(None)["water"])
 
 
 if __name__ == "__main__":

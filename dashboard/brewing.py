@@ -11,6 +11,8 @@ Stored in data/brewing.db (SQLite), separate from the high-volume telemetry.
   reference_curves  reference courses: Baumé and ABV per moromi day ± SD
              (sake/reference.py); a plan names one (plan.reference)
   meta       schema version, seeding flag, instrument settings, price list
+  water_sources, water_profiles  brewing-water library (sake/water.py, schema 5):
+             analyses of waters, target profiles with must / should limits
   audit      append-only change log of all tables above (schema 4)
 
 Schema 4: every record has a uid (UUID, stable across databases), created_by /
@@ -55,6 +57,12 @@ Endpoints (JSON):
   GET/PUT /api/brewing/prices         price list for new batches (sake/costs.py)
   GET  /api/brewing/status            schema version, read-only state
   GET  /api/brewing/audit             change log: ?table=&id=, ?batch=, ?limit=
+  GET  /api/water                     values, sources, profiles (built-in + own), salts, settings
+  POST /api/water/sources · profiles  create ({name, from: key | id} copies a profile)
+  GET/PUT/DELETE /api/water/sources/<id> · /api/water/profiles/<id>
+  PUT  /api/water/settings            {salts on hand, default profile}
+  POST /api/water/calc                best and cheapest blend, or a manual blend evaluated
+  POST /api/water/apply               blend -> plan.water + salt additions of a template / planned batch
 
 PUT /api/batches/<id> also takes {settings: {tracker, brix_offset,
 abv_offset, warning limits, moves, prices}}, editable in every state; moves =
@@ -82,6 +90,7 @@ from sake import export as X
 from sake import koji as K
 from sake import plan as P
 from sake import reference as RF
+from sake import water as W
 
 bp = Blueprint("brewing", __name__)
 DB = None        # set by init()
@@ -91,7 +100,7 @@ DEVICES = None   # () -> [device ids]: known trackers, set by init()
 RUNS = None      # () -> [{t0, t1, ongoing, steps}]: fermenter runs, set by init()
 SERIES = None    # (t0, t1) -> ([(ts, core, chamber, rh, heater)], steps): fermenter log
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 # Baseline = the layout of schema 3. init() creates it for a new database and
 # then applies the numbered migrations (MIGRATIONS) up to SCHEMA_VERSION, so a
@@ -134,7 +143,8 @@ CREATE TABLE IF NOT EXISTS reference_curves (
     updated REAL NOT NULL);
 """
 
-RECORDS = ("templates", "batches", "batch_events", "reference_curves")   # tables with uid / who / deleted
+RECORDS = ("templates", "batches", "batch_events", "reference_curves",    # tables with uid / who / deleted
+           "water_sources", "water_profiles")
 AUDITED = RECORDS + ("meta",)
 JSON_COLS = {"plan", "frozen", "settings", "data", "value"}               # logged as JSON, not as text
 NOW = "((julianday('now') - 2440587.5) * 86400.0)"                       # unix time in SQL
@@ -163,7 +173,7 @@ def _m4(c):
         if seq:                                  # ids of records deleted earlier are not reused
             if not c.execute("UPDATE sqlite_sequence SET seq=MAX(seq, ?) WHERE name=?", (seq[0], t)).rowcount:
                 c.execute("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", (t, seq[0]))
-    for t in RECORDS:
+    for t in ("templates", "batches", "batch_events", "reference_curves"):
         for col in ("uid TEXT", "created_by TEXT", "updated_by TEXT", "deleted REAL"):
             c.execute(f"ALTER TABLE {t} ADD COLUMN {col}")
         for (rid,) in c.execute(f"SELECT id FROM {t}").fetchall():
@@ -191,7 +201,18 @@ def _m4(c):
                   "BEGIN SELECT RAISE(ABORT, 'the audit log is append-only'); END")
 
 
-MIGRATIONS = {4: _m4}      # version -> step from version - 1
+def _m5(c):
+    """Schema 5: the brewing-water library (sake/water.py): water sources
+    (analyses) and target profiles; data = their JSON."""
+    for t in ("water_sources", "water_profiles"):
+        c.execute(f"CREATE TABLE {t} (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, "
+                  "data TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL, uid TEXT, "
+                  "created_by TEXT, updated_by TEXT, deleted REAL)")
+        c.execute(f"CREATE UNIQUE INDEX {t}_uid ON {t}(uid)")
+        c.execute(f"CREATE UNIQUE INDEX {t}_name ON {t}(name) WHERE {LIVE}")
+
+
+MIGRATIONS = {4: _m4, 5: _m5}      # version -> step from version - 1
 
 
 def _jrow(alias: str, cols: list[str]) -> str:
@@ -217,6 +238,8 @@ def _audit_triggers(c):
     q = "INSERT INTO audit (ts, who, tbl, row_id, uid, action, old, new) VALUES"
     for t in AUDITED:
         cols = [r[1] for r in c.execute(f"PRAGMA table_info({t})")]
+        if not cols:                                   # created by a later migration
+            continue
         rid, uid, who = ("rowid", "key", "updated_by") if t == "meta" else ("id", "uid", "created_by")
         action = ("CASE WHEN OLD.deleted IS NULL AND NEW.deleted IS NOT NULL THEN 'delete' "
                   "WHEN OLD.deleted IS NOT NULL AND NEW.deleted IS NULL THEN 'restore' ELSE 'update' END"
@@ -330,6 +353,11 @@ def init(data_dir: str, temps=None, devices=None, runs=None, series=None):
         if _meta(c, "seeded") is None:
             _insert(c, "templates", name="Sokujo standard", plan=json.dumps(P.normalize(None)))
             _meta_set(c, "seeded", "1")
+        if _meta(c, "water_seeded") is None:
+            for d in WATER_SEED:
+                if not c.execute(f"SELECT 1 FROM water_sources WHERE name=? AND {LIVE}", (d["name"],)).fetchone():
+                    _insert(c, "water_sources", name=d["name"], data=json.dumps(W.clean_source(d)))
+            _meta_set(c, "water_seeded", "1")
 
 
 # ------------------------------------------------------- record helpers
@@ -1080,3 +1108,231 @@ def batch_ics(bid):
         return _err("start the batch first: the calendar needs day 0", 409)
     return Response(X.ics(batch, B.schedule(batch, evs), time.time()), mimetype="text/calendar; charset=utf-8",
                     headers={"Content-Disposition": f"attachment; filename={_fname(batch, '_schedule.ics')}"})
+
+
+# ------------------------------------------------------------------ water
+# Library and calculator for the brewing water (sake/water.py).
+WATER_SEED = [                       # neutral starting points; own analyses are added in the dashboard
+    {"name": "Distilled / RO water", "values": {k: 0.0 for k in W.MEASURED}, "bottle_l": 5.0,
+     "note": "Demineralised, distilled or reverse-osmosis water: no minerals."},
+    {"name": "Volvic", "values": {"Ca": 11.5, "Mg": 8.0, "Na": 11.6, "K": 6.2, "Cl": 13.5, "SO4": 8.1,
+                                  "HCO3": 71.0, "NO3": 6.3, "Si": 14.8, "pH": 7.0},
+     "note": "Manufacturer's mineral analysis; iron and manganese not declared."},
+]
+WATER_DEFAULTS = {"salts": ["epsom"], "profile": "okuda2022"}
+
+
+def _water_settings(c) -> dict:
+    raw = _meta(c, "water")
+    d = json.loads(raw) if raw else {}
+    d = d if isinstance(d, dict) else {}
+    salts = d.get("salts") if isinstance(d.get("salts"), list) else WATER_DEFAULTS["salts"]
+    prof = d.get("profile")
+    return {"salts": [k for k in W.SALTS if k in salts],
+            "profile": prof if isinstance(prof, (int, str)) and not isinstance(prof, bool) else "okuda2022"}
+
+
+def _salt_prices(c) -> dict:
+    """salt key -> price per kg from the price list (matched by the addition name)."""
+    items = {i["name"]: i["price"] for i in _prices(c)["items"]}
+    return {k: items.get(s.addition) for k, s in W.SALTS.items()}
+
+
+def _wsource(row) -> dict:
+    return {**W.clean_source(json.loads(row["data"] or "{}")), "id": row["id"], "uid": row["uid"],
+            "name": row["name"], "updated": row["updated"]}
+
+
+def _wprofile(row) -> dict:
+    return {**W.clean_profile(json.loads(row["data"] or "{}")), "id": row["id"], "uid": row["uid"],
+            "key": None, "builtin": False, "name": row["name"], "updated": row["updated"]}
+
+
+def _builtin_profiles() -> list[dict]:
+    return [{**p, "id": None, "uid": None, "key": k, "builtin": True, "updated": None}
+            for k, p in W.BUILTIN_PROFILES.items()]
+
+
+@bp.route("/api/water")
+def water():
+    """Everything the water page needs: values, sources, profiles, salts, settings."""
+    with _conn() as c:
+        st, prices = _water_settings(c), _salt_prices(c)
+        sources = [_wsource(r) for r in c.execute(
+            f"SELECT * FROM water_sources WHERE {LIVE} ORDER BY name COLLATE NOCASE")]
+        profiles = _builtin_profiles() + [_wprofile(r) for r in c.execute(
+            f"SELECT * FROM water_profiles WHERE {LIVE} ORDER BY name COLLATE NOCASE")]
+        currency = _prices(c)["currency"]
+    salts = [{"key": k, "name": s.name, "formula": s.formula, "addition": s.addition, "note": s.note,
+              "fractions": s.fractions, "max_g_l": s.max_g_l, "price_kg": prices[k],
+              "available": k in st["salts"]} for k, s in W.SALTS.items()]
+    return jsonify({"params": [{"key": k, "label": lbl, "unit": u} for k, lbl, u in W.PARAMS],
+                    "sources": sources, "profiles": profiles, "salts": salts, "settings": st,
+                    "currency": currency})
+
+
+def _named_create(c, table, b, clean, label):
+    name = str(b.get("name") or "").strip()[:60]
+    if not name:
+        return None, _err("name missing")
+    data = clean({**b, "name": name})
+    try:
+        rid = _insert(c, table, name=name, data=json.dumps(data))
+    except sqlite3.IntegrityError:
+        return None, _err(f'a {label} named "{name}" already exists', 409)
+    return c.execute(f"SELECT * FROM {table} WHERE id=?", (rid,)).fetchone(), None
+
+
+def _named_item(c, table, rid, clean, label):
+    row = c.execute(f"SELECT * FROM {table} WHERE id=? AND {LIVE}", (rid,)).fetchone()
+    if not row:
+        return None, _err(f"no such {label}", 404)
+    if request.method == "DELETE":
+        _delete(c, table, rid)
+        return None, jsonify({"ok": True})
+    if request.method == "PUT":
+        b = _body()
+        name = str(b.get("name") or row["name"]).strip()[:60]
+        data = clean({**json.loads(row["data"] or "{}"), **b, "name": name})
+        try:
+            _update(c, table, rid, name=name, data=json.dumps(data))
+        except sqlite3.IntegrityError:
+            return None, _err(f'a {label} named "{name}" already exists', 409)
+        row = c.execute(f"SELECT * FROM {table} WHERE id=?", (rid,)).fetchone()
+    return row, None
+
+
+@bp.route("/api/water/sources", methods=["POST"])
+def water_sources():
+    with _conn() as c:
+        row, err = _named_create(c, "water_sources", _body(), W.clean_source, "water source")
+        return err or jsonify(_wsource(row))
+
+
+@bp.route("/api/water/sources/<int:sid>", methods=["GET", "PUT", "DELETE"])
+def water_source_item(sid):
+    with _conn() as c:
+        row, out = _named_item(c, "water_sources", sid, W.clean_source, "water source")
+        return out or jsonify(_wsource(row))
+
+
+@bp.route("/api/water/profiles", methods=["POST"])
+def water_profiles():
+    """{name, note, limits}; {name, from: key | id} copies a profile."""
+    b = _body()
+    with _conn() as c:
+        src = b.get("from")
+        if src is not None:
+            if src in W.BUILTIN_PROFILES:
+                base = W.BUILTIN_PROFILES[src]
+            else:
+                r = c.execute(f"SELECT * FROM water_profiles WHERE id=? AND {LIVE}", (src,)).fetchone()
+                if not r:
+                    return _err("no such profile", 404)
+                base = _wprofile(r)
+            b = {"note": base["note"], "limits": base["limits"], **{k: v for k, v in b.items() if k != "from"}}
+        row, err = _named_create(c, "water_profiles", b, W.clean_profile, "profile")
+        return err or jsonify(_wprofile(row))
+
+
+@bp.route("/api/water/profiles/<int:pid>", methods=["GET", "PUT", "DELETE"])
+def water_profile_item(pid):
+    with _conn() as c:
+        row, out = _named_item(c, "water_profiles", pid, W.clean_profile, "profile")
+        return out or jsonify(_wprofile(row))
+
+
+@bp.route("/api/water/settings", methods=["PUT"])
+def water_settings():
+    """{salts: [keys on hand], profile: key | id}"""
+    b = _body()
+    with _conn() as c:
+        st = _water_settings(c)
+        if isinstance(b.get("salts"), list):
+            st["salts"] = [k for k in W.SALTS if k in b["salts"]]
+        if "profile" in b and isinstance(b["profile"], (int, str)) and not isinstance(b["profile"], bool):
+            st["profile"] = b["profile"]
+        _meta_set(c, "water", json.dumps(st))
+        return jsonify(_water_settings(c))
+
+
+def _calc_sources(c, ids) -> list[dict]:
+    rows = {r["id"]: r for r in c.execute(f"SELECT * FROM water_sources WHERE {LIVE}")}
+    out = []
+    for i in ids if isinstance(ids, list) else []:
+        try:
+            i = int(i)
+        except (TypeError, ValueError):
+            continue
+        if i in rows and i not in [s["id"] for s in out]:
+            out.append(_wsource(rows[i]))
+    return out
+
+
+def _amounts(b, sources):
+    """litres per source (in the order of sources) and grams per salt key from a request."""
+    lit = b.get("litres") if isinstance(b.get("litres"), dict) else {}
+    litres = [B.num(lit.get(str(s["id"]))) or 0.0 for s in sources]
+    gr = b.get("grams") if isinstance(b.get("grams"), dict) else {}
+    grams = {k: B.num(gr.get(k)) for k in W.SALTS if B.num(gr.get(k))}
+    return [max(0.0, x) for x in litres], {k: g for k, g in grams.items() if g > 0}
+
+
+@bp.route("/api/water/calc", methods=["POST"])
+def water_calc():
+    """{sources: [ids], salts: [keys], profile: {limits}, volume_l} -> {best, cheapest, same};
+    with manual: {litres: {id: L}, grams: {key: g}} -> {manual}: that blend evaluated."""
+    b = _body()
+    with _conn() as c:
+        sources, prices = _calc_sources(c, b.get("sources")), _salt_prices(c)
+    if not sources:
+        return _err("select at least one water source")
+    prof = W.clean_profile(b.get("profile"))
+    if isinstance(b.get("manual"), dict):
+        litres, grams = _amounts(b["manual"], sources)
+        if not sum(litres):
+            return _err("no water in the blend")
+        return jsonify({"manual": W.mix(sources, litres, grams, prof, prices)})
+    vol = B.num(b.get("volume_l"))
+    if not vol:
+        return _err("volume missing")
+    salts = [k for k in (b.get("salts") or []) if k in W.SALTS]
+    try:
+        sug = W.suggest(sources, salts, prof, prices)
+    except Exception as e:                       # the LP must not take the page down
+        return _err(f"no solution: {e}")
+    out = {}
+    for k, (shares, doses) in sug.items():
+        litres, grams = W.realize(shares, doses, vol)
+        out[k] = W.mix(sources, litres, grams, prof, prices)
+    out["same"] = (out["best"]["litres"] == out["cheapest"]["litres"]
+                   and out["best"]["grams"] == out["cheapest"]["grams"])
+    out["sources"] = [s["id"] for s in sources]
+    return jsonify(out)
+
+
+@bp.route("/api/water/apply", methods=["POST"])
+def water_apply():
+    """{template_id | batch_id, sources: [ids], litres: {id: L}, grams: {key: g},
+    profile: {ref, name}} -> the template / batch with the blend in its plan."""
+    b = _body()
+    with _conn() as c:
+        sources = _calc_sources(c, b.get("sources"))
+        litres, grams = _amounts(b, sources)
+        if not sum(litres):
+            return _err("no water in the blend")
+        prof = b.get("profile") if isinstance(b.get("profile"), dict) else {}
+        if b.get("template_id") is not None:
+            table, row = "templates", c.execute(f"SELECT * FROM templates WHERE id=? AND {LIVE}",
+                                                (b["template_id"],)).fetchone()
+        else:
+            table, row = "batches", _get_batch(c, b.get("batch_id"))
+        if not row:
+            return _err("no such template or batch", 404)
+        if table == "batches" and row["status"] != "planned":
+            return _err("the plan of a started batch is frozen", 409)
+        plan = W.apply_to_plan(P.normalize(json.loads(row["plan"])), sources, litres, grams,
+                               prof.get("ref"), str(prof.get("name") or ""))
+        _update(c, table, row["id"], plan=json.dumps(P.normalize(plan)))
+        row = c.execute(f"SELECT * FROM {table} WHERE id=?", (row["id"],)).fetchone()
+        return jsonify(_template(row) if table == "templates" else _batch(row))

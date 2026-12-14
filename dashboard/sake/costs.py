@@ -77,17 +77,21 @@ def price_unit(unit: str) -> str:
 
 def summary(prices: dict, rice_g: float, water_ml: float, extras: list[dict],
             dilution_l: float | None = None, genshu_l: float | None = None,
-            final_l: float | None = None) -> dict:
+            final_l: float | None = None, water_price: float | None = None) -> dict:
     """Cost lines, total and price per litre.
 
     extras: [{name, amount, unit}] (summed by name here); dilution_l: water
-    added (or to add) after pressing, counted for the diluted sake only.
+    added (or to add) after pressing, counted for the diluted sake only;
+    water_price: price per L of the planned water blend (water calculator),
+    else the price list's water.
     """
     p = prices
+    blend = water_price is not None
     lines = [{"name": "Rice (dry)", "amount": rice_g, "unit": "g", "price": p["rice_kg"], "price_unit": "kg",
               "key": "rice_kg"},
-             {"name": "Water", "amount": water_ml, "unit": "ml", "price": p["water_l"], "price_unit": "L",
-              "key": "water_l"}]
+             {"name": "Water (planned blend)" if blend else "Water", "amount": water_ml, "unit": "ml",
+              "price": water_price if blend else p["water_l"], "price_unit": "L",
+              "key": "water_blend" if blend else "water_l"}]
     summed = {}
     for x in extras:
         if x.get("amount") is None:

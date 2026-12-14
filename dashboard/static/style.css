@@ -398,3 +398,21 @@ canvas.zoomable { cursor:crosshair; }
 .legend label.lgt input { margin:0; cursor:pointer; }
 .legend label.lgt.off { opacity:.45; }
 .legend label.lgt:hover { color:var(--fg); }
+
+/* water calculator (water.js) */
+table.wtable td, table.wtable th { vertical-align:top; }
+table.wtable td.out { text-align:right; }
+table.wtable td.out .sub { font-size:.72rem; color:var(--dim); }
+table.wtable td input { width:70px; }
+table.wtable tr.wsec td { color:var(--dim); font-size:.72rem; text-transform:uppercase; letter-spacing:.04em;
+  text-align:left; padding-top:.8rem; }
+table.wtable tr.wsum td { border-top:1px solid var(--line); }
+td.lim { color:var(--dim); font-size:.75rem; text-align:left; white-space:normal; max-width:260px; }
+td.wnote { color:var(--dim); font-size:.75rem; text-align:left; white-space:normal; max-width:320px; }
+.dim { color:var(--dim); font-weight:400; }
+td.wst-ok b { color:var(--rh); }
+td.wst-tol { color:var(--heat) !important; }
+td.wst-bad { color:#ff8a80 !important; font-weight:600; }
+td.wst-unknown { color:var(--dim) !important; }
+table.wlim td input:disabled, table.wlim td select:disabled { opacity:.45; }
+.mgroup .sub a, p.hint a { color:var(--accent); }

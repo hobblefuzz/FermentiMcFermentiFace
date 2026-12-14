@@ -115,6 +115,13 @@ def sheets(batch: dict, an: dict | None, lots: list[dict], sched: dict, koji: li
     for a in am.get("additions", []):
         pl.append([a["name"], _r(a.get("amount"), 2), a.get("unit"), a.get("stage")])
     pl.append(["Dry yeast", _r((am.get("yeast") or {}).get("dry_g"), 2), "g", plan["yeast"]["stage"]])
+    w = plan.get("water")
+    if w:
+        total_l = (am.get("water_ml") or 0) / 1000
+        pl += [[], ["Brewing water", "Share [%]", "Amount [L]", "Price [per L]"]]
+        for x in w["sources"]:
+            pl.append([x["name"], _r(100 * x["share"], 1), _r(x["share"] * total_l, 2), x["price_l"]])
+        pl.append(["Target profile", w["profile"]["name"]])
     out.append(("Plan", pl))
     out.append(("Schedule", schedule_rows(sched)))
 

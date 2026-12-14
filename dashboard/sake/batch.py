@@ -372,7 +372,8 @@ def production(batch: dict, events: list[dict], prices=None, lots_=None, adds=No
     else:
         vol, dil, basis = y["expected"]["volume_l"], y["expected"]["water_l"] or 0.0, "expected"
     prices_ = batch_prices(batch, prices)
-    costs = C.summary(prices_, t["rice_bought_g"], t["water_ml"], t["extras"], dil, vol, vol + dil)
+    blend = (batch["plan"].get("water") or {}).get("price_l")
+    costs = C.summary(prices_, t["rice_bought_g"], t["water_ml"], t["extras"], dil, vol, vol + dil, blend)
     costs.update(volume_basis=basis, genshu_l=vol, final_l=vol + dil, dilution_l=dil,
                  rice_lots=t["rice_lots"], amounts_source=t["source"], prices=prices_,
                  prices_own=bool(clean_settings(batch.get("settings"))["prices"]))
