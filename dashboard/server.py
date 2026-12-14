@@ -17,6 +17,7 @@ Endpoints:
   /api/backup                download, USB stick, restore (see backup.py)
   /api/auth                  tokens, optional password (see auth.py)
   /api/openapi.json, /api/docs   description of all endpoints (openapi.py)
+  /mcp                       MCP for Claude (mcp_server.py)
   GET  /                     live status page
 """
 
@@ -35,6 +36,7 @@ from flask import Flask, request, jsonify, render_template, Response
 from curve import Profile
 import auth
 import backup
+import mcp_server
 import openapi
 import brewing
 
@@ -62,6 +64,7 @@ brewing.init(DATA, temps=lambda dev, t0, t1: _tracker_temps(dev, t0, t1),
 app.register_blueprint(brewing.bp)
 app.register_blueprint(backup.bp)
 app.register_blueprint(openapi.bp)
+app.register_blueprint(mcp_server.bp)
 
 profile = Profile()
 profile.load(PROFILE_FILE)

@@ -13,32 +13,45 @@
   };
   let S = null, T = [], fresh = null;                 // fresh: a token just created (shown once)
 
-  const HELP = "Tokens let other programs use the dashboard: Home Assistant, Grafana, scripts, and Claude through the "
-    + "MCP server. Read tokens may only read; write tokens may also enter measurements, notes and the like. A token "
+  const HELP = "Tokens let other programs use the dashboard: Home Assistant, Grafana, scripts, and Claude (MCP). "
+    + "Read tokens may only read; write tokens may also enter measurements, notes and the like. A token "
     + "is shown once when it is created; delete it to revoke it. Protect the dashboard: then every request needs a "
     + "token or, in the browser, the password. The ESP32 and the tracker nodes keep working without one.";
 
-  function snippets(tok) {
-    const url = location.origin, script = "/path/to/fermenter_mcp.py";
-    const desktop = JSON.stringify({ mcpServers: { fermenter: { command: "python3", args: [script],
-      env: { FERMENTER_URL: url, FERMENTER_TOKEN: tok } } } }, null, 2);
+  const MCPB = "/api/mcp/fermentimcfermentiface.mcpb";
+  const codeLine = tok => `claude mcp add --scope user --transport http fermenter ${location.origin}/mcp `
+    + `--header "Authorization: Bearer ${tok}"`;
+
+  function tokenBox(tok) {
     return `<div class="tokbox">
-      <p><b>Token "${esc(fresh.name)}" (${fresh.scope})</b> – copy it now, it is not shown again:</p>
+      <p><b>Token "${esc(fresh.name)}" (${fresh.scope === "write" ? "read + write" : "read"})</b> – copy it now, it is not shown again:</p>
       <div class="tokrow"><code id="acTok">${esc(tok)}</code><button id="acCopy">Copy</button></div>
-      <details><summary>Use it with Claude (MCP)</summary>
-        <p class="hint">1. Save <a href="/api/mcp/fermenter_mcp.py" download>fermenter_mcp.py</a> on the computer Claude runs on
-          (Python 3.9 or newer, nothing else needed) and put its path in place of <code>${script}</code>.</p>
-        <p class="hint">2. Claude Code:</p>
-        <pre>claude mcp add fermenter -e FERMENTER_URL=${esc(url)} -e FERMENTER_TOKEN=${esc(tok)} -- python3 ${script}</pre>
-        <p class="hint">Claude Desktop: Settings → Developer → Edit Config, in <code>claude_desktop_config.json</code>:</p>
-        <pre>${esc(desktop)}</pre>
-      </details>
-      <details><summary>Use it with curl / other programs</summary>
-        <pre>curl -H "Authorization: Bearer ${esc(tok)}" ${esc(url)}/api/batches</pre>
-        <p class="hint">All endpoints: <a href="/api/docs" target="_blank">API description</a>.</p>
-      </details>
+      <p class="hint">Claude Desktop: install the extension below and paste this token in its dialog.
+        Claude Code: run this line in a terminal:</p>
+      <pre>${esc(codeLine(tok))}</pre>
       <div class="btns"><button id="acDone">Done, hide the token</button></div>
     </div>`;
+  }
+
+  function claudeBox() {
+    return `<h3 class="subhead">Connect Claude</h3>
+      <div class="mgroups">
+        <div class="mgroup"><h3>Claude Desktop (Mac, Windows)</h3>
+          <ol class="steps">
+            <li>Create a token above: <i>read</i>, or <i>read + write</i> to let Claude log measurements and notes.</li>
+            <li>Download the extension and open the file: Claude shows an install dialog.</li>
+            <li>Paste the token there, install. Nothing else to set up.</li>
+          </ol>
+          <div class="btns"><a class="btnlink" href="${MCPB}" download>⬇ Claude Desktop extension</a></div>
+          <div class="sub">The dashboard address <code>${esc(location.origin)}</code> is filled in; it can be changed in the dialog.</div>
+        </div>
+        <div class="mgroup"><h3>Claude Code</h3>
+          <p class="hint">One line in a terminal (with your token):</p>
+          <pre>${esc(codeLine("fmc_…"))}</pre>
+          <div class="sub">Other MCP clients: <code>${esc(location.origin)}/mcp</code> (Streamable HTTP),
+            header <code>Authorization: Bearer fmc_…</code>.</div>
+        </div>
+      </div>`;
   }
 
   function render() {
@@ -62,7 +75,7 @@
         </div>
       </div>
       <h3 class="subhead">API tokens</h3>
-      ${fresh ? snippets(fresh.token) : ""}
+      ${fresh ? tokenBox(fresh.token) : ""}
       ${T.length ? `<div class="tablewrap"><table class="list">
         <thead><tr><th>Name</th><th>Scope</th><th>Token</th><th>Created</th><th>Last used</th><th></th></tr></thead>
         <tbody>${T.map(t => `<tr><td class="nm">${esc(t.name)}</td><td>${t.scope}</td><td><code>${esc(t.prefix)}…</code></td>
@@ -72,6 +85,7 @@
       <div class="proflib"><input id="acName" class="txt" placeholder="Name, e.g. Claude or Home Assistant">
         <select id="acScope"><option value="read">read</option><option value="write">read + write</option></select>
         <button id="acNewTok">+ New token</button></div>
+      ${claudeBox()}
     </section>`;
     wire();
   }

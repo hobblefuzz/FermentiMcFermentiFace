@@ -1,46 +1,49 @@
-#!/usr/bin/env python3
-"""MCP server for the FermentiMcFermentiFace dashboard.
+"""MCP endpoint of the dashboard: /mcp (Streamable HTTP, JSON replies).
 
-Lets an MCP client (Claude Desktop, Claude Code, ...) read the sake batches,
-the fermenter and the trackers, and - with a write token - log measurements,
-notes, additions and finished tasks.  Runs on the computer the client runs
-on and talks to the dashboard over HTTP.  Python 3.9+, standard library only.
+Lets Claude read the sake batches, the fermenter and the trackers and - with
+a read + write token - log measurements, notes, additions and finished tasks.
 
-  FERMENTER_URL     dashboard address, e.g. http://<host>:8080
-  FERMENTER_TOKEN   API token (dashboard: System -> API & access); a read
-                    token offers the reading tools only
-  FERMENTER_READONLY=1  reading tools only, whatever the token may do
+  Claude Code     claude mcp add --scope user --transport http fermenter \
+                    http://<host>:8080/mcp --header "Authorization: Bearer fmc_..."
+  Claude Desktop  the extension from /api/mcp/fermentimcfermentiface.mcpb (System ->
+                  API & access): a small Node program (mcpb/index.js) that passes
+                  the messages between Claude and this endpoint
 
-Claude Code:
-  claude mcp add fermenter -e FERMENTER_URL=http://<host>:8080 \\
-      -e FERMENTER_TOKEN=fmc_... -- python3 /path/to/fermenter_mcp.py
-
-Transport: MCP over stdio (JSON-RPC 2.0, one message per line).
+The tools call the dashboard's own REST endpoints (Flask test client) with
+the caller's token, so the token's scope and the "token:<name>" in the
+change log apply exactly as for any other API call.  The write tools are
+offered to write tokens only.  Requests from a foreign web page (Origin
+header of another host) are refused.
 """
 
 from __future__ import annotations
 
 import datetime
+import io
 import json
 import os
-import sys
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
+import zipfile
+
+from flask import Blueprint, Response, current_app, g, jsonify, request
+
+bp = Blueprint("mcp", __name__)
 
 NAME, TITLE, VERSION = "fermentimcfermentiface", "FermentiMcFermentiFace", "1.0"
 PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")       # newest first
-URL = os.environ.get("FERMENTER_URL", "http://localhost:8080").rstrip("/")
-TOKEN = os.environ.get("FERMENTER_TOKEN", "").strip()
-READONLY = os.environ.get("FERMENTER_READONLY", "") not in ("", "0", "false", "no")
 DAY = 86400
+HERE = os.path.dirname(os.path.abspath(__file__))
+MCPB_DIR = os.path.join(HERE, "mcpb")
+MCPB_FILE = "fermentimcfermentiface.mcpb"
+MCPB_VERSION = "1.0.0"                   # the extension (bridge); the tools live here
+REPO = "https://github.com/hobblefuzz/FermentiMcFermentiFace"
 
 INSTRUCTIONS = """Sake brewing dashboard (FermentiMcFermentiFace): koji fermenter, moromi temperature trackers,
 recipes and batches. A batch starts with the Moto (day 0); the rice, koji and water go in at stages
 (Hatsuzoe, Nakazoe, Tomezoe; Odori = a pause); moromi day 1 is the Tomezoe. Measurements: Brix and the
 specific gravity give Baume (falls as the sugar ferments), SMV (nihonshu-do, about -10 x Baume) and ABV.
-The forecast says when Baume reaches the target. Times are local times of this computer
+The forecast says when Baume reaches the target. Times are local times of the dashboard
 (YYYY-MM-DD HH:MM). Without a batch argument the tools use the only running batch."""
 
 
@@ -48,29 +51,21 @@ class ToolError(Exception):
     pass
 
 
-# ------------------------------------------------------------------ HTTP
-def api(method: str, path: str, body=None, timeout: float = 30):
+def api(method: str, path: str, body=None):
+    """A call to the dashboard's own API with the caller's credentials."""
     headers = {"Accept": "application/json"}
-    data = None
-    if TOKEN:
-        headers["Authorization"] = "Bearer " + TOKEN
-    if body is not None:
-        data = json.dumps(body).encode()
-        headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(URL + path, data=data, method=method, headers=headers)
+    for h in ("Authorization", "Cookie"):
+        if request.headers.get(h):
+            headers[h] = request.headers[h]
+    resp = current_app.test_client(use_cookies=False).open(path, method=method, headers=headers, json=body)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read().decode() or "null")
-    except urllib.error.HTTPError as e:
-        try:
-            msg = json.loads(e.read().decode()).get("error")
-        except Exception:                              # noqa: BLE001
-            msg = None
-        if e.code == 401:
-            msg = (msg or "unauthorised") + " - check FERMENTER_TOKEN"
-        raise ToolError(f"dashboard: {msg or e.reason} (HTTP {e.code})")
-    except (urllib.error.URLError, OSError) as e:
-        raise ToolError(f"dashboard not reachable at {URL}: {getattr(e, 'reason', e)}")
+        data = resp.get_json(silent=True)
+    finally:
+        resp.close()
+    if resp.status_code >= 400:
+        msg = data.get("error") if isinstance(data, dict) else None
+        raise ToolError(f"dashboard: {msg or resp.status} (HTTP {resp.status_code})")
+    return data
 
 
 # ------------------------------------------------------------------ helpers
@@ -494,98 +489,131 @@ TOOLS = [
 BY_NAME = {t["name"]: t for t in TOOLS}
 
 
-def may_write():
-    """Writing tools only with a write token (and not FERMENTER_READONLY);
-    None: the dashboard did not answer, ask again next time."""
-    if READONLY or not TOKEN:
-        return False
+def may_write() -> bool:
+    """The write tools: only for a request with a read + write token."""
+    return g.get("via") == "token" and g.get("scope") == "write"
+
+
+def tools():
+    w = may_write()
+    return [t for t in TOOLS if w or not t["write"]]
+
+
+# ------------------------------------------------------------------ JSON-RPC
+def ok(mid, result):
+    return {"jsonrpc": "2.0", "id": mid, "result": result}
+
+
+def error(mid, code, message):
+    return {"jsonrpc": "2.0", "id": mid, "error": {"code": code, "message": message}}
+
+
+def call(t, args):
     try:
-        w = api("GET", "/api/auth/whoami", timeout=10)
-    except ToolError:
+        res = t["fn"](args if isinstance(args, dict) else {})
+        return {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False)}], "isError": False}
+    except ToolError as e:
+        return {"content": [{"type": "text", "text": str(e)}], "isError": True}
+
+
+def handle(msg):
+    """One JSON-RPC message -> the reply, None for notifications and responses."""
+    if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or "method" not in msg:
+        if isinstance(msg, dict) and "id" in msg and "method" not in msg:
+            return None                                # a response to us: none expected
+        return error(msg.get("id") if isinstance(msg, dict) else None, -32600, "invalid request")
+    if "id" not in msg:                                # notification
         return None
-    return w.get("via") == "token" and w.get("scope") == "write"
+    mid, method, params = msg["id"], msg["method"], msg.get("params") or {}
+    try:
+        if method == "initialize":
+            want = params.get("protocolVersion")
+            return ok(mid, {"protocolVersion": want if want in PROTOCOLS else PROTOCOLS[0],
+                            "capabilities": {"tools": {"listChanged": False}},
+                            "serverInfo": {"name": NAME, "title": TITLE, "version": VERSION},
+                            "instructions": INSTRUCTIONS})
+        if method == "ping":
+            return ok(mid, {})
+        if method == "tools/list":
+            return ok(mid, {"tools": [{k: t[k] for k in ("name", "title", "description", "inputSchema",
+                                                         "annotations")} for t in tools()]})
+        if method == "tools/call":
+            name = params.get("name")
+            t = BY_NAME.get(name)
+            if not t:
+                return error(mid, -32602, f"unknown tool: {name}")
+            if t not in tools():
+                return error(mid, -32602, f"{name} needs a read + write token")
+            return ok(mid, call(t, params.get("arguments") or {}))
+        return error(mid, -32601, f"method not found: {method}")
+    except Exception as e:                             # noqa: BLE001 - one broken call must not end the session
+        return error(mid, -32603, f"internal error: {e}")
 
 
-# ------------------------------------------------------------------ MCP over stdio
-class Server:
-    def __init__(self):
-        self.write = None                              # decided once the dashboard answers
-
-    def tools(self):
-        if self.write is None:
-            self.write = may_write()
-        return [t for t in TOOLS if self.write or not t["write"]]
-
-    def handle(self, msg):
-        if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or "method" not in msg:
-            if isinstance(msg, dict) and "id" in msg and "method" not in msg:
-                return None                            # a response to us: none expected
-            return self.error(msg.get("id") if isinstance(msg, dict) else None, -32600, "invalid request")
-        mid, method, params = msg.get("id"), msg["method"], msg.get("params") or {}
-        if "id" not in msg:                            # notification
-            return None
-        try:
-            if method == "initialize":
-                want = params.get("protocolVersion")
-                return self.ok(mid, {"protocolVersion": want if want in PROTOCOLS else PROTOCOLS[0],
-                                     "capabilities": {"tools": {"listChanged": False}},
-                                     "serverInfo": {"name": NAME, "title": TITLE, "version": VERSION},
-                                     "instructions": INSTRUCTIONS})
-            if method == "ping":
-                return self.ok(mid, {})
-            if method == "tools/list":
-                return self.ok(mid, {"tools": [{k: t[k] for k in ("name", "title", "description", "inputSchema",
-                                                                  "annotations")} for t in self.tools()]})
-            if method == "tools/call":
-                name = params.get("name")
-                t = BY_NAME.get(name)
-                if not t or t not in self.tools():
-                    return self.error(mid, -32602, f"unknown tool: {name}")
-                return self.ok(mid, self.call(t, params.get("arguments") or {}))
-            return self.error(mid, -32601, f"method not found: {method}")
-        except Exception as e:                         # noqa: BLE001 - never kill the server
-            return self.error(mid, -32603, f"internal error: {e}")
-
-    @staticmethod
-    def call(t, args):
-        try:
-            res = t["fn"](args)
-            return {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False)}],
-                    "isError": False}
-        except ToolError as e:
-            return {"content": [{"type": "text", "text": str(e)}], "isError": True}
-
-    @staticmethod
-    def ok(mid, result):
-        return {"jsonrpc": "2.0", "id": mid, "result": result}
-
-    @staticmethod
-    def error(mid, code, message):
-        return {"jsonrpc": "2.0", "id": mid, "error": {"code": code, "message": message}}
+@bp.route("/mcp", methods=["POST"])
+def endpoint():
+    """MCP (Streamable HTTP, JSON replies) for Claude Code and the Claude Desktop extension."""
+    origin = request.headers.get("Origin")
+    if origin and urllib.parse.urlsplit(origin).netloc != request.host:
+        return jsonify({"error": "requests from other web pages are not allowed"}), 403
+    msg = request.get_json(silent=True)
+    if msg is None:
+        return jsonify(error(None, -32700, "parse error")), 400
+    if isinstance(msg, list):                          # a batch (protocol 2025-03-26)
+        out = [x for x in (handle(m) for m in msg) if x is not None]
+        return jsonify(out) if out else Response(status=202)
+    reply = handle(msg)
+    return jsonify(reply) if reply is not None else Response(status=202)
 
 
-def main():
-    srv = Server()
-    out = sys.stdout
-    for raw in sys.stdin.buffer:
-        line = raw.decode("utf-8", "replace").strip()
-        if not line:
-            continue
-        try:
-            msg = json.loads(line)
-        except ValueError:
-            reply = srv.error(None, -32700, "parse error")
-        else:
-            if isinstance(msg, list):                  # a batch (older protocol versions)
-                reply = [x for x in (srv.handle(m) for m in msg) if x is not None] or None
-            else:
-                reply = srv.handle(msg)
-        if reply is not None:
-            out.write(json.dumps(reply, ensure_ascii=False) + "\n")
-            out.flush()
+# ------------------------------------------------------------------ Claude Desktop extension
+def manifest(url: str) -> dict:
+    """manifest.json of the extension (MCPB 0.3); url: this dashboard, as default."""
+    return {
+        "manifest_version": "0.3",
+        "name": NAME,
+        "display_name": TITLE,
+        "version": MCPB_VERSION,
+        "description": "Sake batches, koji fermenter and moromi trackers of your FermentiMcFermentiFace dashboard.",
+        "long_description": "Claude reads the batches (status, forecast, measurements, plan, schedule, costs), the "
+                            "koji fermenter, the moromi trackers and the water calculator. With a read + write "
+                            "token it can also log measurements, notes, additions and finished tasks. Talks to "
+                            "the dashboard in your network.",
+        "author": {"name": TITLE, "url": REPO},
+        "repository": {"type": "git", "url": REPO},
+        "homepage": REPO,
+        "icon": "icon.png",
+        "server": {"type": "node", "entry_point": "server/index.js",
+                   "mcp_config": {"command": "node", "args": ["${__dirname}/server/index.js"],
+                                  "env": {"FERMENTER_URL": "${user_config.url}",
+                                          "FERMENTER_TOKEN": "${user_config.token}"}}},
+        "tools": [{"name": t["name"], "description": t["description"]} for t in TOOLS],
+        "keywords": ["sake", "koji", "fermentation", "brewing"],
+        "license": "MIT",
+        "compatibility": {"platforms": ["darwin", "win32"], "runtimes": {"node": ">=16.0.0"}},
+        "user_config": {
+            "url": {"type": "string", "title": "Dashboard address",
+                    "description": "Address of the FermentiMcFermentiFace dashboard in your network",
+                    "default": url, "required": True},
+            "token": {"type": "string", "title": "API token",
+                      "description": "Dashboard: System, API & access, + New token (starts with fmc_). "
+                                     "read + write lets Claude also log measurements and notes.",
+                      "sensitive": True, "required": True},
+        },
+    }
 
 
-if __name__ == "__main__":
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8")
-    main()
+def bundle(url: str) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("manifest.json", json.dumps(manifest(url), indent=2, ensure_ascii=False) + "\n")
+        z.write(os.path.join(MCPB_DIR, "index.js"), "server/index.js")
+        z.write(os.path.join(MCPB_DIR, "icon.png"), "icon.png")
+    return buf.getvalue()
+
+
+@bp.route("/api/mcp/" + MCPB_FILE)
+def extension():
+    """The Claude Desktop extension, with this dashboard's address filled in."""
+    return Response(bundle(request.host_url.rstrip("/")), mimetype="application/zip",
+                    headers={"Content-Disposition": f"attachment; filename={MCPB_FILE}"})

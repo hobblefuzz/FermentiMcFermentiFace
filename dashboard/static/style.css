@@ -461,7 +461,7 @@ table.wlim td input:disabled, table.wlim td select:disabled { opacity:.45; }
 .tokbox details { margin-top:.6rem; }
 .tokbox summary { cursor:pointer; color:var(--accent); font-size:.88rem; }
 .tokbox pre, #accessCard pre { background:#0c0f13; border:1px solid var(--line); border-radius:6px; padding:.5rem .6rem;
-  font-size:.78rem; overflow-x:auto; white-space:pre; }
+  font-size:.78rem; overflow-x:auto; white-space:pre-wrap; word-break:break-all; }
 #accessCard .mgroup input.txt { width:100%; box-sizing:border-box; }
 
 /* API description (/api/docs) */
@@ -472,3 +472,5 @@ table.wlim td input:disabled, table.wlim td select:disabled { opacity:.45; }
 .apitable td:last-child { white-space:nowrap; color:var(--dim); }
 .apitable tr.sec td { color:var(--accent); font-weight:600; padding-top:1rem; text-transform:uppercase; font-size:.78rem;
   letter-spacing:.05em; border-bottom:1px solid var(--accent); }
+#accessCard ol.steps { margin:.2rem 0 .4rem; padding-left:1.2rem; font-size:.88rem; line-height:1.45; }
+#accessCard ol.steps li { margin-bottom:.15rem; }

@@ -1,18 +1,23 @@
-"""Tests for auth.py (tokens, password, protection), openapi.py and the MCP
-server mcp/fermenter_mcp.py (run as a subprocess against a test dashboard)."""
+"""Tests for auth.py (tokens, password, protection), openapi.py, the MCP
+endpoint (mcp_server.py) and the Claude Desktop extension (mcpb/index.js,
+run with Node against a test dashboard when Node is installed)."""
 
+import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
-MCP = os.path.join(HERE, "..", "..", "mcp", "fermenter_mcp.py")
+BRIDGE = os.path.join(HERE, "..", "mcpb", "index.js")
+NODE = shutil.which("node")
 
 try:
     import flask
@@ -26,6 +31,7 @@ def make_app(data_dir):
     import auth
     import backup
     import brewing
+    import mcp_server
     import openapi
     brewing.init(data_dir)
     backup.init(data_dir, schema=lambda: brewing.SCHEMA_VERSION)
@@ -34,6 +40,7 @@ def make_app(data_dir):
     app.register_blueprint(brewing.bp)
     app.register_blueprint(backup.bp)
     app.register_blueprint(openapi.bp)
+    app.register_blueprint(mcp_server.bp)
     app.add_url_rule("/", "index", lambda: "dashboard")
     app.add_url_rule("/api/poll", "poll", lambda: flask.jsonify({"ok": True}), methods=["POST"])
     app.add_url_rule("/api/track", "track", lambda: flask.jsonify({"ok": True}), methods=["POST"])
@@ -210,14 +217,169 @@ class OpenApi(Base):
         self.assertTrue(all(op["summary"] for ops in p.values() for op in ops.values()))
         d = self.c.get("/api/docs").get_data(as_text=True)
         self.assertIn("/api/batches/{bid}/events", d)
-        r = self.c.get("/api/mcp/fermenter_mcp.py")
+        self.assertEqual(p["/mcp"]["post"]["x-token-scope"], "read")
+        self.assertEqual(p["/mcp"]["post"]["tags"], ["API"])
+
+    def test_extension(self):
+        r = self.c.get("/api/mcp/fermentimcfermentiface.mcpb")
         self.assertEqual(r.status_code, 200)
-        self.assertIn(b"FERMENTER_TOKEN", r.get_data())
-        r.close()
+        self.assertIn("fermentimcfermentiface.mcpb", r.headers["Content-Disposition"])
+        z = zipfile.ZipFile(io.BytesIO(r.get_data()))
+        self.assertEqual(sorted(z.namelist()), ["icon.png", "manifest.json", "server/index.js"])
+        m = json.loads(z.read("manifest.json"))
+        # MCPB 0.3: these keys only (the schema allows no others)
+        allowed = {"manifest_version", "name", "display_name", "version", "description", "long_description",
+                   "author", "repository", "homepage", "icon", "server", "tools", "keywords", "license",
+                   "compatibility", "user_config"}
+        self.assertLessEqual(set(m), allowed)
+        self.assertEqual(m["manifest_version"], "0.3")
+        self.assertEqual(m["server"]["type"], "node")
+        self.assertEqual(m["server"]["mcp_config"]["args"], ["${__dirname}/server/index.js"])
+        self.assertEqual(m["user_config"]["url"]["default"], "http://localhost")
+        self.assertTrue(m["user_config"]["token"]["sensitive"])
+        self.assertTrue(all(set(t) <= {"name", "description"} for t in m["tools"]))
+        self.assertIn("add_measurement", [t["name"] for t in m["tools"]])
+        self.assertTrue(all(set(u) <= {"type", "title", "description", "required", "default", "sensitive"}
+                            for u in m["user_config"].values()))
+        self.assertEqual(z.read("icon.png")[:8], b"\x89PNG\r\n\x1a\n")
 
 
 class Mcp(Base):
-    """The MCP server as Claude would run it: a subprocess on stdio."""
+    """The MCP endpoint, as Claude Code uses it (HTTP)."""
+
+    def setUp(self):
+        super().setUp()
+        # a running batch with a measurement, and a planned one
+        tid = self.c.get("/api/templates").get_json()[0]["id"]
+        b = self.c.post("/api/batches", json={"name": "Junmai 1", "template_id": tid}).get_json()
+        self.bid = b["id"]
+        self.c.post(f"/api/batches/{self.bid}/start", json={"ts": time.time() - 12 * 86400})
+        self.c.post(f"/api/batches/{self.bid}/events", json={
+            "kind": "measurement", "ts": time.time() - 86400, "data": {"brix": 18.0, "sg": 1.012}})
+        self.c.post("/api/batches", json={"name": "Next one", "template_id": tid})
+        self.n = 0
+        self.headers = {}
+
+    def rpc(self, method, params=None, status=200):
+        self.n += 1
+        r = self.c.post("/mcp", json={"jsonrpc": "2.0", "id": self.n, "method": method, "params": params or {}},
+                        headers=self.headers)
+        self.assertEqual(r.status_code, status, r.get_data(as_text=True))
+        return r.get_json()
+
+    def connect(self, token=None):
+        self.headers = {"Authorization": "Bearer " + token} if token else {}
+        r = self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                    "clientInfo": {"name": "test", "version": "0"}})
+        self.assertEqual(r["result"]["protocolVersion"], "2025-06-18")
+        r = self.c.post("/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"}, headers=self.headers)
+        self.assertEqual((r.status_code, r.get_data()), (202, b""))
+
+    def call(self, name, **args):
+        res = self.rpc("tools/call", {"name": name, "arguments": args})["result"]
+        text = res["content"][0]["text"]
+        return (json.loads(text) if not res["isError"] else text), res["isError"]
+
+    def tools(self):
+        return [t["name"] for t in self.rpc("tools/list")["result"]["tools"]]
+
+    def test_transport(self):
+        self.connect()
+        self.assertEqual(self.rpc("ping")["result"], {})
+        self.assertEqual(self.rpc("nope")["error"]["code"], -32601)
+        self.assertEqual(self.c.get("/mcp").status_code, 405)                  # no SSE stream
+        r = self.c.post("/mcp", data="{", content_type="application/json")
+        self.assertEqual(r.get_json()["error"]["code"], -32700)
+        r = self.c.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"},
+                        headers={"Origin": "http://evil.example"})
+        self.assertEqual(r.status_code, 403)                                    # DNS rebinding / foreign page
+        r = self.c.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"},
+                        headers={"Origin": "http://localhost"})
+        self.assertEqual(r.status_code, 200)
+        r = self.c.post("/mcp", json=[{"jsonrpc": "2.0", "id": 7, "method": "ping"},
+                                      {"jsonrpc": "2.0", "method": "notifications/x"}])
+        self.assertEqual([x["id"] for x in r.get_json()], [7])
+        self.assertEqual(self.rpc("initialize", {"protocolVersion": "1999-01-01"})["result"]["protocolVersion"],
+                         "2025-06-18")
+        # protected: no token, no MCP
+        self.c.put("/api/auth/password", json={"new": "geheim-123"})
+        self.c.put("/api/auth/settings", json={"protect": True})
+        o = self.app.test_client()
+        self.assertEqual(o.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"}).status_code, 401)
+
+    def test_read_token(self):
+        self.connect(self.token("Claude", "read"))
+        names = self.tools()
+        self.assertIn("batch_status", names)
+        self.assertNotIn("add_measurement", names)
+        r = self.rpc("tools/call", {"name": "add_note", "arguments": {"text": "x"}})
+        self.assertIn("read + write token", r["error"]["message"])
+
+        lst, err = self.call("list_batches")
+        self.assertFalse(err)
+        self.assertEqual({b["name"]: b["status"] for b in lst}, {"Junmai 1": "running", "Next one": "planned"})
+        st, err = self.call("batch_status")                        # the only running batch
+        self.assertFalse(err, st)
+        self.assertEqual((st["name"], st["day"]), ("Junmai 1", 12))
+        self.assertEqual(st["last_measurement"]["brix"], 18.0)
+        self.assertIn("baume", st["last_measurement"])
+        self.assertIn("forecast", st)
+        m, _ = self.call("batch_measurements", batch="junmai")
+        self.assertEqual(len(m["measurements"]), 1)
+        pl, err = self.call("batch_plan", batch=str(self.bid))
+        self.assertFalse(err, pl)
+        self.assertTrue(pl["frozen"])
+        self.assertGreater(len(pl["stages"]), 2)
+        sc, _ = self.call("batch_schedule", batch="Next one")
+        self.assertTrue(sc["tasks"])
+        co, err = self.call("batch_costs")
+        self.assertFalse(err, co)
+        self.assertIn("total", co)
+        fs, err = self.call("fermenter_status")
+        self.assertFalse(err, fs)
+        self.assertEqual(fs["reading"]["core"], 34.2)
+        tr, err = self.call("tracker_status", hours=24)
+        self.assertFalse(err, tr)
+        self.assertEqual((tr["device"], tr["readings"]), ("moromi", 10))
+        wb, err = self.call("water_blend", volume_l=5)
+        self.assertFalse(err, wb)
+        self.assertIn("best_values", wb)
+        msg, err = self.call("batch_status", batch="Daiginjo")
+        self.assertTrue(err)
+        self.assertIn("no single batch", msg)
+
+    def test_write_token(self):
+        self.connect(self.token("Claude", "write"))
+        self.assertIn("add_measurement", self.tools())
+        r, err = self.call("add_measurement", brix=16.5, sg=1.008, temp_c=11.5, note="by MCP")
+        self.assertFalse(err, r)
+        self.assertIn("baume", r["computed"])
+        r, err = self.call("add_note", text="Smells of pear")
+        self.assertFalse(err, r)
+        sched = self.c.get(f"/api/batches/{self.bid}/schedule").get_json()["tasks"]
+        first = next(t for t in sched if not t.get("done_ts"))
+        r, err = self.call("complete_task", task=first["id"])
+        self.assertFalse(err, r)
+        self.assertTrue(r["done"])
+        r, err = self.call("log_addition", stage="Hatsuzoe", water_ml=500, kakemai_g=300, koji_g=150,
+                           time="2026-12-01 09:30")
+        self.assertFalse(err, r)
+        msg, err = self.call("log_addition", stage="Yodanjikomi")
+        self.assertTrue(err)
+        self.assertIn("Stages:", msg)
+        ev = self.c.get(f"/api/batches/{self.bid}/events").get_json()
+        self.assertEqual(sorted(e["kind"] for e in ev), ["addition", "measurement", "measurement", "note", "task"])
+        aud = self.c.get(f"/api/brewing/audit?batch={self.bid}&limit=5").get_json()
+        self.assertEqual(aud[0]["who"], "token:Claude")
+
+    def test_bad_token(self):
+        self.headers = {"Authorization": "Bearer fmc_wrong"}
+        self.rpc("initialize", {"protocolVersion": "2025-06-18"}, status=401)
+
+
+@unittest.skipIf(flask is None or NODE is None, "Flask and Node needed")
+class Extension(Base):
+    """The Claude Desktop extension: Node bridge between stdio and /mcp."""
 
     def setUp(self):
         super().setUp()
@@ -230,137 +392,50 @@ class Mcp(Base):
         self.url = f"http://127.0.0.1:{self.srv.server_port}"
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.procs = []
-        # a running batch with a measurement
-        tid = self.c.get("/api/templates").get_json()[0]["id"]
-        b = self.c.post("/api/batches", json={"name": "Junmai 1", "template_id": tid}).get_json()
-        self.bid = b["id"]
-        self.c.post(f"/api/batches/{self.bid}/start", json={"ts": time.time() - 12 * 86400})
-        self.c.post(f"/api/batches/{self.bid}/events", json={
-            "kind": "measurement", "ts": time.time() - 86400, "data": {"brix": 18.0, "sg": 1.012}})
-        self.c.post("/api/batches", json={"name": "Next one", "template_id": tid})
 
     def tearDown(self):
         for p in self.procs:
             p.stdin.close()
             p.wait(5)
             p.stdout.close()
+            p.stderr.close()
         self.srv.shutdown()
         self.srv.server_close()
         super().tearDown()
 
-    def start(self, token="", **env):
-        p = subprocess.Popen([sys.executable, MCP], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                             env={**os.environ, "FERMENTER_URL": self.url, "FERMENTER_TOKEN": token, **env},
+    def start(self, url, token):
+        p = subprocess.Popen([NODE, BRIDGE], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             env={**os.environ, "FERMENTER_URL": url + "/", "FERMENTER_TOKEN": token},
                              text=True, bufsize=1)
         self.procs.append(p)
-        self.n = 0
-        r = self.rpc(p, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
-                                       "clientInfo": {"name": "test", "version": "0"}})
-        self.assertEqual(r["result"]["protocolVersion"], "2025-06-18")
-        p.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
         return p
 
-    def rpc(self, p, method, params=None):
-        self.n += 1
-        p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.n, "method": method, "params": params or {}}) + "\n")
+    @staticmethod
+    def rpc(p, mid, method, params=None):
+        p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": mid, "method": method, "params": params or {}}) + "\n")
         p.stdin.flush()
         r = json.loads(p.stdout.readline())
-        self.assertEqual(r["id"], self.n)
+        assert r["id"] == mid, r
         return r
 
-    def call(self, p, name, **args):
-        r = self.rpc(p, "tools/call", {"name": name, "arguments": args})
-        res = r["result"]
-        text = res["content"][0]["text"]
-        return (json.loads(text) if not res["isError"] else text), res["isError"]
+    def test_bridge(self):
+        p = self.start(self.url, self.token("Claude", "write"))
+        r = self.rpc(p, 1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}})
+        self.assertEqual(r["result"]["serverInfo"]["name"], "fermentimcfermentiface")
+        p.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
+        names = [t["name"] for t in self.rpc(p, 2, "tools/list")["result"]["tools"]]
+        self.assertIn("add_note", names)
+        r = self.rpc(p, 3, "tools/call", {"name": "list_batches", "arguments": {}})
+        self.assertFalse(r["result"]["isError"])
+        self.assertEqual(json.loads(r["result"]["content"][0]["text"]), [])
 
-    def tools(self, p):
-        return [t["name"] for t in self.rpc(p, "tools/list")["result"]["tools"]]
-
-    def test_read_token(self):
-        p = self.start(self.token("Claude", "read"))
-        names = self.tools(p)
-        self.assertIn("batch_status", names)
-        self.assertNotIn("add_measurement", names)
-        r = self.rpc(p, "tools/call", {"name": "add_note", "arguments": {"text": "x"}})
-        self.assertIn("error", r)
-        self.assertEqual(self.rpc(p, "ping")["result"], {})
-        self.assertEqual(self.rpc(p, "nope")["error"]["code"], -32601)
-
-        lst, err = self.call(p, "list_batches")
-        self.assertFalse(err)
-        self.assertEqual({b["name"]: b["status"] for b in lst}, {"Junmai 1": "running", "Next one": "planned"})
-        st, err = self.call(p, "batch_status")                   # the only running batch
-        self.assertFalse(err, st)
-        self.assertEqual(st["name"], "Junmai 1")
-        self.assertEqual(st["day"], 12)
-        self.assertEqual(st["last_measurement"]["brix"], 18.0)
-        self.assertIn("baume", st["last_measurement"])
-        self.assertIn("forecast", st)
-        self.assertIn("next_tasks", st)
-        m, _ = self.call(p, "batch_measurements", batch="junmai")
-        self.assertEqual(len(m["measurements"]), 1)
-        pl, err = self.call(p, "batch_plan", batch=str(self.bid))
-        self.assertFalse(err, pl)
-        self.assertTrue(pl["frozen"])
-        self.assertGreater(len(pl["stages"]), 2)
-        sc, _ = self.call(p, "batch_schedule", batch="Next one")
-        self.assertTrue(sc["tasks"])
-        co, err = self.call(p, "batch_costs")
-        self.assertFalse(err, co)
-        self.assertIn("total", co)
-        fs, err = self.call(p, "fermenter_status")
-        self.assertFalse(err, fs)
-        self.assertEqual(fs["reading"]["core"], 34.2)
-        tr, err = self.call(p, "tracker_status", hours=24)
-        self.assertFalse(err, tr)
-        self.assertEqual((tr["device"], tr["readings"]), ("moromi", 10))
-        wb, err = self.call(p, "water_blend", volume_l=5)
-        self.assertFalse(err, wb)
-        self.assertIn("best_values", wb)
-        msg, err = self.call(p, "batch_status", batch="Daiginjo")
-        self.assertTrue(err)
-        self.assertIn("no single batch", msg)
-
-    def test_write_token(self):
-        p = self.start(self.token("Claude", "write"))
-        self.assertIn("add_measurement", self.tools(p))
-        r, err = self.call(p, "add_measurement", brix=16.5, sg=1.008, temp_c=11.5, note="by MCP")
-        self.assertFalse(err, r)
-        self.assertIn("baume", r["computed"])
-        r, err = self.call(p, "add_note", text="Smells of pear")
-        self.assertFalse(err, r)
-        sched = self.c.get(f"/api/batches/{self.bid}/schedule").get_json()["tasks"]
-        first = next(t for t in sched if not t.get("done_ts"))
-        r, err = self.call(p, "complete_task", task=first["id"])
-        self.assertFalse(err, r)
-        self.assertTrue(r["done"])
-        r, err = self.call(p, "log_addition", stage="Hatsuzoe", water_ml=500, kakemai_g=300, koji_g=150,
-                           time="2026-12-01 09:30")
-        self.assertFalse(err, r)
-        msg, err = self.call(p, "log_addition", stage="Yodanjikomi")
-        self.assertTrue(err)
-        self.assertIn("Stages:", msg)
-        ev = self.c.get(f"/api/batches/{self.bid}/events").get_json()
-        kinds = sorted(e["kind"] for e in ev)
-        self.assertEqual(kinds, ["addition", "measurement", "measurement", "note", "task"])
-        aud = self.c.get(f"/api/brewing/audit?batch={self.bid}&limit=5").get_json()
-        self.assertEqual(aud[0]["who"], "token:Claude")
-        # FERMENTER_READONLY offers the reading tools only
-        q = self.start(self.token("Claude 2", "write"), FERMENTER_READONLY="1")
-        self.assertNotIn("add_note", self.tools(q))
-
-    def test_bad_token_and_no_dashboard(self):
-        p = self.start("fmc_wrong")
-        self.assertNotIn("add_note", self.tools(p))
-        msg, err = self.call(p, "list_batches")
-        self.assertTrue(err)
-        self.assertIn("FERMENTER_TOKEN", msg)
-        q = self.start(FERMENTER_URL="http://127.0.0.1:9")
-        msg, err = self.call(q, "list_batches")
-        self.assertTrue(err)
-        self.assertIn("not reachable", msg)
-
+    def test_bridge_errors(self):
+        p = self.start(self.url, "fmc_wrong")
+        r = self.rpc(p, 1, "initialize", {"protocolVersion": "2025-06-18"})
+        self.assertIn("check the API token", r["error"]["message"])
+        q = self.start("http://127.0.0.1:9", "fmc_x")
+        r = self.rpc(q, 1, "initialize", {"protocolVersion": "2025-06-18"})
+        self.assertIn("not reachable", r["error"]["message"])
 
 if __name__ == "__main__":
     unittest.main()

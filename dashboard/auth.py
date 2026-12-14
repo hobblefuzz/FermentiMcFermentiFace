@@ -56,8 +56,9 @@ DEVICE = {("POST", "/api/poll"), ("POST", "/api/track"), ("POST", "/api/track/pi
 PUBLIC = {"/api/auth/login", "/api/auth/status", "/favicon.ico"}
 TOKEN_OK = {"/api/auth/whoami", "/api/auth/status"}      # the only /api/auth paths a token may use
 READ = {"GET", "HEAD", "OPTIONS"}
-# POST endpoints that only compute: allowed for read tokens too
-COMPUTE = {"brewing.calc", "brewing.rice_preview", "brewing.preview", "brewing.water_calc"}
+# POST endpoints allowed for read tokens too: they only compute, or (MCP) check
+# every step on its own as a call to the API with the same token
+COMPUTE = {"brewing.calc", "brewing.rice_preview", "brewing.preview", "brewing.water_calc", "mcp.endpoint"}
 
 DATA = None
 _lock = threading.Lock()

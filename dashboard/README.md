@@ -148,13 +148,42 @@ System → API & access (`auth.py`).
 sudo -u fermenter venv/bin/python auth.py off
 ```
 
-## MCP server (Claude)
+## Claude (MCP)
 
-`mcp/fermenter_mcp.py`: lets Claude Desktop / Claude Code read the batches, fermenter and
-trackers and, with a write token, log measurements, notes, additions and finished tasks.
-Runs on the computer Claude runs on; Python 3.9+, no packages. Set-up and tools:
-[`mcp/README.md`](../mcp/README.md). The API & access card shows the set-up lines with
-a new token filled in.
+Claude reads the batches, fermenter and trackers; with a `read + write` token it can also
+log measurements, notes, additions and finished tasks. The tools run in the dashboard
+(`mcp_server.py`, endpoint `/mcp`). Set-up: System → API & access → *Connect Claude*.
+
+| Client | Set-up |
+|---|---|
+| **Claude Desktop** (Mac, Windows) | create a token → *⬇ Claude Desktop extension* → open the file → paste the token in the install dialog |
+| **Claude Code** | `claude mcp add --scope user --transport http fermenter http://<host>:8080/mcp --header "Authorization: Bearer fmc_…"` |
+| other MCP clients | `http://<host>:8080/mcp`, Streamable HTTP, header `Authorization: Bearer fmc_…` |
+
+- The extension (`.mcpb`) is built by the dashboard with its own address filled in; it holds
+  a small Node program (`mcpb/index.js`, no packages, Node ships with Claude Desktop) that
+  passes the messages to `/mcp`. The token is kept by Claude Desktop
+- Claude.ai in the browser, the mobile apps and custom connectors by URL connect from
+  Anthropic's servers: they need the dashboard on a public HTTPS address
+
+| Tool | |
+|---|---|
+| `list_batches` | all batches: status, start, day |
+| `batch_status` | moromi day, last measurement (Baumé, SMV, ABV), forecast, reference course, logged / open stages, warnings, next tasks |
+| `batch_measurements` | measurements with computed values, notes |
+| `batch_schedule` | tasks with dates |
+| `batch_plan` | stages with kakemai / koji / water, additions, yeast, targets, brewing water; logged vs. plan |
+| `batch_costs` | cost lines, total, price per litre |
+| `fermenter_status` | koji fermenter: temperatures, humidity, heater, fans, profile, setpoints |
+| `tracker_status` | moromi trackers: latest reading, min / max / mean and course over the last hours |
+| `water_blend` | water calculator: best and cheapest blend with the salts on hand |
+| `add_measurement` ✎ | Brix, SG (or pycnometer weights), temperature, acidity, amino acidity → Baumé, SMV, ABV, warnings |
+| `add_note` ✎ | a note in the batch log |
+| `complete_task` ✎ | mark a schedule task done |
+| `log_addition` ✎ | what went in at a stage: water, kakemai, koji, rice lots, extras |
+
+✎ = only with a `read + write` token. Batch: name, part of it or id; none = the only running
+batch. Changes appear in the change log as `token:<name>`.
 
 ## API quick reference
 
@@ -199,7 +228,8 @@ a new token filled in.
 | PUT | `/api/auth/password` · `/api/auth/settings` | `{current, new}` · `{protect}` (browser only) |
 | GET/POST/DELETE | `/api/auth/tokens` · `/api/auth/tokens/<id>` | list · create `{name, scope}` (the token is in the reply only) · revoke (browser only) |
 | GET | `/api/openapi.json` · `/api/docs` | API description (OpenAPI 3.1) · as a page |
-| GET | `/api/mcp/fermenter_mcp.py` | the MCP server file to download |
+| POST | `/mcp` | MCP for Claude (Streamable HTTP, JSON replies); read tokens get the reading tools |
+| GET | `/api/mcp/fermentimcfermentiface.mcpb` | Claude Desktop extension with this dashboard's address |
 | GET | `/api/water` | value list, water sources, profiles (built-in + own), salts with price and stock, settings |
 | POST | `/api/water/sources` · `/api/water/profiles` | create; a profile with `{name, from: key \| id}` copies one |
 | GET/PUT/DELETE | `/api/water/sources/<id>` · `/api/water/profiles/<id>` | edit, delete |

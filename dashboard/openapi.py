@@ -9,7 +9,7 @@ import html
 import os
 import re
 
-from flask import Blueprint, current_app, jsonify, send_from_directory
+from flask import Blueprint, current_app, jsonify
 
 import auth
 
@@ -17,8 +17,6 @@ bp = Blueprint("openapi", __name__)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STYLE = os.path.join(HERE, "static", "style.css")
-MCP_DIR = os.path.join(os.path.dirname(HERE), "mcp")
-MCP_FILE = "fermenter_mcp.py"
 TITLE = "FermentiMcFermentiFace API"
 VERSION = "1"
 
@@ -111,7 +109,9 @@ S = SUMMARY = {
     "auth.token_item": "Delete a token (browser only)",
     "openapi.spec": "This description (OpenAPI 3.1)",
     "openapi.docs": "This description as a page",
-    "openapi.mcp_script": "The MCP server (mcp/fermenter_mcp.py) to save on the computer Claude runs on",
+    "mcp.endpoint": "MCP (Streamable HTTP) for Claude Code and the Claude Desktop extension; "
+                    "write tools with a read + write token only",
+    "mcp.extension": "The Claude Desktop extension (.mcpb) with this dashboard's address filled in",
 }
 TAGS = [("Fermenter", ""), ("Tracker", "track"), ("Batches", "batches"), ("Recipes", ""), ("Water", "water"),
         ("Backup", "backup"), ("Access", "auth"), ("API", "")]
@@ -132,7 +132,7 @@ def _tag(path: str) -> str:
         return "Backup"
     if first == "auth":
         return "Access"
-    if first in ("openapi.json", "docs", "mcp"):
+    if first in ("openapi.json", "docs", "mcp") or path == "/mcp":
         return "API"
     return "Fermenter"
 
@@ -157,7 +157,7 @@ def operations():
     """[(tag, method, openapi path, summary, endpoint, needs token, read token ok)]"""
     out = []
     for r in current_app.url_map.iter_rules():
-        if not r.rule.startswith("/api/"):
+        if not (r.rule.startswith("/api/") or r.rule == "/mcp"):
             continue
         view = current_app.view_functions[r.endpoint]
         path = re.sub(r"<(?:[^:<>]+:)?([^<>]+)>", r"{\1}", r.rule)
@@ -229,7 +229,3 @@ Example: <code>curl -H "Authorization: Bearer fmc_…" http://&lt;host&gt;:8080/
 <div class="tablewrap"><table class="apitable"><thead><tr><th>Method</th><th>Path</th><th>What</th><th>Token</th></tr></thead>
 <tbody>{"".join(rows)}</tbody></table></div></section></body></html>"""
 
-
-@bp.route("/api/mcp/" + MCP_FILE)
-def mcp_script():
-    return send_from_directory(MCP_DIR, MCP_FILE, as_attachment=True, mimetype="text/x-python")
