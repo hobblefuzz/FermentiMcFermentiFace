@@ -93,6 +93,13 @@ class BatchAgainstReference(unittest.TestCase):
         self.assertEqual(ref_["points"][0]["day"], 13)                 # Tomezoe on day 11 = moromi day 1
         self.assertEqual(ref_["points"][0]["baume_sd"], RF.DEFAULT_SD["baume"])
         self.assertEqual(ref_["last"]["mday"], 13)
+        # the analysis charts: the reference's own BMD, molality, dissolution match the measurements
+        # (moromi days rounded to a tenth, Baumé to 0.01 in the reference)
+        for p, row in zip(ref_["points"], a["rows"]):
+            self.assertAlmostEqual(p["bmd"], row["bmd"], delta=0.3)
+            self.assertAlmostEqual(p["bmd_sd"], RF.DEFAULT_SD["baume"] * p["mday"])
+            self.assertAlmostEqual(p["molality"], row["molality"], delta=0.02)
+            self.assertAlmostEqual(p["dissolution"], row["dissolution"], delta=0.005)
         json.dumps(a, allow_nan=False)
 
     def test_fast_warning_only_without_a_reference(self):

@@ -525,9 +525,10 @@
     const p = pts.filter(q => q[xKey] != null && q[key] != null);
     if (!p.length) return [];
     const band = k => p.map(q => [q[xKey], q[key] - k * q[key + "_sd"], q[key] + k * q[key + "_sd"]]);
+    const line = { type: "line", axis, pts: p.map(q => [q[xKey], q[key]]), color: alpha(color, 0.55), dash: [1, 3], width: 1.2 };
+    if (p.some(q => q[key + "_sd"] == null)) return [line];         // no spread (dissolution, molality)
     return [{ type: "area", axis, pts: band(2), color: alpha(color, 0.08) },
-            { type: "area", axis, pts: band(1), color: alpha(color, 0.14) },
-            { type: "line", axis, pts: p.map(q => [q[xKey], q[key]]), color: alpha(color, 0.55), dash: [1, 3], width: 1.2 }];
+            { type: "area", axis, pts: band(1), color: alpha(color, 0.14) }, line];
   }
   const REF_HELP = "A reference course is the Baumé and ABV a batch should have on each moromi day (Tomezoe = day 1), "
     + "with a spread (± SD). Between two points it is a straight line; half a day beyond its first and last point it keeps the end value. "
@@ -1008,7 +1009,8 @@
           <div class="chartgrid">${[["cAB", "A/B line · Baumé over ABV"], ["cBMD", "BMD · Baumé × moromi day"],
             ["cDis", "Dissolution · per kg rice"], ["cMol", "Molality (estimate)"]].map(([id, t]) =>
             `<div><div class="ctitle">${t}</div><div class="chart-wrap"><canvas id="${id}"></canvas><div class="tip" id="${id}T" hidden></div></div></div>`).join("")}
-          </div></section>` : ""}
+          </div>${A.reference ? `<p class="hint">Dotted: the reference course "${esc(A.reference.name)}"; BMD with ±1 / ±2 SD.
+            Dissolution and molality of the reference are computed from its Baumé and ABV, with this batch's rice and water.</p>` : ""}</section>` : ""}
         <div id="yieldBox" data-tab="moromi"></div>
         <div id="costBox" data-tab="costs"></div>`;
       ac = additionsCard($("addBox"), b, A, load);
@@ -1177,6 +1179,11 @@
     // ── A/B line, BMD, dissolution, molality
     function smallCharts() {
       const c = COL(), f = A.forecast, rows = A.rows, out = [];
+      // the reference course (sake/batch.py _ref_derived): x / y of its points count for the ranges
+      const rp = A.reference ? A.reference.points : [];
+      const rx = key => rp.filter(p => p[key] != null).map(p => p.mday);
+      const ry = (key, k = 1) => rp.filter(p => p[key] != null).flatMap(p => p[key + "_sd"] != null
+        ? [p[key] - k * p[key + "_sd"], p[key] + k * p[key + "_sd"]] : [p[key]]);
       const small = (id, pts, ycfg, extra = {}) => {
         const xs = pts.map(p => p[0]).concat(extra.xs || []), ys = pts.map(p => p[1]).concat(extra.ys || []);
         const xr = miniChart.range(xs, 0.08, extra.xmin || 2), yr = miniChart.range(ys, 0.1, extra.ymin || 0.2);
@@ -1191,20 +1198,27 @@
       };
       const ab = rows.filter(r => r.abv != null && r.baume != null).map(r => [r.abv, r.baume, { hollow: r.excluded }, r]);
       const abt = f.ab && f.ab.abv_at_target;
+      const abRef = rp.filter(p => p.abv != null && p.baume != null).map(p => [p.abv, p.baume]);
       small("cAB", ab, { fmt: v => v.toFixed(1), color: c.be, label: "Baumé [°Bé]" }, {
-        xlabel: "ABV [%]", xs: abt ? [abt.value, abt.low, abt.high].filter(v => v != null) : [], ys: [f.target_be], ymin: 2,
+        xlabel: "ABV [%]", xs: (abt ? [abt.value, abt.low, abt.high].filter(v => v != null) : []).concat(abRef.map(p => p[0])),
+        ys: [f.target_be].concat(abRef.map(p => p[1])), ymin: 2,
         layers: [
+          abRef.length && { type: "line", pts: abRef, color: alpha(c.be, 0.55), dash: [1, 3], width: 1.2 },
           { type: "hline", y: f.target_be, color: c.tgt, dash: [5, 4] },
           abt && abt.low != null && { type: "hband", x0: abt.low, x1: abt.high ?? abt.value + 3, y: f.target_be, color: "rgba(90,169,255,.3)" },
           f.curves.ab && { type: "line", pts: f.curves.ab, color: "rgba(139,151,166,.75)", dash: [2, 4], width: 1.4 },
         ].filter(Boolean) });
       const byM = key => rows.filter(r => mday(r) && r[key] != null).map(r => [r.moromi_day, r[key], { hollow: r.excluded }, r]);
-      small("cBMD", byM("bmd"), { fmt: v => v.toFixed(0), color: c.be, label: "BMD [°Bé·d]" }, { integer: true, xlabel: "Moromi day [d]", ymin: 5 });
-      small("cDis", byM("dissolution"), { fmt: v => v.toFixed(2), color: c.abv, label: "Dissolution [kg/kg]" }, { integer: true, xlabel: "Moromi day [d]", ymin: 0.05 });
+      small("cBMD", byM("bmd"), { fmt: v => v.toFixed(0), color: c.be, label: "BMD [°Bé·d]" }, { integer: true, xlabel: "Moromi day [d]", ymin: 5,
+        xs: rx("bmd"), ys: ry("bmd"), layers: refLayers(rp, "mday", "bmd", c.be, "y") });
+      small("cDis", byM("dissolution"), { fmt: v => v.toFixed(2), color: c.abv, label: "Dissolution [kg/kg]" }, { integer: true, xlabel: "Moromi day [d]", ymin: 0.05,
+        xs: rx("dissolution"), ys: ry("dissolution"), layers: refLayers(rp, "mday", "dissolution", c.abv, "y") });
       small("cMol", byM("molality"), { fmt: v => v.toFixed(1), color: c.heat, label: "Molality [mol/kg]" }, {
-        integer: true, xlabel: "Moromi day [d]", ymin: 0.3, ys: [A.limits.molality_warn, A.limits.molality_limit],
+        integer: true, xlabel: "Moromi day [d]", ymin: 0.3,
+        xs: rx("molality"), ys: [A.limits.molality_warn, A.limits.molality_limit].concat(ry("molality")),
         layers: [{ type: "hline", y: A.limits.molality_warn, color: "rgba(255,179,71,.6)", dash: [3, 3], label: "caution" },
-                 { type: "hline", y: A.limits.molality_limit, color: "rgba(255,138,128,.7)", dash: [3, 3], label: "yeast's limit" }] });
+                 { type: "hline", y: A.limits.molality_limit, color: "rgba(255,138,128,.7)", dash: [3, 3], label: "yeast's limit" },
+                 ...refLayers(rp, "mday", "molality", c.heat, "y")] });
       return out;
     }
 

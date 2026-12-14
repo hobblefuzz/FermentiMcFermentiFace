@@ -513,10 +513,31 @@ def _row_dict(ev, row, reference=None):
     return d
 
 
-def reference_summary(reference: dict | None, rows, s: A.Settings) -> dict | None:
+def _ref_derived(p: dict, s: A.Settings, additions) -> dict:
+    """What the analysis charts show, for a reference point: BMD (± SD), and
+    from its Baumé and ABV extract, molality and dissolution - the latter with
+    this batch's rice and water on that day."""
+    out = {"bmd": None, "bmd_sd": None, "molality": None, "dissolution": None}
+    b, a, m = p["baume"], p["abv"], p["mday"]
+    if b is not None and m >= 1:
+        out["bmd"] = A.bmd(b, m)
+        out["bmd_sd"] = p["baume_sd"] * m
+    if b is None or a is None or b >= 144.3:
+        return out
+    sg = 1 / (1 - b / 144.3)                              # Baumé -> SG (analysis.baume reversed)
+    if m >= 1:
+        out["molality"] = A.molality(A.extract_g100ml(sg, a), a)
+    if s.tomezoe_ts is not None:
+        water, rice = A._amounts_at(s.tomezoe_ts + (m - 1) * DAY, s, additions)
+        if rice > 0:
+            out["dissolution"] = A.dissolution(A.original_extract(sg, a), water, rice, s.bound_water_pct)
+    return out
+
+
+def reference_summary(reference: dict | None, rows, s: A.Settings, additions=None) -> dict | None:
     """The batch's reference course for the view: its points also on the
-    batch's day axis (day 0 = start) with the SD that applies, and where the
-    last valid measurement stands against it."""
+    batch's day axis (day 0 = start) with the SD that applies, the values of
+    the analysis charts, and where the last valid measurement stands against it."""
     if not reference:
         return None
     tome = None if s.tomezoe_ts is None else (s.tomezoe_ts - s.start_ts) / DAY
@@ -524,6 +545,8 @@ def reference_summary(reference: dict | None, rows, s: A.Settings) -> dict | Non
             "baume_sd": None if p["baume"] is None else p["baume_sd"] or reference["baume_sd"],
             "abv_sd": None if p["abv"] is None else p["abv_sd"] or reference["abv_sd"]}
            for p in reference["points"]]
+    for p in pts:
+        p.update(_ref_derived(p, s, additions))
     last = next((r for r in reversed(rows) if not r.excluded and r.baume is not None
                  and r.moromi_day is not None), None)
     return {"id": reference.get("id"), "name": reference["name"], "note": reference["note"],
@@ -560,7 +583,7 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
     """
     plan = batch["plan"]
     meas, rows, temps, source, s, lots_, adds = evaluate(batch, events, temps, reference)
-    ref = reference_summary(reference, rows, s)
+    ref = reference_summary(reference, rows, s, added_(adds))
 
     target_be = F.target_baume(plan["targets"]["smv"])
     from_day = plan["analysis"]["regression_from_day"]
