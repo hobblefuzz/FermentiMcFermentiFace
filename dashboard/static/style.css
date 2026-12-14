@@ -472,5 +472,10 @@ table.wlim td input:disabled, table.wlim td select:disabled { opacity:.45; }
 .apitable td:last-child { white-space:nowrap; color:var(--dim); }
 .apitable tr.sec td { color:var(--accent); font-weight:600; padding-top:1rem; text-transform:uppercase; font-size:.78rem;
   letter-spacing:.05em; border-bottom:1px solid var(--accent); }
-#accessCard ol.steps { margin:.2rem 0 .4rem; padding-left:1.2rem; font-size:.88rem; line-height:1.45; }
-#accessCard ol.steps li { margin-bottom:.15rem; }
+#accessCard ol.steps, #intCard ol.steps { margin:.2rem 0 .4rem; padding-left:1.2rem; font-size:.88rem; line-height:1.45; }
+#accessCard ol.steps li, #intCard ol.steps li { margin-bottom:.15rem; }
+#intCard .sub.ok { color:var(--rh); }
+#intCard pre { white-space:pre-wrap; word-break:break-all; font-size:.78rem; margin:.3rem 0; }
+#intCard pre.yaml { white-space:pre; word-break:normal; overflow-x:auto; }
+#intCard .mgroup label.chk { margin-bottom:.4rem; }
+#intCard .mgroup > label:not(.chk) { margin-bottom:.45rem; }

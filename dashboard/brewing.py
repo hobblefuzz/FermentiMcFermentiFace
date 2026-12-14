@@ -52,6 +52,7 @@ Endpoints (JSON):
   PUT  /api/batches/<id>/tasks        the batch's tasks (any status)
   GET  /api/batches/<id>/yield        expected / pressed yield, dilution, costs
   GET  /api/batches/<id>/export.xlsx · export.csv (measurements) · schedule.ics
+  GET  /api/schedule.ics       open tasks of all running batches as one calendar
   POST /api/sake/rice                 draft rice lot -> net weights and gains
   GET/PUT /api/brewing/instruments    calibration defaults, flasks, tares
   GET/PUT /api/brewing/prices         price list for new batches (sake/costs.py)
@@ -1109,6 +1110,17 @@ def batch_ics(bid):
         return _err("start the batch first: the calendar needs day 0", 409)
     return Response(X.ics(batch, B.schedule(batch, evs), time.time()), mimetype="text/calendar; charset=utf-8",
                     headers={"Content-Disposition": f"attachment; filename={_fname(batch, '_schedule.ics')}"})
+
+
+@bp.route("/api/schedule.ics")
+def all_ics():
+    """Open tasks of all running batches as one calendar (Home Assistant
+    "Remote calendar", calendar apps; ?token= when the dashboard is protected)."""
+    with _conn() as c:
+        rows = c.execute(f"SELECT * FROM batches WHERE status='running' AND {LIVE} ORDER BY started").fetchall()
+        items = [(b, B.schedule(b, _events(c, b["id"]))) for b in (_batch(r) for r in rows) if b["started"]]
+    return Response(X.ics_calendar("Sake tasks", items, time.time()), mimetype="text/calendar; charset=utf-8",
+                    headers={"Content-Disposition": "attachment; filename=sake_tasks.ics"})
 
 
 # ------------------------------------------------------------------ water

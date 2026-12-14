@@ -62,6 +62,8 @@ the setpoints.
 - `data/backup.json` — backup settings and state; `data/backups/` — the state before a restore
 - `data/auth.json` — access: protection on/off, password hash, API tokens (hashes only);
   `data/session.key` — browser session key. Both stay on the device: not part of backups
+- `data/integrations.json` — MQTT and InfluxDB settings with their passwords / tokens;
+  not part of backups
 - `data/brewing.db` — recipe templates, sake batches, their rice lots, additions,
   measurements and notes, reference courses, instrument settings, price list,
   water sources and water target profiles
@@ -75,7 +77,7 @@ the setpoints.
 
 System → Backup (`backup.py`). A backup is one ZIP file: all databases of `data/`
 (copied consistently while the server runs) and all settings files except access
-(`auth.json`), plus `manifest.json` with checksums.
+(`auth.json`) and the integrations (`integrations.json`), plus `manifest.json` with checksums.
 
 - **Download** — `⬇ Download backup`; save it on a PC, phone or cloud drive
 - **USB stick** (Raspberry Pi) — once a day from a set hour: mount the stick, write the
@@ -200,13 +202,49 @@ log measurements, notes, additions and finished tasks. The tools run in the dash
 ✎ = only with a `read + write` token. Batch: name, part of it or id; none = the only running
 batch. Changes appear in the change log as `token:<name>`.
 
+## Integrations (untested)
+
+System → Integrations (`integrations.py`). **Not tested against real Home Assistant, InfluxDB,
+Grafana or Prometheus installations yet** — only against stand-ins in
+`tests/test_integrations.py`. Problems and suggestions: please open a GitHub issue.
+
+| Target | Direction | Set-up |
+|---|---|---|
+| **MQTT / Home Assistant** | dashboard sends | switch on, broker address, port, user, password, TLS, topic prefix; optional Home Assistant discovery |
+| **InfluxDB** | dashboard sends | switch on, URL; 2.x / 3.x: organization, bucket, token; 1.x: database, user, password |
+| **Grafana** | Grafana fetches | plugin *Infinity*, import *⬇ Grafana dashboard* |
+| **Prometheus** | Prometheus fetches | scrape `http://<host>:8080/metrics` (config shown on the card) |
+| **Calendar** | calendar fetches | `http://<host>:8080/api/schedule.ics` (Home Assistant *Remote calendar*, Apple Calendar) |
+
+- Sending: every 30 s; batch values every 5 min; *Send now* at once. State line per target
+  (last send, error). When the dashboard is protected, Grafana, Prometheus and the calendar
+  need a read token (`Bearer` header or `?token=`)
+- **MQTT** (3.1.1, QoS 0, all retained): `<prefix>/status` (`online`, last will `offline`),
+  `<prefix>/fermenter/state`, `<prefix>/tracker/<id>/state`, `<prefix>/batch/<id>/state` (JSON)
+  - Home Assistant discovery (`homeassistant/…/config`): devices *Fermenter* (temperatures,
+    humidity, heater, fans, status, target, profile step, sensor fault, chamber alarm, last
+    contact), *Tracker <id>* (temperature, battery, last contact), *Sake <batch>* (Baumé, ABV,
+    SMV, ΔBé, day, moromi day, last measurement, target reached, final Baumé, next task and
+    its time, overdue tasks, warning with the texts as attributes)
+  - fermenter and trackers unavailable when they stop reporting; a finished batch is removed
+  - also usable without Home Assistant (Node-RED, ioBroker, openHAB)
+- **InfluxDB** (line protocol, time in ms): `fermenter` and `tracker,device=<id>` (every
+  logged row), `moromi,batch=…,batch_id=…` (evaluated measurements), `batch,…` (day, moromi
+  day, target time, final Baumé, overdue tasks, warnings). After a start the last 6 h are sent
+  again (equal points are overwritten); *Send history …* sends everything stored once
+- **Grafana dashboard**: fermenter temperatures, humidity and heater, tracker, Baumé / ABV,
+  ΔBé; variables for the dashboard address, the batch and the tracker
+- **Prometheus** metrics `fermenti_…`: fermenter, trackers, running batches (gauges)
+- Settings in `data/integrations.json` (passwords / tokens not sent back to the browser,
+  not part of backups)
+
 ## API quick reference
 
 | Method | Path | Purpose |
 |---|---|---|
 | POST | `/api/poll` | ESP32 telemetry → setpoints + time |
 | GET | `/api/status` | latest telemetry + profile + setpoints |
-| GET | `/api/log?since=<ts>` | telemetry rows for charting |
+| GET | `/api/log?since=<ts>` | telemetry rows for charting; `&until=`, `&limit=`, `&points=` (averaged) |
 | GET/POST | `/api/manual` | manual setpoints (used when no profile runs) |
 | GET/POST | `/api/profile` | profile points `{"points":[{"t":sec,"setpoints":{...}}]}` |
 | POST | `/api/profile/start` · `/stop` | run control |
@@ -228,6 +266,7 @@ batch. Changes appear in the change log as `token:<name>`.
 | PUT | `/api/batches/<id>/tasks` | the batch's tasks (any status) |
 | GET | `/api/batches/<id>/yield` | expected / pressed yield, dilution to the bottling ABV, costs |
 | GET | `/api/batches/<id>/export.xlsx` · `export.csv` · `schedule.ics` | workbook · measurements · open tasks as calendar |
+| GET | `/api/schedule.ics` | open tasks of all running batches as one calendar |
 | POST | `/api/sake/rice` | draft rice lot → net weights and gains |
 | GET/PUT | `/api/brewing/instruments` | calibration defaults, pycnometer flasks, tares for weighing rice |
 | GET/PUT | `/api/brewing/prices` | price list, copied into each new batch |
@@ -245,6 +284,10 @@ batch. Changes appear in the change log as `token:<name>`.
 | GET | `/api/openapi.json` · `/api/docs` | API description (OpenAPI 3.1) · as a page |
 | POST | `/mcp` | MCP for Claude (Streamable HTTP, JSON replies); read tokens get the reading tools |
 | GET | `/api/mcp/fermentimcfermentiface.mcpb` | Claude Desktop extension with this dashboard's address |
+| GET/PUT | `/api/integrations` | MQTT / InfluxDB settings (secrets masked) and send state |
+| POST | `/api/integrations/mqtt/send` · `/influx/send` · `/influx/history` | send now · InfluxDB history once |
+| GET | `/api/integrations/grafana.json` | Grafana dashboard (Infinity plugin) |
+| GET | `/metrics` | Prometheus text format |
 | GET | `/api/water` | value list, water sources, profiles (built-in + own), salts with price and stock, settings |
 | POST | `/api/water/sources` · `/api/water/profiles` | create; a profile with `{name, from: key \| id}` copies one |
 | GET/PUT/DELETE | `/api/water/sources/<id>` · `/api/water/profiles/<id>` | edit, delete |

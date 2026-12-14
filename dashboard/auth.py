@@ -59,6 +59,9 @@ READ = {"GET", "HEAD", "OPTIONS"}
 # POST endpoints allowed for read tokens too: they only compute, or (MCP) check
 # every step on its own as a call to the API with the same token
 COMPUTE = {"brewing.calc", "brewing.rice_preview", "brewing.preview", "brewing.water_calc", "mcp.endpoint"}
+# set by the dashboard's own background jobs (integrations.py) on their calls to
+# the API (Flask test client); a WSGI key, which no HTTP request can carry
+INTERNAL = "fermenti.internal"
 
 DATA = None
 _lock = threading.Lock()
@@ -178,6 +181,9 @@ def check():
     """before_request of the app: who is asking, and may they?"""
     g.who, g.via, g.scope = None, "open", "full"
     p, m = request.path, request.method
+    if request.environ.get(INTERNAL) and m in READ:
+        g.via = "internal"
+        return None
     if (m, p) in DEVICE or p.startswith("/static/") or p in PUBLIC:
         return None
     cfg = load()

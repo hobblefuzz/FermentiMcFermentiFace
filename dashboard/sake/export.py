@@ -225,10 +225,24 @@ def _title(name: str) -> str:
 def ics(batch: dict, sched: dict, now: float, uid_host: str = "fermentimcfermentiface") -> str:
     """The open tasks of a started batch from today on as calendar events: at
     the task's time, or all-day when it has no time of day (midnight)."""
+    return ics_calendar("Sake " + batch["name"], [(batch, sched)], now, uid_host)
+
+
+def ics_calendar(name: str, batches: list[tuple[dict, dict]], now: float,
+                 uid_host: str = "fermentimcfermentiface") -> str:
+    """One calendar with the open tasks of several batches [(batch, schedule)]."""
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//FermentiMcFermentiFace//schedule//EN",
+             "CALSCALE:GREGORIAN", f"X-WR-CALNAME:{_ics_esc(name)}"]
+    for batch, sched in batches:
+        lines += _ics_events(batch, sched, now, uid_host)
+    lines.append("END:VCALENDAR")
+    return "\r\n".join(_fold(x) for x in lines) + "\r\n"
+
+
+def _ics_events(batch: dict, sched: dict, now: float, uid_host: str) -> list[str]:
     utc = lambda ts: dt.datetime.fromtimestamp(ts, dt.timezone.utc)
     stamp = utc(now).strftime("%Y%m%dT%H%M%SZ")
-    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//FermentiMcFermentiFace//schedule//EN",
-             "CALSCALE:GREGORIAN", f"X-WR-CALNAME:{_ics_esc('Sake ' + batch['name'])}"]
+    lines = []
     today = dt.datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     for t in sched["tasks"]:
         if t["ts"] is None or t["done_ts"] or t["ts"] < today:      # open tasks from today on
@@ -245,5 +259,4 @@ def ics(batch: dict, sched: dict, now: float, uid_host: str = "fermentimcferment
             lines += [f"DTSTART:{u:%Y%m%dT%H%M%SZ}", f"DTEND:{u + dt.timedelta(minutes=30):%Y%m%dT%H%M%SZ}"]
         lines += [f"SUMMARY:{_ics_esc(batch['name'] + ': ' + title)}",
                   f"DESCRIPTION:{_ics_esc(t['name'] + (chr(10) + desc if desc else ''))}", "END:VEVENT"]
-    lines.append("END:VCALENDAR")
-    return "\r\n".join(_fold(x) for x in lines) + "\r\n"
+    return lines

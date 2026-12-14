@@ -8,7 +8,8 @@ Run:  python3 server.py   (listens on 0.0.0.0:8080)
 Endpoints:
   POST /api/poll             ESP32 telemetry in, setpoints + time out
   GET  /api/status           latest telemetry + profile + active setpoints
-  GET  /api/log?since=<ts>   telemetry rows since a unix timestamp
+  GET  /api/log?since=<ts>   telemetry rows since a unix timestamp (&until=, &limit=,
+                             &points= for averaged values, e.g. Grafana)
   GET/POST /api/manual       get/set the manual setpoints
   GET/POST /api/profile      get/set the profile points
   POST /api/profile/start|stop
@@ -18,6 +19,8 @@ Endpoints:
   /api/auth                  tokens, optional password (see auth.py)
   /api/openapi.json, /api/docs   description of all endpoints (openapi.py)
   /mcp                       MCP for Claude (mcp_server.py)
+  /api/integrations, /metrics    MQTT / Home Assistant, InfluxDB, Prometheus, Grafana
+                             (integrations.py)
   GET  /                     live status page
 """
 
@@ -36,6 +39,7 @@ from flask import Flask, request, jsonify, render_template, Response
 from curve import Profile
 import auth
 import backup
+import integrations
 import mcp_server
 import openapi
 import brewing
@@ -65,6 +69,7 @@ app.register_blueprint(brewing.bp)
 app.register_blueprint(backup.bp)
 app.register_blueprint(openapi.bp)
 app.register_blueprint(mcp_server.bp)
+integrations.init(app, DATA)   # MQTT / Home Assistant, InfluxDB, Prometheus, Grafana
 
 profile = Profile()
 profile.load(PROFILE_FILE)
@@ -100,6 +105,7 @@ except Exception:
     profiles = {}
 
 last_telemetry = {}
+last_poll_ts = None # time of the last ESP32 poll
 last_tracker = {}   # device_id -> {"ts", "temp", "raw", "batt", "interval_s", "power"}
 tracker_seen = {}   # device_id -> time of the last contact (reading or heartbeat)
 tracker_power = {}  # device_id -> "usb" / "batt", as last reported (heartbeats too)
@@ -167,6 +173,7 @@ def _db():
     c.execute("CREATE TABLE IF NOT EXISTS events (ts REAL, name TEXT)")
     c.execute("CREATE TABLE IF NOT EXISTS tracker (ts REAL, device TEXT, temp REAL, batt REAL)")
     c.execute("CREATE INDEX IF NOT EXISTS tracker_dev_ts ON tracker(device, ts)")
+    c.execute("CREATE INDEX IF NOT EXISTS telemetry_ts ON telemetry(ts)")
     return c
 
 
@@ -191,9 +198,10 @@ def current_setpoints():
 # ------------------------------------------------------------------- routes
 @app.route("/api/poll", methods=["POST"])
 def poll():
-    global last_telemetry, _last_step
+    global last_telemetry, last_poll_ts, _last_step
     tel = request.get_json(force=True, silent=True) or {}
     last_telemetry = tel
+    last_poll_ts = time.time()
 
     if logging_on:
         try:
@@ -244,19 +252,36 @@ def poll():
 def status():
     return jsonify({
         "telemetry": last_telemetry,
+        "seen":      last_poll_ts,
         "profile":   profile.to_dict(),
         "setpoints": current_setpoints(),
         "logging":   logging_on,
     })
 
 
+def _range(default_since):
+    """?since= / ?until= (unix time), ?limit= (rows), ?points= (averaged)."""
+    a = request.args
+    since = float(a.get("since", default_since))
+    until = float(a["until"]) if a.get("until") else None
+    limit = max(1, min(int(a["limit"]), 100000)) if a.get("limit") else None
+    points = max(10, min(int(a["points"]), 5000)) if a.get("points") else None
+    return since, until, limit, points
+
+
 @app.route("/api/log")
 def log():
-    since = float(request.args.get("since", time.time() - 3600))
+    since, until, limit, points = _range(time.time() - 3600)
+    if points:                     # averaged: [{ts, core, chamber, rh, heater (share on)}]
+        rows, _ = _ferm_series(since, until or time.time(), points)
+        rd = lambda v, n=3: None if v is None else round(v, n)
+        return jsonify([{"ts": r[0], "core": rd(r[1]), "chamber": rd(r[2]), "rh": rd(r[3], 2), "heater": rd(r[4])}
+                        for r in rows])
     c = _db()
     rows = c.execute(
         "SELECT ts,core,chamber,rh,heater,fan1,fan2,fan FROM telemetry "
-        "WHERE ts>=? ORDER BY ts", (since,)).fetchall()
+        "WHERE ts>=? AND ts<=? ORDER BY ts" + (f" LIMIT {limit}" if limit else ""),
+        (since, until if until is not None else float("inf"))).fetchall()
     c.close()
     return jsonify([
         {"ts": r[0], "core": r[1], "chamber": r[2], "rh": r[3],
@@ -603,10 +628,14 @@ def track_devices():
 @app.route("/api/track/log")
 def track_log():
     dev = request.args.get("device", "moromi")
-    since = float(request.args.get("since", time.time() - 24 * 3600))
+    since, until, limit, points = _range(time.time() - 24 * 3600)
+    if points:                     # averaged: [{ts, temp}]
+        return jsonify([{"ts": t, "temp": None if v is None else round(v, 3)}
+                        for t, v in _tracker_temps(dev, since, until or time.time(), points)])
     c = _db()
-    rows = c.execute("SELECT ts,temp,batt FROM tracker WHERE device=? AND ts>=? ORDER BY ts",
-                     (dev, since)).fetchall()
+    rows = c.execute("SELECT ts,temp,batt FROM tracker WHERE device=? AND ts>=? AND ts<=? ORDER BY ts"
+                     + (f" LIMIT {limit}" if limit else ""),
+                     (dev, since, until if until is not None else float("inf"))).fetchall()
     c.close()
     return jsonify([{"ts": r[0], "temp": r[1], "batt": r[2]} for r in rows])
 
@@ -650,4 +679,5 @@ def index():
 
 if __name__ == "__main__":
     backup.scheduler()          # daily USB backup, where set up
+    integrations.scheduler(app) # sends to MQTT / InfluxDB, where switched on
     app.run(host="0.0.0.0", port=8080)

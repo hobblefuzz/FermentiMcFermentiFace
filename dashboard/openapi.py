@@ -81,6 +81,7 @@ S = SUMMARY = {
     "brewing.batch_tasks": "Change the tasks of a batch",
     "brewing.batch_export": "Export: xlsx (workbook) or csv (measurements)",
     "brewing.batch_ics": "Open tasks as calendar (iCalendar)",
+    "brewing.all_ics": "Open tasks of all running batches as one calendar (iCalendar; ?token= for subscriptions)",
     "brewing.water": "Water: values, sources, profiles, salts, settings",
     "brewing.water_sources": "Create a water source",
     "brewing.water_source_item": {"GET": "A water source", "PUT": "Change a water source",
@@ -112,9 +113,16 @@ S = SUMMARY = {
     "mcp.endpoint": "MCP (Streamable HTTP) for Claude Code and the Claude Desktop extension; "
                     "write tools with a read + write token only",
     "mcp.extension": "The Claude Desktop extension (.mcpb) with this dashboard's address filled in",
+    # integrations
+    "integrations.settings": {"GET": "MQTT / InfluxDB settings (secrets masked) and send state",
+                              "PUT": "Change the MQTT / InfluxDB settings"},
+    "integrations.send_now": "Send to MQTT or InfluxDB now (mqtt | influx)",
+    "integrations.history": "Send the stored history to InfluxDB once (runs in the background)",
+    "integrations.prometheus": "Current values in the Prometheus text format",
+    "integrations.grafana_json": "Grafana dashboard (Infinity plugin) for this dashboard",
 }
 TAGS = [("Fermenter", ""), ("Tracker", "track"), ("Batches", "batches"), ("Recipes", ""), ("Water", "water"),
-        ("Backup", "backup"), ("Access", "auth"), ("API", "")]
+        ("Backup", "backup"), ("Access", "auth"), ("Integrations", "integrations"), ("API", "")]
 
 
 def _tag(path: str) -> str:
@@ -122,8 +130,10 @@ def _tag(path: str) -> str:
     first = p.split("/")[0]
     if first.startswith("track"):
         return "Tracker"
-    if first == "batches":
+    if first in ("batches", "schedule.ics"):
         return "Batches"
+    if first == "integrations" or path == "/metrics":
+        return "Integrations"
     if first in ("templates", "references", "sake", "brewing"):
         return "Recipes"
     if first == "water":
@@ -157,7 +167,7 @@ def operations():
     """[(tag, method, openapi path, summary, endpoint, needs token, read token ok)]"""
     out = []
     for r in current_app.url_map.iter_rules():
-        if not (r.rule.startswith("/api/") or r.rule == "/mcp"):
+        if not (r.rule.startswith("/api/") or r.rule in ("/mcp", "/metrics")):
             continue
         view = current_app.view_functions[r.endpoint]
         path = re.sub(r"<(?:[^:<>]+:)?([^<>]+)>", r"{\1}", r.rule)
