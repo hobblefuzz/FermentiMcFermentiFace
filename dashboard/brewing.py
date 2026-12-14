@@ -11,6 +11,14 @@ Stored in data/brewing.db (SQLite), separate from the high-volume telemetry.
   reference_curves  reference courses: Baumé and ABV per moromi day ± SD
              (sake/reference.py); a plan names one (plan.reference)
   meta       schema version, seeding flag, instrument settings, price list
+  audit      append-only change log of all tables above (schema 4)
+
+Schema 4: every record has a uid (UUID, stable across databases), created_by /
+updated_by (NULL until there are user profiles) and deleted (soft delete:
+deleting hides a record). Triggers log each insert, update and delete into
+audit with the old and new row. init() migrates older databases in numbered
+steps after a backup copy (brewing.db.schemaN-<time>.bak); a database newer
+than this code is opened read-only.
 
 Endpoints (JSON):
   POST /api/sake/calc                 plan -> amounts (live preview)
@@ -45,6 +53,8 @@ Endpoints (JSON):
   POST /api/sake/rice                 draft rice lot -> net weights and gains
   GET/PUT /api/brewing/instruments    calibration defaults, flasks, tares
   GET/PUT /api/brewing/prices         price list for new batches (sake/costs.py)
+  GET  /api/brewing/status            schema version, read-only state
+  GET  /api/brewing/audit             change log: ?table=&id=, ?batch=, ?limit=
 
 PUT /api/batches/<id> also takes {settings: {tracker, brix_offset,
 abv_offset, warning limits, moves, prices}}, editable in every state; moves =
@@ -57,9 +67,11 @@ from __future__ import annotations
 
 import json
 import os
+import pathlib
 import re
 import sqlite3
 import time
+import uuid
 from contextlib import contextmanager
 
 from flask import Blueprint, Response, jsonify, request
@@ -73,11 +85,17 @@ from sake import reference as RF
 
 bp = Blueprint("brewing", __name__)
 DB = None        # set by init()
-TEMPS = None     # (device, t0, t1) -> [(ts, °C)]: tracker temperatures, set by init()
+READONLY = None  # error text when brewing.db is newer than this code: nothing is written then
+TEMPS = None    # (device, t0, t1) -> [(ts, °C)]: tracker temperatures, set by init()
 DEVICES = None   # () -> [device ids]: known trackers, set by init()
 RUNS = None      # () -> [{t0, t1, ongoing, steps}]: fermenter runs, set by init()
 SERIES = None    # (t0, t1) -> ([(ts, core, chamber, rh, heater)], steps): fermenter log
 
+SCHEMA_VERSION = 4
+
+# Baseline = the layout of schema 3. init() creates it for a new database and
+# then applies the numbered migrations (MIGRATIONS) up to SCHEMA_VERSION, so a
+# new and a migrated database end up identical.
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS templates (
@@ -116,9 +134,168 @@ CREATE TABLE IF NOT EXISTS reference_curves (
     updated REAL NOT NULL);
 """
 
+RECORDS = ("templates", "batches", "batch_events", "reference_curves")   # tables with uid / who / deleted
+AUDITED = RECORDS + ("meta",)
+JSON_COLS = {"plan", "frozen", "settings", "data", "value"}               # logged as JSON, not as text
+NOW = "((julianday('now') - 2440587.5) * 86400.0)"                       # unix time in SQL
+LIVE = "deleted IS NULL"                                                 # records not deleted
+
+
+def _m4(c):
+    """Schema 4: global ids, who-fields, soft delete, audit log.
+
+    uid          UUID per record; stays the same when records move between
+                 databases (app, dashboard, export / import)
+    created_by, updated_by  who wrote the record (NULL until there are user profiles)
+    deleted      time of deletion: deleting hides a record, it is not removed
+    audit        append-only log of every change (triggers, see _audit_triggers)
+    """
+    # Names stay unique among the records not deleted. SQLite cannot drop the
+    # UNIQUE constraint, so the two tables that have one are rebuilt.
+    for t, col in (("templates", "plan"), ("reference_curves", "data")):
+        seq = c.execute("SELECT seq FROM sqlite_sequence WHERE name=?", (t,)).fetchone()
+        c.execute(f"CREATE TABLE {t}_v4 (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, "
+                  f"{col} TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL)")
+        c.execute(f"INSERT INTO {t}_v4 (id, name, {col}, created, updated) "
+                  f"SELECT id, name, {col}, created, updated FROM {t}")
+        c.execute(f"DROP TABLE {t}")
+        c.execute(f"ALTER TABLE {t}_v4 RENAME TO {t}")
+        if seq:                                  # ids of records deleted earlier are not reused
+            if not c.execute("UPDATE sqlite_sequence SET seq=MAX(seq, ?) WHERE name=?", (seq[0], t)).rowcount:
+                c.execute("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", (t, seq[0]))
+    for t in RECORDS:
+        for col in ("uid TEXT", "created_by TEXT", "updated_by TEXT", "deleted REAL"):
+            c.execute(f"ALTER TABLE {t} ADD COLUMN {col}")
+        for (rid,) in c.execute(f"SELECT id FROM {t}").fetchall():
+            c.execute(f"UPDATE {t} SET uid=? WHERE id=?", (_uid(), rid))
+        c.execute(f"CREATE UNIQUE INDEX {t}_uid ON {t}(uid)")
+    c.execute("ALTER TABLE batch_events ADD COLUMN updated REAL")
+    c.execute("UPDATE batch_events SET updated=created")
+    for t in ("templates", "reference_curves"):
+        c.execute(f"CREATE UNIQUE INDEX {t}_name ON {t}(name) WHERE {LIVE}")
+    c.execute("ALTER TABLE meta ADD COLUMN updated REAL")
+    c.execute("ALTER TABLE meta ADD COLUMN updated_by TEXT")
+    c.execute("""CREATE TABLE audit (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts REAL NOT NULL,
+        who TEXT,
+        tbl TEXT NOT NULL,
+        row_id INTEGER NOT NULL,
+        uid TEXT,
+        action TEXT NOT NULL,
+        old TEXT,
+        new TEXT)""")
+    c.execute("CREATE INDEX audit_row ON audit(tbl, row_id)")
+    for op in ("UPDATE", "DELETE"):
+        c.execute(f"CREATE TRIGGER audit_no_{op.lower()} BEFORE {op} ON audit "
+                  "BEGIN SELECT RAISE(ABORT, 'the audit log is append-only'); END")
+
+
+MIGRATIONS = {4: _m4}      # version -> step from version - 1
+
+
+def _jrow(alias: str, cols: list[str]) -> str:
+    """SQL for a JSON object of a trigger's OLD / NEW row."""
+    parts = []
+    for col in cols:
+        v = f"{alias}.{col}"
+        if col in JSON_COLS:
+            v = f"CASE WHEN json_valid({v}) THEN json({v}) ELSE {v} END"
+        parts.append(f"'{col}', {v}")
+    return f"json_object({', '.join(parts)})"
+
+
+def _audit_triggers(c):
+    """(Re)create the triggers that log each insert, update and delete into
+    audit. They list the columns, so they are rebuilt after every migration.
+
+    action: insert | update | delete (soft) | restore | purge (row removed);
+    old / new: the whole row as JSON; who: created_by / updated_by of the row.
+    An update that only touches updated / updated_by is not logged.
+    """
+    _drop_log_triggers(c)
+    q = "INSERT INTO audit (ts, who, tbl, row_id, uid, action, old, new) VALUES"
+    for t in AUDITED:
+        cols = [r[1] for r in c.execute(f"PRAGMA table_info({t})")]
+        rid, uid, who = ("rowid", "key", "updated_by") if t == "meta" else ("id", "uid", "created_by")
+        action = ("CASE WHEN OLD.deleted IS NULL AND NEW.deleted IS NOT NULL THEN 'delete' "
+                  "WHEN OLD.deleted IS NOT NULL AND NEW.deleted IS NULL THEN 'restore' ELSE 'update' END"
+                  if "deleted" in cols else "'update'")
+        changed = " OR ".join(f"OLD.{x} IS NOT NEW.{x}" for x in cols if x not in ("updated", "updated_by"))
+        old, new = _jrow("OLD", cols), _jrow("NEW", cols)
+        c.execute(f"CREATE TRIGGER log_{t}_ins AFTER INSERT ON {t} BEGIN "
+                  f"{q} ({NOW}, NEW.{who}, '{t}', NEW.{rid}, NEW.{uid}, 'insert', NULL, {new}); END")
+        c.execute(f"CREATE TRIGGER log_{t}_upd AFTER UPDATE ON {t} WHEN {changed} BEGIN "
+                  f"{q} ({NOW}, NEW.updated_by, '{t}', NEW.{rid}, NEW.{uid}, {action}, {old}, {new}); END")
+        c.execute(f"CREATE TRIGGER log_{t}_del AFTER DELETE ON {t} BEGIN "
+                  f"{q} ({NOW}, NULL, '{t}', OLD.{rid}, OLD.{uid}, 'purge', {old}, NULL); END")
+
+
+def _drop_log_triggers(c):
+    for (name,) in c.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'log!_%' "
+                             "ESCAPE '!'").fetchall():
+        c.execute(f"DROP TRIGGER {name}")
+
+
+def _version(c) -> int | None:
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone():
+        return None
+    row = c.execute("SELECT value FROM meta WHERE key='schema'").fetchone()
+    try:
+        return int(row[0]) if row else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _migrate() -> str | None:
+    """Bring brewing.db to SCHEMA_VERSION in one transaction, after a backup
+    copy next to it. A database newer than this code is left alone: the
+    returned error text makes the API read-only."""
+    existed = os.path.exists(DB) and os.path.getsize(DB) > 0
+    c = sqlite3.connect(DB, isolation_level=None)          # explicit BEGIN: DDL is rolled back too
+    try:
+        ver = _version(c)
+        if ver == SCHEMA_VERSION:
+            return None
+        if ver is not None and ver > SCHEMA_VERSION:
+            return (f"brewing.db has schema {ver}, this dashboard knows schema {SCHEMA_VERSION}: "
+                    "read-only until the dashboard is updated")
+        if existed:
+            dst = f"{DB}.schema{ver if ver is not None else 'old'}-{time.strftime('%Y%m%d-%H%M%S')}.bak"
+            out = sqlite3.connect(dst)
+            try:
+                c.backup(out)
+            finally:
+                out.close()
+            print("[brewing] backup before the migration:", dst)
+        c.execute("BEGIN")
+        try:
+            if ver is None or ver < 3:
+                for stmt in SCHEMA.split(";"):
+                    if stmt.strip():
+                        c.execute(stmt)
+                if "settings" not in {r[1] for r in c.execute("PRAGMA table_info(batches)")}:   # 1 -> 2
+                    c.execute("ALTER TABLE batches ADD COLUMN settings TEXT NOT NULL DEFAULT '{}'")
+                ver = 3                                                                        # 3: reference_curves
+            for v in range(ver + 1, SCHEMA_VERSION + 1):
+                _drop_log_triggers(c)                       # the steps themselves are not logged ...
+                MIGRATIONS[v](c)
+                _audit_triggers(c)
+                _meta_set(c, "schema", str(v))                      # ... but the version change is
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+    finally:
+        c.close()
+    return None
+
 
 def _db():
-    c = sqlite3.connect(DB)
+    if READONLY:
+        c = sqlite3.connect(pathlib.Path(os.path.abspath(DB)).as_uri() + "?mode=ro", uri=True)
+    else:
+        c = sqlite3.connect(DB)
     c.row_factory = sqlite3.Row
     c.execute("PRAGMA foreign_keys = ON")
     return c
@@ -141,24 +318,108 @@ def init(data_dir: str, temps=None, devices=None, runs=None, series=None):
     temps, devices: access to the tracker log in the telemetry database;
     runs, series: the same for the fermenter log (koji runs).
     """
-    global DB, TEMPS, DEVICES, RUNS, SERIES
+    global DB, READONLY, TEMPS, DEVICES, RUNS, SERIES
     DB = os.path.join(data_dir, "brewing.db")
     TEMPS, DEVICES, RUNS, SERIES = temps, devices, runs, series
+    READONLY = None
+    READONLY = _migrate()
+    if READONLY:
+        print("[brewing]", READONLY)
+        return
     with _conn() as c:
-        c.executescript(SCHEMA)
-        cols = {r["name"] for r in c.execute("PRAGMA table_info(batches)")}
-        if "settings" not in cols:                       # schema 1 -> 2
-            c.execute("ALTER TABLE batches ADD COLUMN settings TEXT NOT NULL DEFAULT '{}'")
-        c.execute("INSERT OR REPLACE INTO meta VALUES ('schema', '3')")   # 3: reference_curves
-        if not c.execute("SELECT 1 FROM meta WHERE key='seeded'").fetchone():
-            now = time.time()
-            c.execute("INSERT INTO templates (name, plan, created, updated) VALUES (?,?,?,?)",
-                      ("Sokujo standard", json.dumps(P.normalize(None)), now, now))
-            c.execute("INSERT INTO meta VALUES ('seeded', '1')")
+        if _meta(c, "seeded") is None:
+            _insert(c, "templates", name="Sokujo standard", plan=json.dumps(P.normalize(None)))
+            _meta_set(c, "seeded", "1")
+
+
+# ------------------------------------------------------- record helpers
+def _who():
+    """Who makes the change: None until there are user profiles / accounts."""
+    return None
+
+
+def _uid() -> str:
+    return str(uuid.uuid4())
+
+
+def _insert(c, table: str, **cols) -> int:
+    """Insert a record with a new uid, timestamps and who-fields; returns its id."""
+    now, who = time.time(), _who()
+    cols = {"uid": _uid(), "created": now, "updated": now, "created_by": who, "updated_by": who, **cols}
+    return c.execute(f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
+                     tuple(cols.values())).lastrowid
+
+
+def _update(c, table: str, rid: int, **cols):
+    cols = {**cols, "updated": time.time(), "updated_by": _who()}
+    c.execute(f"UPDATE {table} SET {', '.join(k + '=?' for k in cols)} WHERE id=?", (*cols.values(), rid))
+
+
+def _delete(c, table: str, rid: int):
+    """Soft delete: the record is hidden but stays, with its history in audit."""
+    _update(c, table, rid, deleted=time.time())
+
+
+def _meta(c, key: str):
+    row = c.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+    return row[0] if row else None
+
+
+def _meta_set(c, key: str, value: str):
+    c.execute("INSERT INTO meta (key, value, updated, updated_by) VALUES (?,?,?,?) ON CONFLICT(key) DO UPDATE "
+              "SET value=excluded.value, updated=excluded.updated, updated_by=excluded.updated_by",
+              (key, value, time.time(), _who()))
 
 
 def _err(msg, code=400):
     return jsonify({"ok": False, "error": msg}), code
+
+
+COMPUTE_ONLY = {"brewing.calc", "brewing.rice_preview", "brewing.preview"}    # POSTs that write nothing
+
+
+@bp.before_request
+def _read_only_guard():
+    if READONLY and request.method not in ("GET", "HEAD", "OPTIONS") and request.endpoint not in COMPUTE_ONLY:
+        return _err(READONLY, 409)
+
+
+@bp.route("/api/brewing/status")
+def status():
+    """Schema of brewing.db, the schema this code knows, read-only state."""
+    with _conn() as c:
+        ver = _version(c)
+    return jsonify({"schema": ver, "supported": SCHEMA_VERSION, "read_only": bool(READONLY), "message": READONLY})
+
+
+@bp.route("/api/brewing/audit")
+def audit():
+    """Change log, newest first. ?table=&id= one record, ?batch= a batch with
+    its events, ?limit= (default 200)."""
+    a = request.args
+    where, args = [], []
+    try:
+        if a.get("batch"):
+            bid = int(a["batch"])
+            where.append("((tbl='batches' AND row_id=?) OR (tbl='batch_events' AND "
+                         "COALESCE(json_extract(new, '$.batch_id'), json_extract(old, '$.batch_id'))=?))")
+            args += [bid, bid]
+        if a.get("table"):
+            where.append("tbl=?")
+            args.append(a["table"])
+        if a.get("id"):
+            where.append("row_id=?")
+            args.append(int(a["id"]))
+        limit = max(1, min(int(a.get("limit") or 200), 5000))
+    except ValueError:
+        return _err("batch, id and limit are numbers")
+    sql = "SELECT * FROM audit" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY id DESC LIMIT ?"
+    with _conn() as c:
+        rows = c.execute(sql, (*args, limit)).fetchall()
+    return jsonify([{"id": r["id"], "ts": r["ts"], "who": r["who"], "table": r["tbl"], "row_id": r["row_id"],
+                     "uid": r["uid"], "action": r["action"],
+                     "old": json.loads(r["old"]) if r["old"] else None,
+                     "new": json.loads(r["new"]) if r["new"] else None} for r in rows])
 
 
 def _body():
@@ -203,8 +464,7 @@ def _instruments(c) -> dict:
 def instruments():
     with _conn() as c:
         if request.method == "PUT":
-            c.execute("INSERT OR REPLACE INTO meta VALUES ('instruments', ?)",
-                      (json.dumps(_clean_instruments(_body())),))
+            _meta_set(c, "instruments", json.dumps(_clean_instruments(_body())))
         return jsonify(_instruments(c))
 
 
@@ -217,7 +477,7 @@ def _prices(c) -> dict:
 def prices():
     with _conn() as c:
         if request.method == "PUT":
-            c.execute("INSERT OR REPLACE INTO meta VALUES ('prices', ?)", (json.dumps(C.clean(_body())),))
+            _meta_set(c, "prices", json.dumps(C.clean(_body())))
         return jsonify(_prices(c))
 
 
@@ -248,7 +508,8 @@ def rice_preview():
 
 # ------------------------------------------------------------- templates
 def _template(row, full=True):
-    t = {"id": row["id"], "name": row["name"], "created": row["created"], "updated": row["updated"]}
+    t = {"id": row["id"], "uid": row["uid"], "name": row["name"], "created": row["created"],
+         "updated": row["updated"]}
     if full:
         t["plan"] = P.normalize(json.loads(row["plan"]))
         t["amounts"] = P.compute(t["plan"])
@@ -263,34 +524,30 @@ def templates():
             name = str(b.get("name") or "").strip()
             if not name:
                 return _err("name missing")
-            now = time.time()
             try:
-                cur = c.execute("INSERT INTO templates (name, plan, created, updated) VALUES (?,?,?,?)",
-                                (name, json.dumps(P.normalize(b.get("plan"))), now, now))
+                tid = _insert(c, "templates", name=name, plan=json.dumps(P.normalize(b.get("plan"))))
             except sqlite3.IntegrityError:
                 return _err(f'a template named "{name}" already exists', 409)
-            return jsonify(_template(c.execute("SELECT * FROM templates WHERE id=?",
-                                               (cur.lastrowid,)).fetchone()))
-        rows = c.execute("SELECT * FROM templates ORDER BY name COLLATE NOCASE").fetchall()
+            return jsonify(_template(c.execute("SELECT * FROM templates WHERE id=?", (tid,)).fetchone()))
+        rows = c.execute(f"SELECT * FROM templates WHERE {LIVE} ORDER BY name COLLATE NOCASE").fetchall()
         return jsonify([_template(r, full=False) for r in rows])
 
 
 @bp.route("/api/templates/<int:tid>", methods=["GET", "PUT", "DELETE"])
 def template_item(tid):
     with _conn() as c:
-        row = c.execute("SELECT * FROM templates WHERE id=?", (tid,)).fetchone()
+        row = c.execute(f"SELECT * FROM templates WHERE id=? AND {LIVE}", (tid,)).fetchone()
         if not row:
             return _err("no such template", 404)
         if request.method == "DELETE":
-            c.execute("DELETE FROM templates WHERE id=?", (tid,))
+            _delete(c, "templates", tid)
             return jsonify({"ok": True})
         if request.method == "PUT":
             b = _body()
             name = str(b.get("name") or row["name"]).strip()
             plan = P.normalize(b["plan"]) if "plan" in b else json.loads(row["plan"])
             try:
-                c.execute("UPDATE templates SET name=?, plan=?, updated=? WHERE id=?",
-                          (name, json.dumps(plan), time.time(), tid))
+                _update(c, "templates", tid, name=name, plan=json.dumps(plan))
             except sqlite3.IntegrityError:
                 return _err(f'a template named "{name}" already exists', 409)
             row = c.execute("SELECT * FROM templates WHERE id=?", (tid,)).fetchone()
@@ -301,8 +558,8 @@ def template_item(tid):
 def _ref_users(c) -> dict:
     """reference id -> {templates: [{id, name}], batches: [{id, name, status}]}"""
     out = {}
-    for kind, sql in (("templates", "SELECT id, name, plan FROM templates"),
-                      ("batches", "SELECT id, name, status, plan FROM batches")):
+    for kind, sql in (("templates", f"SELECT id, name, plan FROM templates WHERE {LIVE}"),
+                      ("batches", f"SELECT id, name, status, plan FROM batches WHERE {LIVE}")):
         for r in c.execute(sql):
             rid = P.ref_id(json.loads(r["plan"] or "{}").get("reference"))
             if rid:
@@ -315,7 +572,8 @@ def _ref_users(c) -> dict:
 
 def _reference(row, users=None, full=True) -> dict:
     d = RF.clean(json.loads(row["data"] or "{}"))
-    out = {"id": row["id"], "name": row["name"], "created": row["created"], "updated": row["updated"],
+    out = {"id": row["id"], "uid": row["uid"], "name": row["name"], "created": row["created"],
+           "updated": row["updated"],
            "n": len(d["points"]), "span": RF.span(d),
            "used_by": (users or {}).get(row["id"], {"templates": [], "batches": []})}
     if full:
@@ -326,7 +584,7 @@ def _reference(row, users=None, full=True) -> dict:
 def _ref_for(c, plan) -> dict | None:
     """The reference course a plan names (sake/reference.py dict with id), or None."""
     rid = P.ref_id((plan or {}).get("reference"))
-    row = c.execute("SELECT * FROM reference_curves WHERE id=?", (rid,)).fetchone() if rid else None
+    row = c.execute(f"SELECT * FROM reference_curves WHERE id=? AND {LIVE}", (rid,)).fetchone() if rid else None
     if not row:
         return None
     return {**RF.clean({**json.loads(row["data"] or "{}"), "name": row["name"]}), "id": row["id"]}
@@ -357,33 +615,31 @@ def references():
                     return _err("the batch has no valid measurements with a moromi day yet", 409)
             else:
                 ref = RF.clean({**b, "name": name})
-            now = time.time()
             try:
-                cur = c.execute("INSERT INTO reference_curves (name, data, created, updated) VALUES (?,?,?,?)",
-                                (name, _ref_data(ref), now, now))
+                rid = _insert(c, "reference_curves", name=name, data=_ref_data(ref))
             except sqlite3.IntegrityError:
                 return _err(f'a reference named "{name}" already exists', 409)
             return jsonify(_reference(c.execute("SELECT * FROM reference_curves WHERE id=?",
-                                                (cur.lastrowid,)).fetchone(), _ref_users(c)))
+                                                (rid,)).fetchone(), _ref_users(c)))
         users = _ref_users(c)
-        rows = c.execute("SELECT * FROM reference_curves ORDER BY name COLLATE NOCASE").fetchall()
+        rows = c.execute(f"SELECT * FROM reference_curves WHERE {LIVE} ORDER BY name COLLATE NOCASE").fetchall()
         return jsonify([_reference(r, users, full=False) for r in rows])
 
 
 @bp.route("/api/references/<int:rid>", methods=["GET", "PUT", "DELETE"])
 def reference_item(rid):
     with _conn() as c:
-        row = c.execute("SELECT * FROM reference_curves WHERE id=?", (rid,)).fetchone()
+        row = c.execute(f"SELECT * FROM reference_curves WHERE id=? AND {LIVE}", (rid,)).fetchone()
         if not row:
             return _err("no such reference", 404)
         if request.method == "DELETE":                     # plans naming it fall back to none
             for table in ("templates", "batches"):
-                for r in c.execute(f"SELECT id, plan FROM {table}").fetchall():
+                for r in c.execute(f"SELECT id, plan FROM {table} WHERE {LIVE}").fetchall():
                     plan = json.loads(r["plan"] or "{}")
                     if P.ref_id(plan.get("reference")) == rid:
                         plan["reference"] = None
-                        c.execute(f"UPDATE {table} SET plan=? WHERE id=?", (json.dumps(plan), r["id"]))
-            c.execute("DELETE FROM reference_curves WHERE id=?", (rid,))
+                        _update(c, table, r["id"], plan=json.dumps(plan))
+            _delete(c, "reference_curves", rid)
             return jsonify({"ok": True})
         if request.method == "PUT":
             b = _body()
@@ -391,8 +647,7 @@ def reference_item(rid):
             old = json.loads(row["data"] or "{}")
             data = _ref_data({**old, **{k: b[k] for k in ("note", "baume_sd", "abv_sd", "points") if k in b}})
             try:
-                c.execute("UPDATE reference_curves SET name=?, data=?, updated=? WHERE id=?",
-                          (name, data, time.time(), rid))
+                _update(c, "reference_curves", rid, name=name, data=data)
             except sqlite3.IntegrityError:
                 return _err(f'a reference named "{name}" already exists', 409)
             row = c.execute("SELECT * FROM reference_curves WHERE id=?", (rid,)).fetchone()
@@ -401,7 +656,7 @@ def reference_item(rid):
 
 # --------------------------------------------------------------- batches
 def _batch(row, full=True):
-    b = {k: row[k] for k in ("id", "name", "template_id", "status", "created", "updated",
+    b = {k: row[k] for k in ("id", "uid", "name", "template_id", "status", "created", "updated",
                              "started", "finished")}
     b["settings"] = B.clean_settings(json.loads(row["settings"] or "{}"))
     if full:
@@ -418,7 +673,7 @@ def batches():
             b = _body()
             plan = None
             if b.get("template_id") is not None:
-                t = c.execute("SELECT * FROM templates WHERE id=?", (b["template_id"],)).fetchone()
+                t = c.execute(f"SELECT * FROM templates WHERE id=? AND {LIVE}", (b["template_id"],)).fetchone()
                 if not t:
                     return _err("no such template", 404)
                 plan = json.loads(t["plan"])
@@ -430,21 +685,17 @@ def batches():
                                          "brix_offset": ins["brix_offset"],
                                          "abv_offset": ins["abv_offset"],
                                          "prices": _prices(c)})
-            now = time.time()
-            cur = c.execute("INSERT INTO batches (name, template_id, plan, settings, created, updated) "
-                            "VALUES (?,?,?,?,?,?)",
-                            (name, b.get("template_id"), json.dumps(P.normalize(plan)),
-                             json.dumps(settings), now, now))
-            return jsonify(_batch(c.execute("SELECT * FROM batches WHERE id=?",
-                                            (cur.lastrowid,)).fetchone()))
-        rows = c.execute("SELECT * FROM batches ORDER BY "
+            bid = _insert(c, "batches", name=name, template_id=b.get("template_id"),
+                          plan=json.dumps(P.normalize(plan)), settings=json.dumps(settings))
+            return jsonify(_batch(c.execute("SELECT * FROM batches WHERE id=?", (bid,)).fetchone()))
+        rows = c.execute(f"SELECT * FROM batches WHERE {LIVE} ORDER BY "
                          "CASE status WHEN 'running' THEN 0 WHEN 'planned' THEN 1 ELSE 2 END, "
                          "COALESCE(started, created) DESC").fetchall()
         return jsonify([_batch(r, full=False) for r in rows])
 
 
 def _get_batch(c, bid):
-    return c.execute("SELECT * FROM batches WHERE id=?", (bid,)).fetchone()
+    return c.execute(f"SELECT * FROM batches WHERE id=? AND {LIVE}", (bid,)).fetchone()
 
 
 @bp.route("/api/batches/<int:bid>", methods=["GET", "PUT", "DELETE"])
@@ -454,7 +705,7 @@ def batch_item(bid):
         if not row:
             return _err("no such batch", 404)
         if request.method == "DELETE":
-            c.execute("DELETE FROM batches WHERE id=?", (bid,))
+            _delete(c, "batches", bid)
             return jsonify({"ok": True})
         if request.method == "PUT":
             b = _body()
@@ -473,8 +724,7 @@ def batch_item(bid):
             settings = json.loads(row["settings"] or "{}")
             if "settings" in b:
                 settings = B.clean_settings(b["settings"], base=settings)
-            c.execute("UPDATE batches SET name=?, plan=?, settings=?, updated=? WHERE id=?",
-                      (name, plan, json.dumps(settings), time.time(), bid))
+            _update(c, "batches", bid, name=name, plan=plan, settings=json.dumps(settings))
             row = _get_batch(c, bid)
         return jsonify(_batch(row))
 
@@ -493,30 +743,25 @@ def batch_action(bid, action):
             amounts = P.compute(plan)
             if amounts["problems"]:
                 return _err("fix the plan first: " + "; ".join(amounts["problems"]))
-            c.execute("UPDATE batches SET status='running', plan=?, frozen=?, started=?, updated=? "
-                      "WHERE id=?", (json.dumps(plan), json.dumps(amounts), _ts(b.get("ts"), now),
-                                     now, bid))
+            _update(c, "batches", bid, status="running", plan=json.dumps(plan), frozen=json.dumps(amounts),
+                    started=_ts(b.get("ts"), now))
         elif action == "finish":
             if row["status"] != "running":
                 return _err("only a running batch can be finished", 409)
-            c.execute("UPDATE batches SET status='finished', finished=?, updated=? WHERE id=?",
-                      (_ts(b.get("ts"), now), now, bid))
+            _update(c, "batches", bid, status="finished", finished=_ts(b.get("ts"), now))
         elif action == "reopen":
             if row["status"] != "finished":
                 return _err("only a finished batch can be reopened", 409)
-            c.execute("UPDATE batches SET status='running', finished=NULL, updated=? WHERE id=?",
-                      (now, bid))
+            _update(c, "batches", bid, status="running", finished=None)
         elif action == "template":
             name = str(b.get("name") or "").strip()
             if not name:
                 return _err("name missing")
             try:
-                cur = c.execute("INSERT INTO templates (name, plan, created, updated) "
-                                "VALUES (?,?,?,?)", (name, row["plan"], now, now))
+                tid = _insert(c, "templates", name=name, plan=row["plan"])
             except sqlite3.IntegrityError:
                 return _err(f'a template named "{name}" already exists', 409)
-            return jsonify(_template(c.execute("SELECT * FROM templates WHERE id=?",
-                                               (cur.lastrowid,)).fetchone()))
+            return jsonify(_template(c.execute("SELECT * FROM templates WHERE id=?", (tid,)).fetchone()))
         else:
             return _err("unknown action", 404)
         return jsonify(_batch(_get_batch(c, bid)))
@@ -524,14 +769,14 @@ def batch_action(bid, action):
 
 # ---------------------------------------------------------------- events
 def _event(row) -> dict:
-    return {"id": row["id"], "ts": row["ts"], "kind": row["kind"],
+    return {"id": row["id"], "uid": row["uid"], "ts": row["ts"], "kind": row["kind"],
             "data": json.loads(row["data"] or "{}"), "note": row["note"],
             "excluded": bool(row["excluded"]), "created": row["created"]}
 
 
 def _events(c, bid) -> list[dict]:
     return [_event(r) for r in c.execute(
-        "SELECT * FROM batch_events WHERE batch_id=? ORDER BY ts, id", (bid,))]
+        f"SELECT * FROM batch_events WHERE batch_id=? AND {LIVE} ORDER BY ts, id", (bid,))]
 
 
 def _event_in(b: dict, old: dict | None = None):
@@ -574,28 +819,25 @@ def events(bid):
         ts, kind, data, note, excluded = e
         if row["status"] == "planned" and kind not in B.EVENT_KINDS_BEFORE_START:
             return _err("start the batch first", 409)
-        cur = c.execute("INSERT INTO batch_events (batch_id, ts, kind, data, note, excluded, created) "
-                        "VALUES (?,?,?,?,?,?,?)",
-                        (bid, ts, kind, json.dumps(data), note, int(excluded), time.time()))
-        return jsonify(_event(c.execute("SELECT * FROM batch_events WHERE id=?",
-                                        (cur.lastrowid,)).fetchone()))
+        eid = _insert(c, "batch_events", batch_id=bid, ts=ts, kind=kind, data=json.dumps(data), note=note,
+                      excluded=int(excluded))
+        return jsonify(_event(c.execute("SELECT * FROM batch_events WHERE id=?", (eid,)).fetchone()))
 
 
 @bp.route("/api/batches/<int:bid>/events/<int:eid>", methods=["PUT", "DELETE"])
 def event_item(bid, eid):
     with _conn() as c:
-        row = c.execute("SELECT * FROM batch_events WHERE id=? AND batch_id=?", (eid, bid)).fetchone()
-        if not row:
+        row = c.execute(f"SELECT * FROM batch_events WHERE id=? AND batch_id=? AND {LIVE}", (eid, bid)).fetchone()
+        if not row or not _get_batch(c, bid):
             return _err("no such event", 404)
         if request.method == "DELETE":
-            c.execute("DELETE FROM batch_events WHERE id=?", (eid,))
+            _delete(c, "batch_events", eid)
             return jsonify({"ok": True})
         e = _event_in(_body(), _event(row))
         if isinstance(e, str):
             return _err(e)
         ts, kind, data, note, excluded = e
-        c.execute("UPDATE batch_events SET ts=?, kind=?, data=?, note=?, excluded=? WHERE id=?",
-                  (ts, kind, json.dumps(data), note, int(excluded), eid))
+        _update(c, "batch_events", eid, ts=ts, kind=kind, data=json.dumps(data), note=note, excluded=int(excluded))
         return jsonify(_event(c.execute("SELECT * FROM batch_events WHERE id=?", (eid,)).fetchone()))
 
 
@@ -668,7 +910,7 @@ def batch_rice(bid):
             return _err("no such batch", 404)
         plan = P.normalize(json.loads(row["plan"]))
         plan = P.normalize({**plan, "rice": {**plan["rice"], **(_body().get("rice") or {})}})
-        c.execute("UPDATE batches SET plan=?, updated=? WHERE id=?", (json.dumps(plan), time.time(), bid))
+        _update(c, "batches", bid, plan=json.dumps(plan))
         return jsonify(_batch(_get_batch(c, bid)))
 
 
@@ -681,10 +923,10 @@ def batch_reference(bid):
         if not row:
             return _err("no such batch", 404)
         rid = P.ref_id(_body().get("reference"))
-        if rid and not c.execute("SELECT 1 FROM reference_curves WHERE id=?", (rid,)).fetchone():
+        if rid and not c.execute(f"SELECT 1 FROM reference_curves WHERE id=? AND {LIVE}", (rid,)).fetchone():
             return _err("no such reference", 404)
         plan = P.normalize({**json.loads(row["plan"]), "reference": rid})
-        c.execute("UPDATE batches SET plan=?, updated=? WHERE id=?", (json.dumps(plan), time.time(), bid))
+        _update(c, "batches", bid, plan=json.dumps(plan))
         return jsonify(_batch(_get_batch(c, bid)))
 
 
@@ -701,7 +943,8 @@ def _koji_links(c) -> list[dict]:
     """Every koji lot linked to a fermenter run: [{batch_id, batch, lot_id, lot, link}]."""
     out = []
     for r in c.execute("SELECT e.id, e.data, b.id AS bid, b.name FROM batch_events e "
-                       "JOIN batches b ON b.id = e.batch_id WHERE e.kind='rice'"):
+                       "JOIN batches b ON b.id = e.batch_id "
+                       "WHERE e.kind='rice' AND e.deleted IS NULL AND b.deleted IS NULL"):
         d = json.loads(r["data"] or "{}")
         lnk = K.link(d.get("run")) if d.get("kind") == "koji" else None
         if lnk:
@@ -759,7 +1002,7 @@ def links():
     now = time.time()
     with _conn() as c:
         trackers = {}
-        for r in c.execute("SELECT * FROM batches WHERE started IS NOT NULL ORDER BY started"):
+        for r in c.execute(f"SELECT * FROM batches WHERE started IS NOT NULL AND {LIVE} ORDER BY started"):
             dev = B.clean_settings(json.loads(r["settings"] or "{}"))["tracker"]
             if dev:
                 trackers.setdefault(dev, []).append({"batch_id": r["id"], "batch": r["name"], "status": r["status"],
@@ -789,7 +1032,7 @@ def batch_tasks(bid):
         if not row:
             return _err("no such batch", 404)
         plan = P.normalize({**json.loads(row["plan"]), "tasks": _body().get("tasks") or []})
-        c.execute("UPDATE batches SET plan=?, updated=? WHERE id=?", (json.dumps(plan), time.time(), bid))
+        _update(c, "batches", bid, plan=json.dumps(plan))
         return jsonify(_batch(_get_batch(c, bid)))
 
 

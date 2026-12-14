@@ -392,6 +392,152 @@ class Api(unittest.TestCase):
         self.assertAlmostEqual(r.get_json()["amounts"]["water_ml"], 1300)
 
 
+@unittest.skipIf(flask is None, "Flask not installed")
+class SchemaAndAudit(unittest.TestCase):
+    """Schema 4 (brewing.py): numbered migrations with backup, uids, soft
+    delete, append-only audit log, read-only mode for newer databases."""
+
+    def setUp(self):
+        import brewing
+        self.brewing = brewing
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.tmp.name, "brewing.db")
+        app = flask.Flask(__name__)
+        app.register_blueprint(brewing.bp)
+        self.c = app.test_client()
+
+    def tearDown(self):
+        self.brewing.MIGRATIONS[4] = self.brewing._m4
+        self.tmp.cleanup()
+
+    def db(self):
+        c = sqlite3.connect(self.path)
+        c.row_factory = sqlite3.Row
+        return c
+
+    def schema3(self):
+        """A schema-3 database as the dashboard wrote it before schema 4."""
+        c = sqlite3.connect(self.path)
+        c.executescript(self.brewing.SCHEMA)
+        c.executescript("""
+            INSERT INTO meta VALUES ('schema', '3'), ('seeded', '1'), ('prices', '{"rice_kg": 5}');
+            INSERT INTO templates (name, plan, created, updated) VALUES ('A', '{}', 1, 1), ('B', '{}', 1, 1),
+                                                                        ('C', '{}', 1, 1);
+            DELETE FROM templates WHERE id = 3;
+            INSERT INTO batches (name, plan, settings, created, updated) VALUES ('b1', '{}', '{}', 2, 2);
+            INSERT INTO batch_events (batch_id, ts, kind, data, created) VALUES (1, 10, 'note', '{}', 11),
+                                                                                (1, 12, 'note', '{}', 13);
+            INSERT INTO reference_curves (name, data, created, updated) VALUES ('R', '{}', 3, 3);""")
+        c.commit()
+        c.close()
+
+    def test_schema_3_is_migrated_with_backup(self):
+        self.schema3()
+        self.brewing.init(self.tmp.name)
+        baks = [f for f in os.listdir(self.tmp.name) if f.startswith("brewing.db.schema3-")]
+        self.assertEqual(len(baks), 1)
+        b = sqlite3.connect(os.path.join(self.tmp.name, baks[0]))
+        self.assertEqual(b.execute("SELECT value FROM meta WHERE key='schema'").fetchone()[0], "3")
+        b.close()
+        c = self.db()
+        self.assertEqual(c.execute("SELECT value FROM meta WHERE key='schema'").fetchone()[0], "4")
+        uids = []
+        for t in self.brewing.RECORDS:
+            uids += [r[0] for r in c.execute(f"SELECT uid FROM {t}")]
+        self.assertEqual(len(uids), 6)                      # 2 templates, batch, 2 events, reference
+        self.assertEqual(len(set(uids)), 6)
+        self.assertTrue(all(len(u) == 36 for u in uids))
+        self.assertEqual([tuple(r) for r in c.execute("SELECT created, updated FROM batch_events")],
+                         [(11, 11), (13, 13)])
+        # the migration itself is one audit entry: the version change
+        log = [dict(r) for r in c.execute("SELECT tbl, uid, action, old, new FROM audit")]
+        self.assertEqual(len(log), 1)
+        self.assertEqual((log[0]["tbl"], log[0]["uid"], log[0]["action"]), ("meta", "schema", "update"))
+        self.assertEqual((json.loads(log[0]["old"])["value"], json.loads(log[0]["new"])["value"]), (3, 4))
+        c.close()
+        # ids of templates deleted before the migration are not handed out again
+        t = self.c.post("/api/templates", json={"name": "D"}).get_json()
+        self.assertEqual(t["id"], 4)
+        self.assertEqual(len(t["uid"]), 36)
+        self.assertEqual(self.c.get("/api/brewing/prices").get_json()["rice_kg"], 5)
+        e = self.c.get("/api/batches/1/events").get_json()
+        self.assertEqual(len({x["uid"] for x in e}), 2)
+        n = len(os.listdir(self.tmp.name))
+        self.brewing.init(self.tmp.name)                            # restart: nothing to do, no new backup
+        self.assertEqual(len(os.listdir(self.tmp.name)), n)
+
+    def test_failed_migration_leaves_the_database_untouched(self):
+        self.schema3()
+
+        def broken(c):
+            c.execute("ALTER TABLE batches ADD COLUMN half_done TEXT")
+            raise RuntimeError("boom")
+        self.brewing.MIGRATIONS[4] = broken
+        with self.assertRaises(RuntimeError):
+            self.brewing.init(self.tmp.name)
+        c = self.db()
+        self.assertEqual(c.execute("SELECT value FROM meta WHERE key='schema'").fetchone()[0], "3")
+        self.assertNotIn("half_done", [r[1] for r in c.execute("PRAGMA table_info(batches)")])
+        c.close()
+
+    def test_soft_delete_and_audit_log(self):
+        self.brewing.init(self.tmp.name)
+        t = self.c.post("/api/templates", json={"name": "Ginjo"}).get_json()
+        self.c.put(f"/api/templates/{t['id']}", json={"name": "Ginjo 2"})
+        self.c.put(f"/api/templates/{t['id']}", json={"name": "Ginjo 2"})        # no change: not logged
+        self.assertTrue(self.c.delete(f"/api/templates/{t['id']}").get_json()["ok"])
+        self.assertEqual(self.c.get(f"/api/templates/{t['id']}").status_code, 404)
+        self.assertNotIn("Ginjo 2", [x["name"] for x in self.c.get("/api/templates").get_json()])
+        again = self.c.post("/api/templates", json={"name": "Ginjo 2"})         # the name is free again
+        self.assertEqual(again.status_code, 200)
+        self.assertEqual(self.c.post("/api/templates", json={"name": "Ginjo 2"}).status_code, 409)
+
+        log = self.c.get(f"/api/brewing/audit?table=templates&id={t['id']}").get_json()
+        self.assertEqual([x["action"] for x in log], ["delete", "update", "insert"])   # newest first
+        self.assertEqual((log[1]["old"]["name"], log[1]["new"]["name"]), ("Ginjo", "Ginjo 2"))
+        self.assertEqual(log[2]["new"]["plan"]["koji_pct"], P.normalize(None)["koji_pct"])  # JSON, not text
+        self.assertTrue(all(x["who"] is None and x["uid"] == t["uid"] for x in log))
+
+        b = self.c.post("/api/batches", json={"name": "x"}).get_json()
+        self.c.post(f"/api/batches/{b['id']}/start", json={})
+        e = self.c.post(f"/api/batches/{b['id']}/events", json={"kind": "note", "note": "hi"}).get_json()
+        self.c.put(f"/api/batches/{b['id']}/events/{e['id']}", json={"note": "hello"})
+        self.c.delete(f"/api/batches/{b['id']}/events/{e['id']}")
+        self.assertEqual(self.c.get(f"/api/batches/{b['id']}/events").get_json(), [])
+        self.c.delete(f"/api/batches/{b['id']}")
+        self.assertEqual(self.c.get(f"/api/batches/{b['id']}/events").status_code, 404)
+        log = self.c.get(f"/api/brewing/audit?batch={b['id']}").get_json()
+        self.assertEqual([(x["table"], x["action"]) for x in log],
+                         [("batches", "delete"), ("batch_events", "delete"), ("batch_events", "update"),
+                          ("batch_events", "insert"), ("batches", "update"), ("batches", "insert")])
+        c = self.db()
+        self.assertEqual(c.execute("SELECT COUNT(*) FROM batch_events").fetchone()[0], 1)   # still stored
+        with self.assertRaises(sqlite3.DatabaseError):
+            c.execute("UPDATE audit SET who='me'")
+        with self.assertRaises(sqlite3.DatabaseError):
+            c.execute("DELETE FROM audit")
+        c.close()
+
+    def test_newer_database_is_read_only(self):
+        self.brewing.init(self.tmp.name)
+        c = self.db()
+        c.execute("UPDATE meta SET value='99' WHERE key='schema'")
+        c.commit()
+        c.close()
+        before = sorted(os.listdir(self.tmp.name))
+        self.brewing.init(self.tmp.name)
+        s = self.c.get("/api/brewing/status").get_json()
+        self.assertEqual((s["schema"], s["supported"], s["read_only"]), (99, 4, True))
+        self.assertEqual(len(self.c.get("/api/templates").get_json()), 1)              # reading works
+        r = self.c.post("/api/batches", json={"name": "x"})
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("read-only", r.get_json()["error"])
+        self.assertEqual(self.c.put("/api/brewing/prices", json={}).status_code, 409)
+        self.assertEqual(self.c.post("/api/sake/calc", json={}).status_code, 200)      # computing works
+        self.assertEqual(sorted(os.listdir(self.tmp.name)), before)                    # no backup, no change
+        self.brewing.READONLY = None
+
+
 
 
 class KojiRunTest(unittest.TestCase):

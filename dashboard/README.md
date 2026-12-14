@@ -61,6 +61,11 @@ the setpoints.
 - `data/profile.json` — the saved profile points
 - `data/brewing.db` — recipe templates, sake batches, their rice lots, additions,
   measurements and notes, reference courses, instrument settings, price list
+  - every record has a UUID, `created_by` / `updated_by` (empty until there are user profiles)
+    and a deletion mark: deleting hides a record, it stays stored
+  - `audit` table: append-only log of every insert, change and deletion with the old and new row
+  - schema updates run as numbered steps at start-up, after a backup copy
+    `brewing.db.schema<N>-<time>.bak`; a database from a newer version is opened read-only
 
 ## API quick reference
 
@@ -93,6 +98,8 @@ the setpoints.
 | POST | `/api/sake/rice` | draft rice lot → net weights and gains |
 | GET/PUT | `/api/brewing/instruments` | calibration defaults, pycnometer flasks, tares for weighing rice |
 | GET/PUT | `/api/brewing/prices` | price list, copied into each new batch |
+| GET | `/api/brewing/status` | schema version of `brewing.db`, read-only state |
+| GET | `/api/brewing/audit` | change log, newest first: `?table=&id=` one record, `?batch=` a batch with its events, `?limit=` |
 
 ## Tests
 
