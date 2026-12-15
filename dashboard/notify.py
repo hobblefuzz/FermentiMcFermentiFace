@@ -360,16 +360,17 @@ def evaluate(snap: dict, st: dict, cfg: dict, now: float) -> list[dict]:
         bl = link(f"batches/{b['id']}")
         texts = dict(zip(b.get("warning_codes") or [], b.get("warnings") or []))
         codes = [c for c in texts if c not in QUIET_CODES]
+        new = str(b["id"]) not in wst                   # first seen (imported, reopened): its state counts as known
         old = set(wst.get(str(b["id"])) or [])
         for c in codes:
-            if c not in old and arm:
+            if c not in old and arm and not new:
                 msgs.append(_msg("batches", f"{b['name']}: warning", texts[c], bl, emoji="warning",
                                  tag=f"batch_{b['id']}_{c}"))
         wst[str(b["id"])] = codes
         end = b.get("target_date")
         if end and now >= end and not b.get("pressed") and b["id"] not in ended:
             ended.add(b["id"])
-            if arm:
+            if arm and not new:
                 what = "Fermentation done" if b.get("end_criterion") == "done" else "Target Baumé reached"
                 text = f"{what} according to the forecast ({_date(end)})."
                 if b.get("abv_at_target") is not None:

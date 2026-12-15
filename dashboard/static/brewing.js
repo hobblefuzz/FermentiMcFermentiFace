@@ -32,6 +32,37 @@
   }
   const fail = e => alert(e.message || e);
 
+  // Exchange files (export.json of templates and batches): a trial run shows
+  // what the import would create, then it is imported. Returns the result or null.
+  async function importFile(file) {
+    let d;
+    try { d = JSON.parse(await file.text()); }
+    catch (e) { alert(`${file.name} is not a JSON file.`); return null; }
+    try {
+      const dry = await api("POST", "/api/import?dry=1", d);
+      const inUse = x => x.from ? ` (the name "${x.from}" is in use)` : "";
+      const ln = [
+        ...dry.templates.map(t => `• Template "${t.name}"${inUse(t)}`),
+        ...dry.batches.map(b => `• Batch "${b.name}"${inUse(b)}: ${STATUS[b.status]}, ${b.events} entries`
+          + (b.tracker_temps ? `, ${b.tracker_temps} tracker temperatures` : "")
+          + (b.koji_runs ? `, ${b.koji_runs} koji run${b.koji_runs > 1 ? "s" : ""}` : "")),
+        ...dry.references.map(r => `• Reference "${r.name}" ${r.existing ? "(already here, used as it is)" : `(new)${inUse(r)}`}`)];
+      const when = dry.exported ? `, exported ${fmtDate(dry.exported)}` : "";
+      if (!confirm(`Import ${file.name}${when}:\n\n${ln.join("\n")}`
+        + (dry.notes.length ? "\n\n" + dry.notes.join("\n") : "")
+        + "\n\nTemplates and batches already here stay as they are.")) return null;
+      return await api("POST", "/api/import", d);
+    } catch (e) { fail(e); return null; }
+  }
+  // an "Import …" button: picks a file, imports it, then after(result)
+  function importButton(btn, after) {
+    const inp = document.createElement("input");
+    inp.type = "file"; inp.accept = ".json,application/json"; inp.hidden = true;
+    btn.after(inp);
+    btn.onclick = () => { inp.value = ""; inp.click(); };
+    inp.onchange = async () => { const r = inp.files[0] && await importFile(inp.files[0]); if (r) after(r); };
+  }
+
   const BASES = [["water_total", "per L total water"], ["water_stage", "per L water of the stage"],
                  ["rice_total", "per kg rice"], ["fixed", "fixed amount"]];
   const STATUS = { planned: "planned", running: "running", finished: "finished" };
@@ -613,7 +644,8 @@
     const now = Date.now() / 1000;
     vb.innerHTML = `
       <section class="card">
-        <div class="card-head"><h2>Batches</h2></div>
+        <div class="card-head"><h2>Batches</h2>
+          <div class="headbtns"><button id="bImport" title="A batch exported from this or another dashboard (⬇ JSON on a batch)">Import …</button></div></div>
         <div class="proflib">
           <select id="nbTemplate">${tpls.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}
             <option value="">— empty plan —</option></select>
@@ -632,6 +664,10 @@
         : '<p class="hint">No batches yet. Pick a template and create the first one.</p>'}
       </section>`;
     vb.querySelectorAll("tr[data-href]").forEach(tr => tr.onclick = () => location.hash = tr.dataset.href);
+    importButton($("bImport"), r => {
+      templatesCache = [];
+      if (r.batches.length === 1) location.hash = "batches/" + r.batches[0].id; else batchList();
+    });
     $("nbCreate").onclick = async () => {
       const tid = $("nbTemplate").value;
       try {
@@ -686,6 +722,7 @@
           <button id="bTpl">Save as template …</button>
           ${started ? '<button id="bRef" title="The measurements as a new reference course">Save as reference …</button>' : ""}
           <a class="btnlink" href="/api/batches/${b.id}/export.xlsx" title="Plan, schedule, rice lots, additions, measurements, koji runs">⬇ Excel</a>
+          <a class="btnlink" href="/api/batches/${b.id}/export.json" title="The whole batch as a file to import into this or another dashboard: plan, entries, reference, tracker temperatures, koji runs">⬇ JSON</a>
           ${started ? `<a class="btnlink" href="/api/batches/${b.id}/export.csv" title="Measurements (German Excel: ; and decimal comma)">⬇ CSV</a>
           <a class="btnlink" href="/api/batches/${b.id}/schedule.ics" title="Open tasks as calendar events">⬇ Calendar</a>` : ""}
           <button id="bDel" class="stop">Delete</button>
@@ -1902,7 +1939,8 @@
         <div class="card-head"><div class="htitle"><h2>Koji runs</h2><span class="help" data-tip="${esc(help)}">?</span></div></div>
         ${lots.map(k => `<div class="krun">
           <div class="khead"><b>${esc(k.name)}</b>
-            ${k.run ? `<span class="dim">${esc(span(k.run))}</span>
+            ${k.run && k.run.imported ? `<span class="dim">${esc(span(k.run))} · copy from the import</span>`
+            : k.run ? `<span class="dim">${esc(span(k.run))}</span>
               <span class="kbtns"><button class="kChange" data-k="${k.id}">Change</button><button class="kUnlink" data-k="${k.id}">Unlink</button></span>`
               : `<span class="dim">no fermenter run linked${k.suggest ? " · suggestion below" : ""}</span>`}
           </div>
@@ -2429,7 +2467,9 @@
     vt.innerHTML = `
       <section class="card">
         <div class="card-head"><div class="htitle"><h2>Templates</h2>
-          <span class="help" data-tip="A template holds shares in percent and the batch size; a new batch starts as a copy of it. A batch can be saved back as a template. A new template starts empty (no stages, additions or tasks) or as a copy of an example; Duplicate on a template copies it.">?</span></div></div>
+          <span class="help" data-tip="A template holds shares in percent and the batch size; a new batch starts as a copy of it. A batch can be saved back as a template. A new template starts empty (no stages, additions or tasks) or as a copy of an example; Duplicate on a template copies it. Export all / ⬇ JSON on a template: a file to import into this or another dashboard, with the reference course a template names.">?</span></div>
+          <div class="headbtns">${tpls.length ? '<a class="btnlink" href="/api/templates/export.json">⬇ Export all</a>' : ""}
+            <button id="tImport">Import …</button></div></div>
         <div class="proflib">
           <label class="refpick">Start from <select id="ntFrom">${exs.map(e => `<option value="${esc(e.key)}" data-name="${esc(e.name)}">${esc(e.label)}</option>`).join("")}</select></label>
           <input id="ntName" class="txt" placeholder="Name of a new template">
@@ -2442,6 +2482,11 @@
         </table></div>` : '<p class="hint">No templates.</p>'}
       </section>`;
     vt.querySelectorAll("tr[data-href]").forEach(tr => tr.onclick = () => location.hash = tr.dataset.href);
+    importButton($("tImport"), r => {
+      if (r.templates.length === 1 && !r.batches.length) location.hash = "templates/" + r.templates[0].id;
+      else if (r.batches.length === 1) location.hash = "batches/" + r.batches[0].id;
+      else templateList();
+    });
     const fromName = () => { const o = $("ntFrom") && $("ntFrom").selectedOptions[0]; return o ? o.dataset.name : ""; };
     if ($("ntFrom")) $("ntFrom").onchange = () => { $("ntName").placeholder = fromName() || "Name of a new template"; };
     $("ntCreate").onclick = async () => {
@@ -2469,6 +2514,7 @@
           <button id="tSave">Save</button>
           <button id="tBatch" class="go">+ New batch from this template</button>
           <button id="tDup">Duplicate</button>
+          <a class="btnlink" href="/api/templates/${id}/export.json" title="A file to import into this or another dashboard (with the reference course it names); saved changes only">⬇ JSON</a>
           <button id="tDel" class="stop">Delete</button>
         </div>
       </section>

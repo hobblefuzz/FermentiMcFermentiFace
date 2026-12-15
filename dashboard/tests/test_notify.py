@@ -109,6 +109,7 @@ class Evaluate(unittest.TestCase):
 
     def test_batch_warnings_once_each(self):
         W = lambda *codes: snap(batches=[batch(warning_codes=list(codes), warnings=[f"text {c}" for c in codes])])
+        self.assertEqual(self.ev(W()), [])                             # seen (started) without warnings
         m = self.ev(W("stall"))
         self.assertEqual((m[0]["title"], m[0]["text"], m[0]["link"]),
                          ("261107: warning", "text stall", "http://dash:8080/#batches/1"))
@@ -119,8 +120,12 @@ class Evaluate(unittest.TestCase):
         self.assertEqual(self.ev(W("stall", "tome_not_logged")), [])   # a hint only
         self.ev(snap(other=[1]))                                       # finished: forgotten
         self.assertNotIn("1", self.st["warnings"])
+        self.assertEqual(self.ev(W("stall")), [])                      # reopened / imported: known as it is
+        self.assertEqual(len(self.ev(W("stall", "molality_warn"))), 1)
 
     def test_end_of_the_fermentation_once(self):
+        for i in (1, 2, 3, 4):                                         # running before the end
+            self.ev(snap(batches=[batch(id=i, target_date=NOW + 86400)]))
         b = batch(target_date=NOW - 60, end_criterion="done", abv_at_target=16.2)
         m = self.ev(snap(batches=[b]))
         self.assertEqual(m[0]["title"], "261107: fermentation done")
@@ -130,6 +135,7 @@ class Evaluate(unittest.TestCase):
         self.assertEqual(self.ev(snap(batches=[batch(id=3, target_date=NOW + 3600)])), [])
         m = self.ev(snap(batches=[batch(id=4, target_date=NOW - 60)]))
         self.assertEqual(m[0]["title"], "261107: target baumé reached")
+        self.assertEqual(self.ev(snap(batches=[batch(id=5, target_date=NOW - 86400)])), [])   # imported: past end
 
     def test_daily_overview(self):
         self.cfg["digest_hour"] = 7

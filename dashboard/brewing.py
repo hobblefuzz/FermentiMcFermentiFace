@@ -13,6 +13,8 @@ Stored in data/brewing.db (SQLite), separate from the high-volume telemetry.
   meta       schema version, seeding flag, instrument settings, price list
   water_sources, water_profiles  brewing-water library (sake/water.py, schema 5):
              analyses of waters, target profiles with must / should limits
+  snapshots  log data an imported batch brought along (schema 6): its tracker
+             temperatures, the fermenter runs of its koji lots
   audit      append-only change log of all tables above (schema 4)
 
 Schema 4: every record has a uid (UUID, stable across databases), created_by /
@@ -52,6 +54,9 @@ Endpoints (JSON):
   PUT  /api/batches/<id>/tasks        the batch's tasks (any status)
   GET  /api/batches/<id>/yield        expected / pressed yield, dilution, costs
   GET  /api/batches/<id>/export.xlsx · export.csv (measurements) · schedule.ics
+  GET  /api/batches/<id>/export.json  the batch to import elsewhere (exchange file, below)
+  GET  /api/templates/<id>/export.json · /api/templates/export.json (all)
+  POST /api/import                    exchange file -> new templates / batches; ?dry=1 only reports
   GET  /api/schedule.ics       open tasks of all running batches as one calendar
   POST /api/sake/rice                 draft rice lot -> net weights and gains
   GET/PUT /api/brewing/instruments    calibration defaults, flasks, tares
@@ -101,7 +106,7 @@ DEVICES = None   # () -> [device ids]: known trackers, set by init()
 RUNS = None      # () -> [{t0, t1, ongoing, steps}]: fermenter runs, set by init()
 SERIES = None    # (t0, t1) -> ([(ts, core, chamber, rh, heater)], steps): fermenter log
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 # Baseline = the layout of schema 3. init() creates it for a new database and
 # then applies the numbered migrations (MIGRATIONS) up to SCHEMA_VERSION, so a
@@ -145,7 +150,7 @@ CREATE TABLE IF NOT EXISTS reference_curves (
 """
 
 RECORDS = ("templates", "batches", "batch_events", "reference_curves",    # tables with uid / who / deleted
-           "water_sources", "water_profiles")
+           "water_sources", "water_profiles", "snapshots")
 AUDITED = RECORDS + ("meta",)
 JSON_COLS = {"plan", "frozen", "settings", "data", "value"}               # logged as JSON, not as text
 NOW = "((julianday('now') - 2440587.5) * 86400.0)"                       # unix time in SQL
@@ -213,7 +218,21 @@ def _m5(c):
         c.execute(f"CREATE UNIQUE INDEX {t}_name ON {t}(name) WHERE {LIVE}")
 
 
-MIGRATIONS = {4: _m4, 5: _m5}      # version -> step from version - 1
+def _m6(c):
+    """Schema 6: log data an imported batch brought along (exchange file):
+    kind 'tracker' = its tracker temperatures {device, temps: [[ts, °C]]};
+    kind 'koji' = the fermenter run of a koji lot (event_id) {t0, t1, steps,
+    series}. The batch shows them in place of the local logs."""
+    c.execute("CREATE TABLE snapshots (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+              "batch_id INTEGER NOT NULL REFERENCES batches(id) ON DELETE CASCADE, "
+              "event_id INTEGER REFERENCES batch_events(id) ON DELETE CASCADE, kind TEXT NOT NULL, "
+              "data TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL, uid TEXT, "
+              "created_by TEXT, updated_by TEXT, deleted REAL)")
+    c.execute("CREATE UNIQUE INDEX snapshots_uid ON snapshots(uid)")
+    c.execute("CREATE INDEX snapshots_batch ON snapshots(batch_id)")
+
+
+MIGRATIONS = {4: _m4, 5: _m5, 6: _m6}      # version -> step from version - 1
 
 
 def _jrow(alias: str, cols: list[str]) -> str:
@@ -920,15 +939,37 @@ def set_lot_time(bid: int, eid: int, field: str, value: float):
     return old["data"].get(field)
 
 
-def _tracker_temps(batch) -> list:
+def _snapshots(c, bid) -> dict:
+    """Log data the batch brought along from an import: {"tracker": {device,
+    temps} | None, "koji": {lot id: {t0, t1, steps, series}}}."""
+    out = {"tracker": None, "koji": {}}
+    for r in c.execute(f"SELECT kind, event_id, data FROM snapshots WHERE batch_id=? AND {LIVE} ORDER BY id",
+                       (bid,)):
+        d = json.loads(r["data"] or "{}")
+        if r["kind"] == "tracker":
+            out["tracker"] = d
+        elif r["kind"] == "koji" and r["event_id"]:
+            out["koji"][r["event_id"]] = d
+    return out
+
+
+def _tracker_temps(batch, snap=None) -> list:
+    """[(ts, °C)]: the temperatures brought along from an import, then the
+    log of the batch's tracker (from the end of those on)."""
+    pts = [tuple(p) for p in ((snap or {}).get("tracker") or {}).get("temps") or []]
     dev = batch["settings"]["tracker"]
     if not (TEMPS and dev and batch["started"]):
-        return []
+        return pts
+    t0, t1 = batch["started"], batch["finished"] or time.time()
+    if pts:
+        t0 = max(t0, pts[-1][0] + 1)
+    if t0 >= t1:
+        return pts
     try:
-        return list(TEMPS(dev, batch["started"], batch["finished"] or time.time()))
+        return pts + list(TEMPS(dev, t0, t1))
     except Exception as e:             # the batch view must not fail on the tracker log
         print("[brewing] tracker temps:", e)
-        return []
+        return pts
 
 
 @bp.route("/api/batches/<int:bid>/analysis")
@@ -937,8 +978,8 @@ def analysis(bid):
         batch, err = _started(c, bid)
         if err:
             return err
-        evs, prices, ref = _events(c, bid), _prices(c), _ref_for(c, batch["plan"])
-    return jsonify(B.analyze(batch, evs, _tracker_temps(batch), now=time.time(), prices=prices, reference=ref))
+        evs, prices, ref, snap = _events(c, bid), _prices(c), _ref_for(c, batch["plan"]), _snapshots(c, bid)
+    return jsonify(B.analyze(batch, evs, _tracker_temps(batch, snap), now=time.time(), prices=prices, reference=ref))
 
 
 @bp.route("/api/batches/<int:bid>/yield")
@@ -948,9 +989,9 @@ def batch_yield(bid):
         if not row:
             return _err("no such batch", 404)
         batch, evs, prices = _batch(row), _events(c, bid), _prices(c)
-        ref = _ref_for(c, batch["plan"])
+        ref, snap = _ref_for(c, batch["plan"]), _snapshots(c, bid)
     if batch["started"]:                 # with the forecast's ABV
-        an = B.analyze(batch, evs, _tracker_temps(batch), now=time.time(), prices=prices, reference=ref)
+        an = B.analyze(batch, evs, _tracker_temps(batch, snap), now=time.time(), prices=prices, reference=ref)
         return jsonify({"yield": an["yield"], "costs": an["costs"]})
     return jsonify(B._finite(B.production(batch, evs, prices)))
 
@@ -1019,11 +1060,14 @@ def _runs() -> list:
 
 
 def _koji_links(c) -> list[dict]:
-    """Every koji lot linked to a fermenter run: [{batch_id, batch, lot_id, lot, link}]."""
+    """Every koji lot linked to a fermenter run of this log: [{batch_id,
+    batch, lot_id, lot, link}]; lots with a run brought along from an import
+    are not."""
     out = []
     for r in c.execute("SELECT e.id, e.data, b.id AS bid, b.name FROM batch_events e "
                        "JOIN batches b ON b.id = e.batch_id "
-                       "WHERE e.kind='rice' AND e.deleted IS NULL AND b.deleted IS NULL"):
+                       "WHERE e.kind='rice' AND e.deleted IS NULL AND b.deleted IS NULL AND NOT EXISTS "
+                       "(SELECT 1 FROM snapshots s WHERE s.event_id = e.id AND s.deleted IS NULL)"):
         d = json.loads(r["data"] or "{}")
         lnk = K.link(d.get("run")) if d.get("kind") == "koji" else None
         if lnk:
@@ -1043,9 +1087,10 @@ def batch_koji(bid):
         return jsonify(_koji(c, _batch(row), _events(c, bid)))
 
 
-def _koji(c, batch, evs) -> dict:
+def _koji(c, batch, evs, snap=None) -> dict:
     now = time.time()
     lots = [x for x in B.lots(batch, evs) if x["kind"] == "koji"]
+    snap = _snapshots(c, batch["id"]) if snap is None else snap
     links = _koji_links(c)
     runs = _runs()
     for r in runs:                                      # who already uses a run
@@ -1056,7 +1101,13 @@ def _koji(c, batch, evs) -> dict:
     for x in lots:
         item = {"id": x["id"], "name": x["name"], "ts": x["ts"], "link": None, "run": None, "suggest": None}
         lnk = K.link(x.get("run"))
-        if lnk:
+        s = snap["koji"].get(x["id"])
+        if s:                                           # brought along from an import
+            item["link"] = lnk or {"t0": s["t0"], "t1": s["t1"]}
+            item["run"] = {"t0": s["t0"], "t1": s["t1"], "ongoing": False, "steps": s["steps"],
+                           "stats": K.stats(s["series"], s["t0"], s["t1"]), "series": s["series"],
+                           "imported": True}
+        elif lnk:
             t0, t1, ongoing = K.resolve(lnk, runs, now)
             try:
                 series, steps = SERIES(t0, t1) if SERIES else ([], [])
@@ -1120,20 +1171,26 @@ def _export_parts(bid):
         row = _get_batch(c, bid)
         if not row:
             return None
-        batch, evs, prices = _batch(row), _events(c, bid), _prices(c)
-        koji, ref = _koji(c, batch, evs)["lots"], _ref_for(c, batch["plan"])
-    an = (B.analyze(batch, evs, _tracker_temps(batch), now=time.time(), prices=prices, reference=ref)
+        batch, evs, prices, snap = _batch(row), _events(c, bid), _prices(c), _snapshots(c, bid)
+        koji, ref = _koji(c, batch, evs, snap)["lots"], _ref_for(c, batch["plan"])
+    an = (B.analyze(batch, evs, _tracker_temps(batch, snap), now=time.time(), prices=prices, reference=ref)
           if batch["started"] else None)
     prod = an if an else B._finite(B.production(batch, evs, prices))
     return batch, an, B.lots(batch, evs), B.schedule(batch, evs), koji, prod
 
 
-def _fname(batch, ext):
-    return (re.sub(r"[^A-Za-z0-9._-]+", "_", batch["name"]).strip("_") or f"batch{batch['id']}") + ext
+def _fname(batch, ext, what="batch"):
+    return (re.sub(r"[^A-Za-z0-9._-]+", "_", batch["name"]).strip("_") or f"{what}{batch['id']}") + ext
 
 
 @bp.route("/api/batches/<int:bid>/export.<fmt>")
 def batch_export(bid, fmt):
+    if fmt == "json":
+        with _conn() as c:
+            row = _get_batch(c, bid)
+            if not row:
+                return _err("no such batch", 404)
+        return _bundle_response(export_bundle(batches=[bid]), _fname(_batch(row, full=False), ".fermenti.json"))
     if fmt not in ("xlsx", "csv"):
         return _err("unknown format", 404)
     parts = _export_parts(bid)
@@ -1170,6 +1227,353 @@ def all_ics():
         items = [(b, B.schedule(b, _events(c, b["id"]))) for b in (_batch(r) for r in rows) if b["started"]]
     return Response(X.ics_calendar("Sake tasks", items, time.time()), mimetype="text/calendar; charset=utf-8",
                     headers={"Content-Disposition": "attachment; filename=sake_tasks.ics"})
+
+
+# ------------------------------------------------------------------ exchange files
+# A JSON file to move templates and batches between dashboards, or to keep
+# them: {format, version, app, schema, exported, templates, batches,
+# references}. Records carry their uid; links between them go by uid:
+#   plan.reference                     uid of an entry in references
+#   batch.template                     {uid, name} of the template it was made from
+#   addition data.kakemai_lot / koji_lot   uid of a rice lot of the same batch
+#   batch.logs  {tracker: {device, temps: [[ts, °C]]} | null,
+#                koji: {lot uid: {t0, t1, steps: [{ts, name}], series: [[ts, core, chamber, rh, heater]]}}}
+# The logs are copies (bucket averages as the batch view shows them): the
+# receiving dashboard has neither the tracker nor the fermenter log of the
+# sender. An import stores them as snapshots (schema 6).
+EXCHANGE = "fermenti-exchange"
+EXCHANGE_VERSION = 1
+IMPORT_MAX = {"templates": 500, "batches": 100, "references": 200, "events": 5000, "points": 20000,
+              "bytes": 20 * 1024 * 1024}
+
+
+def _x_reference(c, plan, refs: dict) -> str | None:
+    """Put the reference course a plan names into refs (uid -> entry); its uid."""
+    rid = P.ref_id(plan.get("reference"))
+    row = c.execute(f"SELECT * FROM reference_curves WHERE id=? AND {LIVE}", (rid,)).fetchone() if rid else None
+    if not row:
+        return None
+    if row["uid"] not in refs:
+        d = RF.clean(json.loads(row["data"] or "{}"))
+        refs[row["uid"]] = {"uid": row["uid"], "name": row["name"],
+                            **{k: d[k] for k in ("note", "baume_sd", "abv_sd", "points")}}
+    return row["uid"]
+
+
+def _x_batch(c, row, refs: dict) -> dict:
+    b = _batch(row)
+    evs, snap = _events(c, row["id"]), _snapshots(c, row["id"])
+    uid_of = {e["id"]: e["uid"] for e in evs}
+    events = []
+    for e in evs:
+        d = dict(e["data"])
+        if e["kind"] == "addition":
+            for k in ("kakemai_lot", "koji_lot"):
+                if k in d:
+                    d[k] = uid_of.get(d[k])
+        events.append({"uid": e["uid"], "ts": e["ts"], "kind": e["kind"], "data": d, "note": e["note"],
+                       "excluded": e["excluded"], "created": e["created"]})
+    tpl = (c.execute("SELECT uid, name FROM templates WHERE id=?", (row["template_id"],)).fetchone()
+           if row["template_id"] else None)
+    koji = {uid_of[k["id"]]: {x: k["run"][x] for x in ("t0", "t1", "steps", "series")}
+            for k in _koji(c, b, evs, snap)["lots"] if k["run"]}
+    temps = [[round(t, 1), round(v, 2)] for t, v in _tracker_temps(b, snap) if v is not None]
+    dev = b["settings"]["tracker"] or (snap["tracker"] or {}).get("device") or ""
+    return {"uid": row["uid"], "name": row["name"], "status": row["status"], "created": row["created"],
+            "started": row["started"], "finished": row["finished"],
+            "template": {"uid": tpl["uid"], "name": tpl["name"]} if tpl else None,
+            "plan": {**b["plan"], "reference": _x_reference(c, b["plan"], refs)},
+            "frozen": json.loads(row["frozen"]) if row["frozen"] else None,
+            "settings": b["settings"], "events": events,
+            "logs": {"tracker": {"device": dev, "temps": temps} if temps else None, "koji": koji}}
+
+
+def export_bundle(templates=(), batches=()) -> dict:
+    """The exchange file of these templates and batches (ids), with the
+    reference courses their plans name."""
+    refs, tout, bout = {}, [], []
+    with _conn() as c:
+        for tid in templates:
+            row = c.execute(f"SELECT * FROM templates WHERE id=? AND {LIVE}", (tid,)).fetchone()
+            if row:
+                plan = P.normalize(json.loads(row["plan"]))
+                tout.append({"uid": row["uid"], "name": row["name"],
+                             "plan": {**plan, "reference": _x_reference(c, plan, refs)}})
+        for bid in batches:
+            row = _get_batch(c, bid)
+            if row:
+                bout.append(_x_batch(c, row, refs))
+    return {"format": EXCHANGE, "version": EXCHANGE_VERSION, "app": "FermentiMcFermentiFace",
+            "schema": SCHEMA_VERSION, "exported": round(time.time(), 1),
+            "templates": tout, "batches": bout, "references": list(refs.values())}
+
+
+def _bundle_response(bundle: dict, fname: str):
+    return Response(json.dumps(bundle, ensure_ascii=False, separators=(",", ":")),
+                    mimetype="application/json; charset=utf-8",
+                    headers={"Content-Disposition": f"attachment; filename={fname}"})
+
+
+@bp.route("/api/templates/export.json")
+def templates_export():
+    """All templates (?ids=1,2: these) as one exchange file."""
+    with _conn() as c:
+        ids = [r["id"] for r in c.execute(f"SELECT id FROM templates WHERE {LIVE} ORDER BY name COLLATE NOCASE")]
+    if request.args.get("ids"):
+        try:
+            want = {int(x) for x in request.args["ids"].split(",") if x.strip()}
+        except ValueError:
+            return _err("ids: numbers separated by commas")
+        ids = [i for i in ids if i in want]
+    return _bundle_response(export_bundle(templates=ids), f"templates_{time.strftime('%y%m%d')}.fermenti.json")
+
+
+@bp.route("/api/templates/<int:tid>/export.json")
+def template_export(tid):
+    with _conn() as c:
+        row = c.execute(f"SELECT id, name FROM templates WHERE id=? AND {LIVE}", (tid,)).fetchone()
+    if not row:
+        return _err("no such template", 404)
+    return _bundle_response(export_bundle(templates=[tid]), _fname(dict(row), ".fermenti.json", "template"))
+
+
+class _DryRun(Exception):
+    """Ends an import that only reports: everything is rolled back."""
+
+
+def _x_list(d, key: str, limit=None) -> list:
+    v = d.get(key) if isinstance(d, dict) else None
+    if v is None:
+        return []
+    if not isinstance(v, list):
+        raise ValueError(f"{key}: a list expected")
+    limit = limit or IMPORT_MAX[key]
+    if len(v) > limit:
+        raise ValueError(f"{key}: at most {limit} in one file")
+    return [x for x in v if isinstance(x, dict)]
+
+
+def _x_uid(c, table: str, uid) -> str:
+    """The uid from the file if it is a UUID this database does not have yet,
+    else a new one (a record imported a second time becomes a copy)."""
+    try:
+        u = str(uuid.UUID(str(uid)))
+    except (ValueError, TypeError, AttributeError):
+        return _uid()
+    return _uid() if c.execute(f"SELECT 1 FROM {table} WHERE uid=?", (u,)).fetchone() else u
+
+
+def _x_name(c, table: str, name: str) -> str:
+    """name, or "name (2)", "name (3)" … while a record of the table has it."""
+    base, n = name, 1
+    while c.execute(f"SELECT 1 FROM {table} WHERE name=? AND {LIVE}", (name,)).fetchone():
+        n += 1
+        name = f"{base} ({n})"
+    return name
+
+
+def _x_water(c, w):
+    """plan.water with the water sources of this database (by uid); a profile
+    of the sender's own library is unknown here (its name stays)."""
+    if not isinstance(w, dict) or not isinstance(w.get("sources"), list):
+        return w
+    sources = []
+    for s in w["sources"]:
+        if isinstance(s, dict):
+            row = c.execute(f"SELECT id FROM water_sources WHERE uid=? AND {LIVE}", (str(s.get("uid") or ""),)).fetchone()
+            sources.append({**s, "id": row["id"] if row else None})
+    prof = w.get("profile") if isinstance(w.get("profile"), dict) else {}
+    return {**w, "sources": sources, "profile": {**prof, "ref": prof["ref"] if isinstance(prof.get("ref"), str) else None}}
+
+
+def _x_points(v, width: int, what: str) -> list:
+    """Rows [ts, value …] of a log copy: numbers (values may be null), by time."""
+    if not isinstance(v, list):
+        return []
+    if len(v) > IMPORT_MAX["points"]:
+        raise ValueError(f"{what}: more than {IMPORT_MAX['points']} log values")
+    out = []
+    for p in v:
+        if isinstance(p, list) and len(p) == width and B.num(p[0]) is not None:
+            row = [B.num(p[0])] + [B.num(x) for x in p[1:]]
+            if width > 2 or row[1] is not None:
+                out.append(row)
+    return sorted(out, key=lambda p: p[0])
+
+
+def import_bundle(d, dry=False) -> dict:
+    """Create the templates and batches of an exchange file, with the reference
+    courses their plans name, in one transaction. Nothing existing is changed:
+    a name in use gets " (2)", a reference course already here (same uid, or
+    same name and points) is used. dry: only report what would happen.
+    ValueError: the file cannot be imported (nothing is written)."""
+    if not isinstance(d, dict) or d.get("format") != EXCHANGE:
+        raise ValueError("not an exchange file of this dashboard (export.json)")
+    v = d.get("version")
+    if not isinstance(v, int) or isinstance(v, bool) or v < 1:
+        raise ValueError("the format version is missing")
+    if v > EXCHANGE_VERSION:
+        raise ValueError(f"the file has exchange format {v}, this dashboard reads up to {EXCHANGE_VERSION}: "
+                         "update the dashboard first")
+    refs_in = {str(r.get("uid")): r for r in _x_list(d, "references")}
+    tpls_in, batches_in = _x_list(d, "templates"), _x_list(d, "batches")
+    if not (tpls_in or batches_in):
+        raise ValueError("the file holds no templates or batches")
+    out = {"dry": bool(dry), "exported": B.num(d.get("exported")), "app": str(d.get("app") or "")[:60],
+           "references": [], "templates": [], "batches": [], "notes": []}
+    try:
+        with _conn() as c:
+            refmap, tmap = {}, {}
+
+            def ref(uid):                           # reference uid in the file -> id here
+                if not isinstance(uid, str) or uid not in refs_in:
+                    return None
+                if uid not in refmap:
+                    r = refs_in[uid]
+                    x = RF.clean(r)
+                    name, data = x["name"] or "Reference", _ref_data(x)
+                    row = (c.execute(f"SELECT id, name FROM reference_curves WHERE uid=? AND {LIVE}", (uid,)).fetchone()
+                           or c.execute(f"SELECT id, name FROM reference_curves WHERE name=? AND data=? AND {LIVE}",
+                                        (name, data)).fetchone())
+                    if row:
+                        refmap[uid] = row["id"]
+                        out["references"].append({"id": row["id"], "name": row["name"], "existing": True})
+                    else:
+                        new = _x_name(c, "reference_curves", name)
+                        refmap[uid] = _insert(c, "reference_curves", uid=_x_uid(c, "reference_curves", uid),
+                                              name=new, data=data)
+                        out["references"].append({"id": refmap[uid], "name": new, "existing": False,
+                                                  **({"from": name} if new != name else {})})
+                return refmap[uid]
+
+            def plan_in(p):
+                p = dict(p) if isinstance(p, dict) else {}
+                p["reference"] = ref(p.get("reference"))
+                p["water"] = _x_water(c, p.get("water"))
+                return P.normalize(p)
+
+            for i, t in enumerate(tpls_in):
+                name = str(t.get("name") or "").strip()[:100] or f"Imported template {i + 1}"
+                plan = plan_in(t.get("plan"))
+                new = _x_name(c, "templates", name)
+                tid = _insert(c, "templates", uid=_x_uid(c, "templates", t.get("uid")), name=new,
+                              plan=json.dumps(plan))
+                tmap[str(t.get("uid"))] = tid
+                out["templates"].append({"id": tid, "name": new, **({"from": name} if new != name else {})})
+
+            for i, b in enumerate(batches_in):
+                out["batches"].append(_x_batch_in(c, b, i, plan_in, tmap, out["notes"]))
+            if dry:
+                raise _DryRun
+    except _DryRun:
+        pass
+    return out
+
+
+def _x_batch_in(c, b: dict, i: int, plan_in, tmap: dict, notes: list) -> dict:
+    name = str(b.get("name") or "").strip()[:100] or f"Imported batch {i + 1}"
+    what = f'batch "{name}"'
+    status = b.get("status") if b.get("status") in ("planned", "running", "finished") else "planned"
+    started, finished = B.num(b.get("started")), B.num(b.get("finished"))
+    if status == "planned":
+        started = finished = None
+    elif started is None:
+        raise ValueError(f"{what}: {status}, but without a start time")
+    if status == "running":
+        finished = None
+    elif status == "finished" and finished is None:
+        raise ValueError(f"{what}: finished, but without an end time")
+    plan = plan_in(b.get("plan"))
+    frozen = None
+    if status != "planned":                        # the amounts as frozen at the start
+        f = b.get("frozen")
+        frozen = f if isinstance(f, dict) and {"stages", "sums"} <= set(f) else P.compute(plan)
+    settings = B.clean_settings({**(b["settings"] if isinstance(b.get("settings"), dict) else {}), "tracker": ""})
+    tref = b.get("template") if isinstance(b.get("template"), dict) else {}
+    tid = tmap.get(str(tref.get("uid")))
+    if tid is None and tref.get("uid"):
+        row = c.execute(f"SELECT id FROM templates WHERE uid=? AND {LIVE}", (str(tref["uid"]),)).fetchone()
+        tid = row["id"] if row else None
+    new = _x_name(c, "batches", name)
+    created = B.num(b.get("created"))
+    bid = _insert(c, "batches", uid=_x_uid(c, "batches", b.get("uid")), name=new, template_id=tid, status=status,
+                  plan=json.dumps(plan), frozen=json.dumps(frozen) if frozen else None,
+                  settings=json.dumps(settings), started=started, finished=finished,
+                  **({"created": created} if created else {}))
+
+    evs = _x_list(b, "events")
+    lots, koji_lots = {}, set()                    # rice lot uid in the file -> id here; koji lots
+    for j in sorted(range(len(evs)), key=lambda j: evs[j].get("kind") != "rice"):   # lots first: additions name them
+        e = evs[j]
+        data = dict(e["data"]) if isinstance(e.get("data"), dict) else {}
+        if e.get("kind") == "addition":
+            for k in ("kakemai_lot", "koji_lot"):
+                if k in data:
+                    data[k] = lots.get(data[k]) if isinstance(data[k], str) else None
+                    if data[k] is None:
+                        del data[k]
+        if B.num(e.get("ts")) is None:
+            raise ValueError(f"{what}, event {j + 1}: no time")
+        x = _event_in({"ts": e["ts"], "kind": e.get("kind"), "data": data, "note": e.get("note") or "",
+                       "excluded": e.get("excluded")})
+        if isinstance(x, str):
+            raise ValueError(f"{what}, event {j + 1}: {x}")
+        ts, kind, data, note, excluded = x
+        if status == "planned" and kind not in B.EVENT_KINDS_BEFORE_START:
+            raise ValueError(f"{what}: planned, but with {kind} entries")
+        created = B.num(e.get("created"))
+        eid = _insert(c, "batch_events", uid=_x_uid(c, "batch_events", e.get("uid")), batch_id=bid, ts=ts,
+                      kind=kind, data=json.dumps(data), note=note, excluded=int(excluded),
+                      **({"created": created} if created else {}))
+        if kind == "rice" and isinstance(e.get("uid"), str):
+            lots[e["uid"]] = eid
+            if data.get("kind") == "koji":
+                koji_lots.add(e["uid"])
+
+    logs = b.get("logs") if isinstance(b.get("logs"), dict) else {}
+    n_temps = n_koji = 0
+    tr = logs.get("tracker")
+    if status != "planned" and isinstance(tr, dict):
+        temps = _x_points(tr.get("temps"), 2, what)
+        if temps:
+            _insert(c, "snapshots", batch_id=bid, kind="tracker",
+                    data=json.dumps({"device": str(tr.get("device") or "")[:60], "temps": temps}))
+            n_temps = len(temps)
+    koji = logs.get("koji") if isinstance(logs.get("koji"), dict) else {}
+    for luid, r in koji.items():
+        if luid not in koji_lots or not isinstance(r, dict):
+            continue
+        t0, t1 = B.num(r.get("t0")), B.num(r.get("t1"))
+        if t0 is None or t1 is None or t1 <= t0:
+            continue
+        steps = [{"ts": B.num(s.get("ts")), "name": str(s.get("name") or "")[:60]}
+                 for s in (r.get("steps") if isinstance(r.get("steps"), list) else [])[:500]
+                 if isinstance(s, dict) and B.num(s.get("ts")) is not None]
+        _insert(c, "snapshots", batch_id=bid, event_id=lots[luid], kind="koji",
+                data=json.dumps({"t0": t0, "t1": t1, "steps": steps,
+                                 "series": _x_points(r.get("series"), 5, what)}))
+        n_koji += 1
+    if status == "running":
+        notes.append(f'"{new}" is running: choose its tracker in the batch settings to log on.')
+    return {"id": bid, "name": new, "status": status, "events": len(evs), "tracker_temps": n_temps,
+            "koji_runs": n_koji, **({"from": name} if new != name else {})}
+
+
+@bp.route("/api/import", methods=["POST"])
+def import_file():
+    """An exchange file (export.json) -> new templates and batches; ?dry=1:
+    only report what would be created."""
+    if (request.content_length or 0) > IMPORT_MAX["bytes"]:
+        return _err("the file is too large", 413)
+    d = request.get_json(force=True, silent=True)
+    if d is None:
+        return _err("not a JSON file")
+    try:
+        return jsonify(import_bundle(d, dry=request.args.get("dry") in ("1", "true")))
+    except ValueError as e:
+        return _err(str(e))
+    except sqlite3.IntegrityError as e:
+        return _err(f"import failed: {e}", 409)
 
 
 # ------------------------------------------------------------------ water

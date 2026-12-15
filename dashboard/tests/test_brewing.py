@@ -457,7 +457,7 @@ class SchemaAndAudit(unittest.TestCase):
         # each migration step is one audit entry, the version change; no entries for the backfills
         log = [dict(r) for r in c.execute("SELECT tbl, uid, action, old, new FROM audit WHERE uid='schema'")]
         self.assertEqual([(x["action"], json.loads(x["old"])["value"], json.loads(x["new"])["value"]) for x in log],
-                         [("update", 3, 4), ("update", 4, 5)])
+                         [("update", 3, 4), ("update", 4, 5), ("update", 5, 6)])
         self.assertEqual(c.execute("SELECT COUNT(*) FROM audit WHERE tbl IN "
                                    "('templates', 'batches', 'batch_events', 'reference_curves')").fetchone()[0], 0)
         c.close()

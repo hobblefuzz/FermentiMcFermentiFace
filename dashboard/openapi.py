@@ -80,7 +80,10 @@ S = SUMMARY = {
     "brewing.links": "Which batch a tracker or a fermenter run belongs to",
     "brewing.batch_schedule": "Tasks with dates",
     "brewing.batch_tasks": "Change the tasks of a batch",
-    "brewing.batch_export": "Export: xlsx (workbook) or csv (measurements)",
+    "brewing.batch_export": "Export: xlsx (workbook), csv (measurements) or json (exchange file to import elsewhere)",
+    "brewing.templates_export": "All templates (?ids=1,2: these) as an exchange file",
+    "brewing.template_export": "A template as an exchange file",
+    "brewing.import_file": "Import an exchange file: new templates / batches (?dry=1: only report)",
     "brewing.batch_ics": "Open tasks as calendar (iCalendar)",
     "brewing.all_ics": "Open tasks of all running batches as one calendar (iCalendar; ?token= for subscriptions)",
     "brewing.water": "Water: values, sources, profiles, salts, settings",
@@ -144,7 +147,7 @@ def _tag(path: str) -> str:
         return "Batches"
     if first in ("integrations", "notify") or path == "/metrics":
         return "Integrations"
-    if first in ("templates", "references", "sake", "brewing"):
+    if first in ("templates", "references", "sake", "brewing", "import"):
         return "Recipes"
     if first == "water":
         return "Water"
