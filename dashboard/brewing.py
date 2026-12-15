@@ -886,6 +886,40 @@ def event_item(bid, eid):
         return jsonify(_event(c.execute("SELECT * FROM batch_events WHERE id=?", (eid,)).fetchone()))
 
 
+def batch_name(bid: int) -> str | None:
+    """The name of a batch not deleted (timers.py), else None."""
+    with _conn() as c:
+        row = _get_batch(c, bid)
+        return row["name"] if row else None
+
+
+def rice_lot(bid: int, eid: int) -> dict | None:
+    """A rice lot of a batch as stored (timers.py), else None."""
+    with _conn() as c:
+        row = c.execute(f"SELECT * FROM batch_events WHERE id=? AND batch_id=? AND kind='rice' AND {LIVE}",
+                        (eid, bid)).fetchone()
+        return _event(row) if row and _get_batch(c, bid) else None
+
+
+def set_lot_time(bid: int, eid: int, field: str, value: float):
+    """Write a soaking (soak_h) or steaming time (steam_min) into a rice lot,
+    as an edit of the lot (audit log); returns the previous value. LookupError:
+    the lot is gone."""
+    if field not in ("soak_h", "steam_min"):
+        raise ValueError(field)
+    with _conn() as c:
+        row = c.execute(f"SELECT * FROM batch_events WHERE id=? AND batch_id=? AND kind='rice' AND {LIVE}",
+                        (eid, bid)).fetchone()
+        if not row or not _get_batch(c, bid):
+            raise LookupError("the rice lot is gone")
+        old = _event(row)
+        e = _event_in({"data": {**old["data"], field: value}}, old)
+        if isinstance(e, str):
+            raise ValueError(e)
+        _update(c, "batch_events", eid, data=json.dumps(e[2]))
+    return old["data"].get(field)
+
+
 def _tracker_temps(batch) -> list:
     dev = batch["settings"]["tracker"]
     if not (TEMPS and dev and batch["started"]):

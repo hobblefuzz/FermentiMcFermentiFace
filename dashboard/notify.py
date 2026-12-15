@@ -18,6 +18,8 @@ What is sent (each a switch; all on by default except "at the task's time"):
   devices     fermenter: chamber over-temperature, core sensor fault, offline
               while a profile runs; tracker: outside its alarm limits, no
               signal while it feeds a running batch; each with "back to normal"
+  timers      a timer ran out, and its reminder before (timers.py, sent at once
+              through push())
 
 Notifications start when a channel is switched on: whatever is the case at
 that moment counts as known (no flood of old warnings). Every message links to
@@ -61,13 +63,13 @@ HYST = 0.2                   # °C back inside a tracker's limits before "back t
 LOG_KEEP = 30
 QUIET_CODES = {"tome_not_logged"}     # batch warnings that are a hint, not worth a push
 CHANNELS = ("ntfy", "ha")
-EVENTS = ("tasks", "task_times", "batches", "devices")
+EVENTS = ("tasks", "task_times", "batches", "devices", "timers")
 PRIO = {"low": 2, "default": 3, "high": 4}            # ntfy priorities
 
 DEFAULTS = {
     "ntfy": {"on": False, "server": "https://ntfy.sh", "topic": "", "token": ""},
     "ha": {"on": False, "url": "", "token": "", "services": ""},
-    "events": {"tasks": True, "task_times": False, "batches": True, "devices": True},
+    "events": {"tasks": True, "task_times": False, "batches": True, "devices": True, "timers": True},
     "digest_hour": 7,
     "base_url": "",
 }
@@ -492,6 +494,19 @@ def retry(cfg: dict, st: dict, now: float) -> bool:
             p["log"]["result"][c] = "ok (sent again)" if err is None else f"given up: {err}"
             changed = True
     return changed
+
+
+def push(m: dict) -> bool:
+    """Send a message now, outside the rounds (timers): on every channel switched
+    on, when its event is switched on. False: nothing to send it to."""
+    cfg = load()
+    if not any(cfg[c]["on"] for c in CHANNELS) or not cfg["events"].get(m["event"], True):
+        return False
+    with _lock:
+        st = load_state()
+        dispatch(m, cfg, st, time.time())
+        save_state(st)
+    return True
 
 
 def tick(app, now: float | None = None):

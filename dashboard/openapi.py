@@ -125,6 +125,11 @@ S = SUMMARY = {
     "notify.settings": {"GET": "Notification settings (secrets masked), channel state, last messages",
                         "PUT": "Change the notification settings (ntfy, Home Assistant, events, daily overview hour)"},
     "notify.test": "Send a test message ({channel: ntfy | ha})",
+    # timers
+    "timers.timers": {"GET": "Running timers (elapsed / remaining s) and the server time",
+                      "POST": "Start a timer: countdown or stopwatch, optionally for a rice lot (soak_h | steam_min)"},
+    "timers.timer_item": {"PUT": "Change a timer: label, duration, reminder", "DELETE": "Cancel a timer (nothing recorded)"},
+    "timers.stop": "Stop a timer; {record: true} writes its time into the rice lot",
 }
 TAGS = [("Fermenter", ""), ("Tracker", "track"), ("Batches", "batches"), ("Recipes", ""), ("Water", "water"),
         ("Backup", "backup"), ("Access", "auth"), ("Integrations", "integrations"), ("API", "")]
@@ -135,7 +140,7 @@ def _tag(path: str) -> str:
     first = p.split("/")[0]
     if first.startswith("track"):
         return "Tracker"
-    if first in ("batches", "schedule.ics"):
+    if first in ("batches", "schedule.ics", "timers"):
         return "Batches"
     if first in ("integrations", "notify") or path == "/metrics":
         return "Integrations"

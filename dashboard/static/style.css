@@ -291,6 +291,40 @@ table.lots tr.qrow td { padding:.3rem 0 .6rem; text-align:left; background:trans
 .qbtns button { background:#222a33; color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:.4rem .8rem; cursor:pointer; }
 .qbtns button.go { background:var(--go); border-color:var(--go); color:#04140a; font-weight:600; }
 table.list tbody tr.qrow, table.list tbody tr.qrow:hover { background:transparent; cursor:default; }
+table.lots td.tcell { cursor:pointer; color:var(--accent); font-variant-numeric:tabular-nums; white-space:nowrap; }
+table.lots td.tcell:hover { background:#222a33; }
+table.lots button.tplay { padding:0 .35rem; margin-left:.25rem; font-size:.7rem; line-height:1.4; }
+.tform label.chk { flex-direction:row; align-items:center; gap:.4rem; font-size:.8rem; }
+
+/* timers dock (timers.js) */
+#timerDock { position:fixed; right:.8rem; bottom:.8rem; z-index:50; width:300px; max-width:calc(100vw - 1.6rem);
+  max-height:60vh; overflow-y:auto; background:#12171d; border:1px solid var(--line); border-radius:12px;
+  box-shadow:0 6px 24px rgba(0,0,0,.5); padding:.45rem .55rem; font-size:.85rem; }
+#timerDock.collapsed, #timerDock.empty { width:auto; }
+#timerDock.empty .tdadd { width:280px; max-width:100%; }
+#timerDock.over { border-color:var(--heat); animation:tdpulse 1.2s ease-in-out infinite; }
+@keyframes tdpulse { 50% { box-shadow:0 0 0 3px rgba(255,179,71,.45); } }
+#timerDock .tdhead { display:flex; gap:.4rem; justify-content:space-between; }
+#timerDock .tdhead button { padding:.2rem .55rem; font-size:.8rem; }
+#timerDock .tdrow { border-top:1px solid var(--line); margin-top:.4rem; padding-top:.4rem; }
+#timerDock .tdtop { display:flex; justify-content:space-between; align-items:baseline; gap:.5rem; }
+#timerDock .tdlbl { color:var(--fg); text-decoration:none; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#timerDock a.tdlbl[href]:hover { color:var(--accent); }
+#timerDock .tdtime { font-size:1.25rem; font-weight:600; font-variant-numeric:tabular-nums; color:#fff; }
+#timerDock .tdrow.over .tdtime { color:var(--heat); }
+#timerDock .tdbtns { display:flex; gap:.35rem; margin-top:.3rem; flex-wrap:wrap; }
+#timerDock button { background:#222a33; color:var(--fg); border:1px solid var(--line); border-radius:8px; cursor:pointer; }
+#timerDock .tdbtns button { padding:.2rem .5rem; font-size:.78rem; }
+#timerDock button.go { background:var(--go); border-color:var(--go); color:#04140a; font-weight:600; }
+#timerDock .tdask { margin-top:.3rem; font-size:.8rem; }
+#timerDock .tdask .dim { color:var(--dim); margin-top:.15rem; }
+#timerDock .tdadd { border-top:1px solid var(--line); margin-top:.4rem; padding-top:.4rem; display:flex; flex-direction:column; gap:.35rem; }
+#timerDock .tdadd label { display:flex; flex-direction:column; gap:.15rem; font-size:.75rem; color:var(--dim); }
+#timerDock .tdadd label.chk { flex-direction:row; align-items:center; gap:.4rem; color:var(--fg); }
+#timerDock .tdline { display:flex; gap:.4rem; }
+#timerDock .tdadd input[type=number] { width:100%; box-sizing:border-box; background:#0c0f13; border:1px solid var(--line);
+  color:var(--fg); border-radius:6px; padding:.25rem .35rem; }
+#timerDock .tdadd input.txt { width:100%; box-sizing:border-box; }
 
 /* koji runs */
 .krun { border-top:1px solid var(--line); padding:.8rem 0 .4rem; }

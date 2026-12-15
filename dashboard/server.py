@@ -22,6 +22,7 @@ Endpoints:
   /api/integrations, /metrics    MQTT / Home Assistant, InfluxDB, Prometheus, Grafana
                              (integrations.py)
   /api/notify                push notifications: ntfy, Home Assistant (notify.py)
+  /api/timers                soaking / steaming / free timers, kept on the server (timers.py)
   GET  /                     live status page
 """
 
@@ -43,6 +44,7 @@ import backup
 import integrations
 import mcp_server
 import notify
+import timers
 import openapi
 import brewing
 
@@ -73,6 +75,7 @@ app.register_blueprint(openapi.bp)
 app.register_blueprint(mcp_server.bp)
 integrations.init(app, DATA)   # MQTT / Home Assistant, InfluxDB, Prometheus, Grafana
 notify.init(app, DATA)         # push notifications: ntfy, Home Assistant
+timers.init(app, DATA)         # soaking / steaming timers
 
 profile = Profile()
 profile.load(PROFILE_FILE)
@@ -684,4 +687,5 @@ if __name__ == "__main__":
     backup.scheduler()          # daily USB backup, where set up
     integrations.scheduler(app) # sends to MQTT / InfluxDB, where switched on
     notify.scheduler(app)       # push notifications, where switched on
+    timers.scheduler()          # timers that run out: push
     app.run(host="0.0.0.0", port=8080)

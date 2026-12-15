@@ -1423,10 +1423,14 @@
   // soaking, steaming (and for koji: dekoji, drying). Gains are compared with
   // the plan's rice targets. Rendered for planned and started batches.
   const LOT_STAGES = { kakemai: ["soaked", "steamed"], koji: ["soaked", "steamed", "dekoji", "dried"] };
+  let lotsHook = null;                                 // the rice lots card shown: redraw on timer changes (timers.js)
+  document.addEventListener("timerschanged", e => { if (lotsHook) lotsHook(e.detail || {}); });
   const STAGE_LBL = { soaked: "Soaked", steamed: "Steamed", dekoji: "Dekoji", dried: "Dried" };
 
   function lotsCard(box, b, ins, getLots, reload) {
     let form = null, quick = null;                  // quick: {id, st} while a weight is entered inline
+    let qtimer = null;                              // {id, k} while a soak / steam timer is set up inline
+    const T = window.Timers;
     const STAGES = ["soaked", "steamed", "dekoji", "dried"];
     const KIND_LBL = { kakemai: "Kakemai", koji: "Koji" };
     const rt = () => b.plan.rice;
@@ -1462,11 +1466,29 @@
 
     function timeCell(x, st) {
       const [k] = TIME[st], val = x[k], r = rt();
+      const t = T && T.forLot(x.id, k);
+      if (t) return `<td class="tcell run" data-tlot="${t.id}" title="${esc(t.label)}: click to stop">⏱ <span data-tdisp="${t.id}"></span></td>`;
       const short = k === "steam_min" && val != null && val < r.steam_min;
       const on = quick && quick.id === x.id && quick.st === st;
+      const play = T && val == null && !x.weights[st]
+        ? ` <button class="tplay" data-tplay="${x.id}:${k}" title="Start a ${k === "soak_h" ? "soak" : "steam"} timer">▶</button>` : "";
       return `<td class="wcell${on ? " on" : ""}${short ? " warnc" : ""}" data-q="${x.id}:${st}"
-        title="${short ? `shorter than the guide (${fx(r.steam_min, 0)} min)` : `Enter with the ${STAGE_LBL[st].toLowerCase()} weight`}">${val == null ? "–" : fx(val, k === "soak_h" ? 1 : 0)}</td>`;
+        title="${short ? `shorter than the guide (${fx(r.steam_min, 0)} min)` : `Enter with the ${STAGE_LBL[st].toLowerCase()} weight`}">${val == null ? "–" : fx(val, k === "soak_h" ? (val < 1 ? 2 : 1) : val < 10 && val % 1 ? 1 : 0)}${play}</td>`;
     }
+
+    // a soak / steam timer for a lot, set up in a row below it (timers.js runs it)
+    const timerRow = x => {
+      const k = qtimer.k, soak = k === "soak_h", g = rt()[k];
+      return `<tr class="qrow"><td colspan="11"><div class="wrow qform tform" id="tForm">
+        <div class="wlbl">${esc(x.name)} · ${soak ? "Soak" : "Steam"} timer <span class="dim">guide ${fx(g, soak ? 1 : 0)} ${soak ? "h" : "min"}</span></div>
+        <label class="gross">Duration [min]<input type="number" id="tDur" min="1" step="1" value="${Math.round(soak ? g * 60 : g)}"></label>
+        <label class="gross">Reminder [min before]<input type="number" id="tRem" min="0" step="1" placeholder="none"></label>
+        <label class="chk"><input type="checkbox" id="tWatch"> Stopwatch (no fixed end)</label>
+        <div class="qbtns"><button id="tGo" class="go">▶ Start</button><button id="tNo">Cancel</button></div>
+        <div class="sub dim">Runs on the dashboard, also with the browser closed; a push when it runs out (System → Notifications).
+          Stopping it records the time in the lot.</div>
+      </div></td></tr>`;
+    };
 
     // tares offered for one stage: the lot's own (ticked) + the rest of the library;
     // a stage weighed for the first time starts with the tares of the previous lot of the same kind
@@ -1527,6 +1549,7 @@
               <td class="nm lname">${esc(x.name)}</td><td>${x.kind}</td><td>${fmtDate(x.ts)}</td><td>${grams(x.input_g)}</td>
               ${STAGES.map(st => (TIME[st] ? timeCell(x, st) : "") + cell(x, st)).join("")}
               <td${x.used_g ? ` title="${grams(x.used_g)} g of ${grams(x.latest_g)} g (${x.latest_stage || "dry"}) added · ${grams(Math.max(0, x.latest_g - x.used_g))} g left"` : ""}>${x.used_g ? grams(x.used_g) + ` <span class="dim">/ ${grams(x.latest_g)}</span>` : "–"}</td></tr>
+              ${qtimer && qtimer.id === x.id ? timerRow(x) : ""}
               ${quick && quick.id === x.id ? `<tr class="qrow"><td colspan="11"><div class="wrow qform" id="qForm">
                 <div class="wlbl">${esc(x.name)} · ${STAGE_LBL[quick.st]} <span class="dim">target ${signed(r[quick.st], 0)} %</span></div>
                 ${weighLine(x, quick.st)}
@@ -1540,8 +1563,18 @@
       box.querySelectorAll("td.wcell").forEach(td => td.onclick = () => {
         const [id, st] = td.dataset.q.split(":");
         quick = quick && quick.id === +id && quick.st === st ? null : { id: +id, st };
+        qtimer = null;
         render();
       });
+      box.querySelectorAll("[data-tplay]").forEach(bt => bt.onclick = e => {
+        e.stopPropagation();
+        const [id, k] = bt.dataset.tplay.split(":");
+        qtimer = qtimer && qtimer.id === +id && qtimer.k === k ? null : { id: +id, k };
+        quick = null;
+        render();
+      });
+      box.querySelectorAll("td[data-tlot]").forEach(td => td.onclick = () => T.askStop(td.dataset.tlot));
+      if (qtimer) wireTimer();
       $("rtSave").onclick = async () => {
         const rice = Object.fromEntries(TARGETS.map(([k]) => [k, $("rt_" + k).value]));
         try {
@@ -1555,6 +1588,33 @@
       if (quick) wireQuick();
       if (form) open(form.lot, true);
     }
+
+    function wireTimer() {
+      const x = getLots().find(l => l.id === qtimer.id), el = $("tForm");
+      if (!x || !el) { qtimer = null; return; }
+      const wrap = el.closest(".tablewrap");               // keep it in view while the table scrolls sideways
+      const fit = () => { el.style.width = (wrap.clientWidth - 2) + "px"; };
+      fit();
+      new ResizeObserver(fit).observe(wrap);
+      $("tWatch").onchange = () => { $("tDur").disabled = $("tRem").disabled = $("tWatch").checked; };
+      $("tNo").onclick = () => { qtimer = null; render(); };
+      $("tGo").onclick = async () => {
+        const watch = $("tWatch").checked, min = +$("tDur").value, r = +$("tRem").value;
+        if (!watch && !(min > 0)) { alert("Enter the duration in minutes."); return; }
+        try {
+          await T.start({ batch_id: b.id, lot: x.id, field: qtimer.k, mode: watch ? "stopwatch" : "countdown",
+                          duration_s: watch ? null : min * 60, remind_s: !watch && r > 0 ? r * 60 : null });
+          qtimer = null; render();
+        } catch (e) { fail(e); }
+      };
+      $("tDur").focus({ preventScroll: true });
+    }
+    // timers started / stopped (here or elsewhere): redraw; a time recorded into a lot of this batch: reload
+    lotsHook = async d => {
+      if (!box.isConnected) return;
+      if (d.recorded && d.batch_id === b.id) { await reload(); return; }
+      if (!quick && !form) render();
+    };
 
     // quick entry of one weighing, right below the lot
     function wireQuick() {

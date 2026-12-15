@@ -15,7 +15,7 @@
 
   const HELP = "Push messages to the phone. ntfy: the ntfy app subscribes to a topic. Home Assistant: the companion "
     + "app's notify service. Sent: a daily overview of the tasks, new warnings of a running batch and its end of "
-    + "the fermentation, fermenter and tracker alarms (with \"back to normal\"). Messages start when a channel is "
+    + "the fermentation, fermenter and tracker alarms (with \"back to normal\"), timers that run out. Messages start when a channel is "
     + "switched on: what is the case then counts as known. A message that fails is tried again for 15 minutes.";
 
   const val = id => el(id).value.trim();
@@ -74,6 +74,7 @@
       <label class="chk"><input type="checkbox" id="evTimes"${e.task_times ? " checked" : ""}> Each task also at its time</label>
       <label class="chk"><input type="checkbox" id="evBatches"${e.batches ? " checked" : ""}> Batches: new warnings, end of the fermentation</label>
       <label class="chk"><input type="checkbox" id="evDevices"${e.devices ? " checked" : ""}> Devices: fermenter and tracker alarms</label>
+      <label class="chk"><input type="checkbox" id="evTimers"${e.timers ? " checked" : ""}> Timers: run out (and the reminder before)</label>
       <div class="sub">Overview: today's open tasks of the running batches and yesterday's still open.
         Devices: chamber over-temperature, core sensor fault, fermenter offline while a profile runs; tracker
         outside its alarm limits (Tracker page), no signal while it feeds a running batch.</div>
@@ -108,7 +109,8 @@
     const h = { on: chk("haOn"), url: val("haUrl"), services: val("haSvc") };
     if (el("haTok").value) h.token = el("haTok").value.trim();
     return { ntfy: n, ha: h, digest_hour: +el("evHour").value,
-             events: { tasks: chk("evTasks"), task_times: chk("evTimes"), batches: chk("evBatches"), devices: chk("evDevices") } };
+             events: { tasks: chk("evTasks"), task_times: chk("evTimes"), batches: chk("evBatches"), devices: chk("evDevices"),
+                       timers: chk("evTimers") } };
   }
 
   async function save(btn) {
