@@ -636,7 +636,7 @@
       const tid = $("nbTemplate").value;
       try {
         const b = await api("POST", "/api/batches",
-          { name: $("nbName").value, template_id: tid === "" ? null : +tid });
+          tid === "" ? { name: $("nbName").value, example: "empty" } : { name: $("nbName").value, template_id: +tid });
         location.hash = "batches/" + b.id;
       } catch (e) { fail(e); }
     };
@@ -2365,12 +2365,13 @@
 
   // ───────────────────────────────────────── templates
   async function templateList() {
-    const tpls = await loadTemplates();
+    const [tpls, exs] = await Promise.all([loadTemplates(), api("GET", "/api/templates/examples").catch(() => [])]);
     vt.innerHTML = `
       <section class="card">
         <div class="card-head"><div class="htitle"><h2>Templates</h2>
-          <span class="help" data-tip="A template holds shares in percent and the batch size; a new batch starts as a copy of it. A batch can be saved back as a template.">?</span></div></div>
+          <span class="help" data-tip="A template holds shares in percent and the batch size; a new batch starts as a copy of it. A batch can be saved back as a template. A new template starts empty (no stages, additions or tasks) or as a copy of an example; Duplicate on a template copies it.">?</span></div></div>
         <div class="proflib">
+          <label class="refpick">Start from <select id="ntFrom">${exs.map(e => `<option value="${esc(e.key)}" data-name="${esc(e.name)}">${esc(e.label)}</option>`).join("")}</select></label>
           <input id="ntName" class="txt" placeholder="Name of a new template">
           <button id="ntCreate">+ New template</button>
         </div>
@@ -2381,10 +2382,13 @@
         </table></div>` : '<p class="hint">No templates.</p>'}
       </section>`;
     vt.querySelectorAll("tr[data-href]").forEach(tr => tr.onclick = () => location.hash = tr.dataset.href);
+    const fromName = () => { const o = $("ntFrom") && $("ntFrom").selectedOptions[0]; return o ? o.dataset.name : ""; };
+    if ($("ntFrom")) $("ntFrom").onchange = () => { $("ntName").placeholder = fromName() || "Name of a new template"; };
     $("ntCreate").onclick = async () => {
-      const name = $("ntName").value.trim();
+      const name = $("ntName").value.trim() || fromName();
       if (!name) { $("ntName").focus(); return; }
-      try { const t = await api("POST", "/api/templates", { name }); location.hash = "templates/" + t.id; }
+      const body = $("ntFrom") ? { name, example: $("ntFrom").value } : { name };
+      try { const t = await api("POST", "/api/templates", body); location.hash = "templates/" + t.id; }
       catch (e) { fail(e); }
     };
   }

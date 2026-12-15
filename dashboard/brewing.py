@@ -546,16 +546,27 @@ def _template(row, full=True):
     return t
 
 
+@bp.route("/api/templates/examples")
+def template_examples():
+    """Starting points for a new template or batch (sake/plan.py EXAMPLES)."""
+    return jsonify([{"key": k, "name": e["name"], "label": e["label"]} for k, e in P.EXAMPLES.items()])
+
+
 @bp.route("/api/templates", methods=["GET", "POST"])
 def templates():
     with _conn() as c:
         if request.method == "POST":
             b = _body()
-            name = str(b.get("name") or "").strip()
+            plan = b.get("plan")
+            if b.get("example") is not None:                  # "Start from": empty / an example plan
+                plan = P.example(b["example"])
+                if plan is None:
+                    return _err("no such example")
+            name = str(b.get("name") or "").strip() or P.EXAMPLES.get(b.get("example"), {}).get("name", "")
             if not name:
                 return _err("name missing")
             try:
-                tid = _insert(c, "templates", name=name, plan=json.dumps(P.normalize(b.get("plan"))))
+                tid = _insert(c, "templates", name=name, plan=json.dumps(P.normalize(plan)))
             except sqlite3.IntegrityError:
                 return _err(f'a template named "{name}" already exists', 409)
             return jsonify(_template(c.execute("SELECT * FROM templates WHERE id=?", (tid,)).fetchone()))
@@ -707,6 +718,10 @@ def batches():
                 if not t:
                     return _err("no such template", 404)
                 plan = json.loads(t["plan"])
+            elif b.get("example") is not None:
+                plan = P.example(b["example"])
+                if plan is None:
+                    return _err("no such example")
             elif b.get("plan") is not None:
                 plan = b["plan"]
             name = str(b.get("name") or "").strip() or time.strftime("%y%m%d")

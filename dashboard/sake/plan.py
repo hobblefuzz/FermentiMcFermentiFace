@@ -77,6 +77,55 @@ DEFAULT_PLAN = {
     "notes": "",
 }
 
+# Starting points for a new template or batch ("Start from"): copied when
+# created, never stored as such. "empty" has no stages, additions or tasks.
+MAKGEOLLI_TASKS = [
+    {"anchor": "Start", "offset": 0, "temp": "≤ 25 °C",
+     "name": "Wash and soak the rice, steam it, let it cool to 25 °C at most."},
+    {"anchor": "Start", "offset": 0, "temp": "22–25 °C", "amounts": "stage",
+     "name": "Mix the cooled rice with the nuruk and the water well; cover with a cloth.",
+     "note": "The nuruk brings the enzymes and the yeast."},
+    {"anchor": "Start", "offset": 1, "temp": "22–25 °C", "name": "Days 1–3: stir twice a day."},
+    {"anchor": "Start", "offset": 3, "temp": "20–24 °C", "name": "Stop stirring; let it ferment, covered."},
+    {"anchor": "press", "offset": -1, "temp": "",
+     "name": "Taste: the sweetness should be gone and the bubbling almost over."},
+    {"anchor": "press", "offset": 0, "temp": "",
+     "name": "Filtering: pour the mash through a fine cloth and squeeze it out."},
+    {"anchor": "press", "offset": 0, "temp": "≤ 4 °C",
+     "name": "Dilute to the bottling ABV, bottle, keep cold.",
+     "note": "Unpasteurised makgeolli keeps fermenting: leave headspace, drink within a few weeks."},
+]
+EXAMPLES = {
+    "empty": {"name": "", "label": "Empty",
+              "plan": {"stages": [], "additions": [], "tasks": [], "yeast": {"factor": 0.0}}},
+    "sokujo": {"name": "Sake – Sokujo", "label": "Example: Sake – Sokujo",
+               "plan": {}},                               # DEFAULT_PLAN with DEFAULT_TASKS
+    "makgeolli": {"name": "Makgeolli – single stage", "label": "Example: Makgeolli – single stage", "plan": {
+        "size": {"mode": "rice", "vessel_l": 5.0, "rice_pct_of_vessel": 20.0, "rice_g": 1000.0},
+        "koji_pct": 0.0, "water_pct": 150.0,
+        "stages": [{"name": "Start", "day": 0, "rice_pct": 100, "koji_pct": 100, "water_pct": 100}],
+        "tome_stage": "Start",
+        "additions": [{"name": "Nuruk", "dose": 100, "basis": "rice_total", "unit": "g", "stage": "Start",
+                       "grain": True}],
+        "yeast": {"factor": 0.0, "stage": "Start"},
+        "targets": {"smv": 0.0, "abv": 14.0},
+        "schedule": {"press_after_tome": 10.0},
+        "yield": {"pct": 60.0, "bottling_abv": 6.0},
+        "process": {"end_name": "Filtering", "forecast_from_mday": 1.0, "end_criterion": "done",
+                    "done_below": 0.1, "end_follows_forecast": True, "fast_above": 0.0},
+        "tasks": MAKGEOLLI_TASKS,
+        "notes": "Example: single-stage makgeolli with nuruk (no koji rice, no dry yeast). "
+                 "Ends when the fermentation is done; filtering follows the forecast.",
+    }},
+}
+
+
+def example(key: str) -> dict | None:
+    """A normalized copy of a starting point (EXAMPLES), None for an unknown key."""
+    e = EXAMPLES.get(key)
+    return None if e is None else normalize(copy.deepcopy(e["plan"]))
+
+
 _STAGE_KEYS = ("rice_pct", "koji_pct", "water_pct")
 
 
