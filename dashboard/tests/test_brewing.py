@@ -149,8 +149,11 @@ class BatchAnalysis(unittest.TestCase):
         a = B.analyze(batch_261107(fast_above=1.0, molality_warn=3.5), events_261107())
         self.assertIsNone(a["rows"][2]["rate"])
         self.assertTrue(any("Molality 3.87" in w and "close" in w for w in a["warnings"]))
+        self.assertEqual(len(a["warning_codes"]), len(a["warnings"]))     # a code per warning (notify.py)
+        self.assertIn("molality_warn", a["warning_codes"])
         a = B.analyze(batch_261107(molality_limit=3.8), events_261107())
         self.assertTrue(any("at the yeast's limit" in w for w in a["warnings"]))
+        self.assertIn("molality_limit", a["warning_codes"])
 
 
 def koji_lot(id_=101):

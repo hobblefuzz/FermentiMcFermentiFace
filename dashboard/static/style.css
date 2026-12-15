@@ -482,3 +482,13 @@ table.wlim td input:disabled, table.wlim td select:disabled { opacity:.45; }
 #intCard pre.yaml { white-space:pre; word-break:normal; overflow-x:auto; }
 #intCard .mgroup label.chk { margin-bottom:.4rem; }
 #intCard .mgroup > label:not(.chk) { margin-bottom:.45rem; }
+#notifyCard .sub.ok, #notifyCard span.ok { color:var(--rh); }
+#notifyCard .mgroup label.chk { margin-bottom:.4rem; }
+#notifyCard .mgroup > label:not(.chk) { margin-bottom:.45rem; }
+#notifyCard .mgroup .btns { margin:.1rem 0 .4rem; }
+#notifyCard details.nlog { margin-top:.8rem; }
+#notifyCard details.nlog summary { cursor:pointer; color:var(--dim); font-size:.85rem; }
+#notifyCard .nlog td { text-align:left; vertical-align:top; font-size:.82rem; }
+#notifyCard .nlog td.nowrap { white-space:nowrap; color:var(--dim); }
+#notifyCard .nlog .sub { font-size:.78rem; color:var(--dim); }
+#notifyCard .nlog .sub.pre { white-space:pre-line; margin-top:.15rem; }

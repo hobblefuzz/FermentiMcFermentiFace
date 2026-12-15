@@ -121,6 +121,10 @@ S = SUMMARY = {
     "integrations.history": "Send the stored history to InfluxDB once (runs in the background)",
     "integrations.prometheus": "Current values in the Prometheus text format",
     "integrations.grafana_json": "Grafana dashboard (Infinity plugin) for this dashboard",
+    # notifications
+    "notify.settings": {"GET": "Notification settings (secrets masked), channel state, last messages",
+                        "PUT": "Change the notification settings (ntfy, Home Assistant, events, daily overview hour)"},
+    "notify.test": "Send a test message ({channel: ntfy | ha})",
 }
 TAGS = [("Fermenter", ""), ("Tracker", "track"), ("Batches", "batches"), ("Recipes", ""), ("Water", "water"),
         ("Backup", "backup"), ("Access", "auth"), ("Integrations", "integrations"), ("API", "")]
@@ -133,7 +137,7 @@ def _tag(path: str) -> str:
         return "Tracker"
     if first in ("batches", "schedule.ics"):
         return "Batches"
-    if first == "integrations" or path == "/metrics":
+    if first in ("integrations", "notify") or path == "/metrics":
         return "Integrations"
     if first in ("templates", "references", "sake", "brewing"):
         return "Recipes"

@@ -217,8 +217,10 @@ def collect(app, now: float | None = None, batches: bool | None = None) -> dict:
     for dev, e in sorted((_get(app, "/api/track/latest") or {}).items()):
         last = e.get("seen") or e.get("ts")
         grace = max(300.0, 2.5 * (_num(e.get("interval_s")) or 60) + 60)
+        cfg_ = e.get("config") or {}
         trackers[dev] = {"online": bool(last and now - last < grace), "seen": last,
-                         "temp": _r(e.get("temp")), "batt": _r(e.get("batt"))}
+                         "temp": _r(e.get("temp")), "batt": _r(e.get("batt")), "ts": e.get("ts"),
+                         "alarm_min": _num(cfg_.get("alarm_min")), "alarm_max": _num(cfg_.get("alarm_max"))}
     with _lock:
         due = batches is True or _cache["batches"] is None or (batches is None and now - _cache["ts"] >= BATCH_EVERY)
         fresh = False
@@ -262,6 +264,12 @@ def _batch(app, b: dict, now: float) -> dict:
             "next_task": nxt["name"][:250] if nxt else None, "next_task_time": nxt["ts"] if nxt else None,
             "overdue_tasks": sum(1 for t in open_ if t["ts"] < soon),
             "warnings": A.get("warnings") or [],
+            # for notifications (notify.py)
+            "warning_codes": A.get("warning_codes") or [],
+            "tracker": (b.get("settings") or {}).get("tracker") or "",
+            "end_criterion": fe.get("criterion"),
+            "pressed": (f.get("press") or {}).get("source") == "logged",
+            "open_tasks": [{k: t.get(k) for k in ("id", "name", "ts", "temp", "amounts_text")} for t in open_],
             "rows": A["rows"]}
 
 

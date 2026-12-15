@@ -582,17 +582,17 @@ def reference_summary(reference: dict | None, rows, s: A.Settings, additions=Non
                                            "cmp": RF.compare(reference, last.moromi_day, last.baume, last.abv)}}
 
 
-def _ref_warnings(ref: dict | None) -> list[str]:
-    """The last measurement more than 2 SD off the reference."""
+def _ref_warnings(ref: dict | None) -> list[tuple[str, str]]:
+    """The last measurement more than 2 SD off the reference: [(code, text)]."""
     last = ref and ref["last"]
     cmp_ = last and last["cmp"]
     out = []
     for key, label, unit, d in (("baume", "Baumé", "", 2), ("abv", "ABV", " %", 1)):
         j = cmp_ and cmp_[key]
         if j and j["level"] == "out":
-            out.append(f"{label} {last[key]:.{d}f}{unit} lies {abs(j['z']):.1f} SD "
+            out.append((f"ref_{key}", f"{label} {last[key]:.{d}f}{unit} lies {abs(j['z']):.1f} SD "
                        f"{'below' if j['z'] < 0 else 'above'} the reference \"{ref['name']}\" "
-                       f"({j['ref']:.{d}f} ± {j['sd']:.{d}f}{unit} on moromi day {last['mday']:.1f}).")
+                       f"({j['ref']:.{d}f} ± {j['sd']:.{d}f}{unit} on moromi day {last['mday']:.1f})."))
     return out
 
 
@@ -670,35 +670,36 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
             ends += [v for v in (est.value, est.high) if v is not None]
     x_end = min(max(ends) + 1, last_day + 40)
 
-    warnings = []
+    warnings = []                                # (code, text); the codes for notifications (notify.py)
     valid = [r for r in rows if not r.excluded and r.baume is not None]
     if valid and not pressed:                    # fermentation warnings end with pressing
         r = valid[-1]
         if r.stall_suspected:
-            warnings.append(f"Possible stall: Baumé dropped less than {s.stall_below:g} per day "
-                            f"twice in a row (last {r.delta_be:.2f}).")
+            warnings.append(("stall", f"Possible stall: Baumé dropped less than {s.stall_below:g} per day "
+                                      f"twice in a row (last {r.delta_be:.2f})."))
         elif r.rate == "fast":
-            warnings.append(f"Very fast: Baumé dropped {r.delta_be:.2f} per day "
-                            f"(more than {s.fast_above:g}).")
+            warnings.append(("fast", f"Very fast: Baumé dropped {r.delta_be:.2f} per day "
+                                     f"(more than {s.fast_above:g})."))
     lim = limits(batch)
     mol = next((r for r in reversed(valid) if r.molality is not None), None)
     if pressed:
         pass
     elif mol and lim["molality_limit"] and mol.molality >= lim["molality_limit"]:      # 0 = off
-        warnings.append(f"Molality {mol.molality:.2f} mol/kg is at the yeast's limit "
-                        f"({lim['molality_limit']:g}): fermentation may stop — consider adding water.")
+        warnings.append(("molality_limit", f"Molality {mol.molality:.2f} mol/kg is at the yeast's limit "
+                         f"({lim['molality_limit']:g}): fermentation may stop — consider adding water."))
     elif mol and lim["molality_warn"] and mol.molality >= lim["molality_warn"]:
-        warnings.append(f"Molality {mol.molality:.2f} mol/kg is close to the yeast's limit "
-                        f"(caution above {lim['molality_warn']:g}).")
+        warnings.append(("molality_warn", f"Molality {mol.molality:.2f} mol/kg is close to the yeast's limit "
+                         f"(caution above {lim['molality_warn']:g})."))
     if not pressed:
         warnings += _ref_warnings(ref)
     if end["criterion"] == "target" and fc.decay and fc.decay.end_day is None and not pressed:
-        warnings.append(f"At this pace Baumé levels out at {fc.decay.floor_be:.2f}, "
-                        f"above the target {target_be:.2f}.")
+        warnings.append(("floor_above_target", f"At this pace Baumé levels out at {fc.decay.floor_be:.2f}, "
+                                               f"above the target {target_be:.2f}."))
 
     tome_logged = any(a["stage"] == plan["tome_stage"] for a in adds)
     if adds and not tome_logged and not pressed and valid and valid[-1].moromi_day and valid[-1].moromi_day >= 1:
-        warnings.append(f"{plan['tome_stage']} is not logged yet: moromi days count from its planned day.")
+        warnings.append(("tome_not_logged",
+                         f"{plan['tome_stage']} is not logged yet: moromi days count from its planned day."))
 
     return _finite({
         "settings": {**asdict(s), "tomezoe_planned": not tome_logged},
@@ -738,7 +739,8 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
         "now": A.now_basis(rows, s, added_(adds)),
         "temps": [[t, round(v, 2)] for t, v in temps],
         "temp_source": source,
-        "warnings": warnings,
+        "warnings": [t for _, t in warnings],
+        "warning_codes": [c for c, _ in warnings],
     })
 
 

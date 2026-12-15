@@ -118,6 +118,7 @@ class BatchAgainstReference(unittest.TestCase):
         self.assertEqual(last["baume"]["level"], "out")                # 0.01 vs 0.46 ± 0.2 on day 13
         self.assertAlmostEqual(last["ahead_days"], 2)
         self.assertTrue(any("SD below the reference" in w for w in a["warnings"]))
+        self.assertIn("ref_baume", a["warning_codes"])
         self.assertGreaterEqual(a["x_end"], a["reference"]["points"][-1]["day"])
         self.assertEqual(a["reference"]["points"][-1]["day"], 25)
 

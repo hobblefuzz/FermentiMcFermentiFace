@@ -21,6 +21,7 @@ Endpoints:
   /mcp                       MCP for Claude (mcp_server.py)
   /api/integrations, /metrics    MQTT / Home Assistant, InfluxDB, Prometheus, Grafana
                              (integrations.py)
+  /api/notify                push notifications: ntfy, Home Assistant (notify.py)
   GET  /                     live status page
 """
 
@@ -41,6 +42,7 @@ import auth
 import backup
 import integrations
 import mcp_server
+import notify
 import openapi
 import brewing
 
@@ -70,6 +72,7 @@ app.register_blueprint(backup.bp)
 app.register_blueprint(openapi.bp)
 app.register_blueprint(mcp_server.bp)
 integrations.init(app, DATA)   # MQTT / Home Assistant, InfluxDB, Prometheus, Grafana
+notify.init(app, DATA)         # push notifications: ntfy, Home Assistant
 
 profile = Profile()
 profile.load(PROFILE_FILE)
@@ -680,4 +683,5 @@ def index():
 if __name__ == "__main__":
     backup.scheduler()          # daily USB backup, where set up
     integrations.scheduler(app) # sends to MQTT / InfluxDB, where switched on
+    notify.scheduler(app)       # push notifications, where switched on
     app.run(host="0.0.0.0", port=8080)

@@ -6,7 +6,8 @@ settings file (*.json) at the top level of data/, plus manifest.json
 (app, format, time, brewing schema, SHA-256 per file).  Not included:
 backup.json (this module's own state), auth.json (password hash and tokens
 stay on the device), integrations.json (passwords / tokens of MQTT and
-InfluxDB), session.key, *.bak files, sub-folders.
+InfluxDB), notify.json + notify_state.json (tokens of ntfy / Home Assistant,
+what was sent), session.key, *.bak files, sub-folders.
 
 USB stick (a dedicated Pi): a FAT32 or exFAT stick named FERMBACKUP.  An
 /etc/fstab entry with the option "user" (deploy/usb-backup.sh) lets the
@@ -60,8 +61,8 @@ FSTAB = "/etc/fstab"
 NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+\.(db|json)$")
 FILE_RE = re.compile(r"^fermenter-backup-\d{8}-\d{6}\.zip$")
 STATE_FILE = "backup.json"
-NOT_BACKED_UP = {STATE_FILE, "auth.json", "integrations.json"}   # own state; access and the integrations'
-#                                                                  passwords / tokens stay on the device
+# own state; access, the integrations' and the notifications' passwords / tokens stay on the device
+NOT_BACKED_UP = {STATE_FILE, "auth.json", "integrations.json", "notify.json", "notify_state.json"}
 SAFETY_DIR = "backups"
 SAFETY_KEEP = 5
 PENDING = "restore-pending.zip"
