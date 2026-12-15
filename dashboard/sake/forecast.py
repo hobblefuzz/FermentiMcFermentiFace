@@ -9,7 +9,10 @@ decay   Baumé approaches a floor at a shrinking rate:
             Bé(t) = floor + c * exp(-k * (t - t0))
         fitted on the points from the fastest drop on. Needs 3 points, gives an
         interval from 4 on. Also reports the floor, i.e. where Baumé would end
-        if the moromi were left alone.
+        if the moromi were left alone. "Fermentation done": the day the drop
+        c·k·exp(-k(t - t0)) falls below a rate X (°Bé/day),
+            t = t0 + ln(c·k / X) / k,
+        with Baumé then floor + X/k.
 
 Backtest on two batches (fit on the first 4-5 measurements, predict the
 rest): the linear forecast was 0.7-1.8 Bé too low every time, i.e. it called
@@ -54,6 +57,8 @@ class DecayForecast:
     amplitude: float                   # Baumé above the floor at first_day
     n: int
     first_day: float                   # first point used (fastest drop)
+    done_day: Estimate | None = None   # the drop falls below done_below (only when asked for)
+    done_be: float | None = None       # Baumé on that day
 
     def baume_at(self, day: float) -> float:
         return self.floor_be + self.amplitude * math.exp(-self.k * (day - self.first_day))
@@ -65,6 +70,7 @@ class ABForecast:
     slope: float                       # Bé per % ABV (spreadsheet Q8)
     n: int
     intercept: float = 0.0             # Baumé at 0 % ABV of the fitted line
+    abv_at_done: Estimate | None = None   # at the Baumé of "fermentation done"
 
 
 @dataclass
@@ -101,13 +107,14 @@ def _linear(days, bes, abvs, target_be) -> LinearForecast | None:
     return LinearForecast(Estimate(x0, lo, hi), fit.b, fit.n, end_abv, fit.a)
 
 
-def _ab(bes, abvs, target_be) -> ABForecast | None:
+def _ab(bes, abvs, target_be, done_be=None) -> ABForecast | None:
     pairs = [(a, b) for a, b in zip(abvs, bes) if a is not None]
     fit = linfit([a for a, _ in pairs], [b for _, b in pairs])
     if fit is None or fit.b == 0:
         return None
     x0, lo, hi = inverse_predict(fit, target_be)
-    return ABForecast(Estimate(x0, lo, hi), fit.b, fit.n, fit.a)
+    done = Estimate(*inverse_predict(fit, done_be)) if done_be is not None else None
+    return ABForecast(Estimate(x0, lo, hi), fit.b, fit.n, fit.a, done)
 
 
 def _fit_decay_k(xs, ys, k):
@@ -123,7 +130,7 @@ def _fit_decay_k(xs, ys, k):
 _K_GRID = [0.01 * 1.01 ** i for i in range(536)]   # 0.01 ... ~2 per day
 
 
-def _decay(days, bes, target_be) -> DecayForecast | None:
+def _decay(days, bes, target_be, done_below=None) -> DecayForecast | None:
     # start at the interval with the fastest drop (the moromi speeds up first)
     rates = [(bes[i - 1] - bes[i]) / (days[i] - days[i - 1]) if days[i] > days[i - 1]
              else float("-inf") for i in range(1, len(days))]
@@ -151,8 +158,14 @@ def _decay(days, bes, target_be) -> DecayForecast | None:
             return None                # target below the floor: never reached
         return xs[0] - math.log(ratio) / k_
 
+    def done_day(c_, k_):
+        r = c_ * k_ / done_below       # drop at xs[0] over the limit
+        return xs[0] + (math.log(r) / k_ if r > 1 else 0.0)
+
     x_end = end_day(floor, c, k)
     est = Estimate(x_end) if x_end is not None else None
+    done = Estimate(done_day(c, k)) if done_below else None
+    done_be = floor + min(done_below / k, c) if done_below else None
     f_lo = f_hi = None
     if n >= 4 and sse > 0:
         # profile interval over k: every k whose fit is not significantly worse
@@ -162,31 +175,36 @@ def _decay(days, bes, target_be) -> DecayForecast | None:
         ends = [end_day(f[2], f[3], f[0]) for f in ok]
         floors = [f[2] for f in ok]
         f_lo, f_hi = min(floors), max(floors)
+        if done is not None:
+            dd = [done_day(f[3], f[0]) for f in ok]
+            done.low, done.high = min(dd), max(dd)
         if est is not None:
             if None in ends:
                 est.low = min(e for e in ends if e is not None)
                 est.high = None        # may never reach the target
             else:
                 est.low, est.high = min(ends), max(ends)
-    return DecayForecast(est, floor, f_lo, f_hi, k, c, n, xs[0])
+    return DecayForecast(est, floor, f_lo, f_hi, k, c, n, xs[0], done, done_be)
 
 
 def forecast(rows: list[Row], target_be: float, from_day: float = 10.0,
-             planned_press_day: float | None = None) -> Forecast:
+             planned_press_day: float | None = None, done_below: float | None = None) -> Forecast:
     """Forecasts from evaluated rows (see analysis.evaluate).
 
     Uses valid rows with a Baumé value from `from_day` on (spreadsheet
-    "Regression ab Tag"); excluded rows are left out.
+    "Regression ab Tag"); excluded rows are left out. done_below (°Bé/day):
+    also forecast when the fermentation is done (decay model) and the ABV then.
     """
     use = [r for r in rows if not r.excluded and r.baume is not None and r.day >= from_day]
     days = [r.day for r in use]
     bes = [r.baume for r in use]
     abvs = [r.abv for r in use]
+    decay = _decay(days, bes, target_be, done_below)
     return Forecast(
         target_be=target_be,
         linear=_linear(days, bes, abvs, target_be),
-        decay=_decay(days, bes, target_be),
-        ab=_ab(bes, abvs, target_be),
+        decay=decay,
+        ab=_ab(bes, abvs, target_be, decay.done_be if decay else None),
         planned_press_day=planned_press_day,
     )
 

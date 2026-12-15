@@ -171,7 +171,7 @@ def check_event(kind: str, data: dict, note: str) -> str | None:
 
 def clean_settings(new, base=None) -> dict:
     out = dict(BATCH_SETTINGS)
-    out.update({k: v for k, v in (base or {}).items() if k in BATCH_SETTINGS or k in WARN_DEFAULTS})
+    out.update({k: v for k, v in (base or {}).items() if k in BATCH_SETTINGS or k in P.OVERRIDES})
     new = new if isinstance(new, dict) else {}
     if "tracker" in new:
         out["tracker"] = str(new.get("tracker") or "").strip()[:60]
@@ -182,6 +182,12 @@ def clean_settings(new, base=None) -> dict:
         v = num(new.get(k)) if k in new else None
         if v is not None:
             out[k] = min(max(v, lo), hi)
+    if new.get("end_criterion") in P.END_CRITERIA:
+        out["end_criterion"] = new["end_criterion"]
+    if num(new.get("done_below")) is not None:
+        out["done_below"] = P.done_below(new["done_below"])
+    if new.get("end_follows_forecast") is not None:
+        out["end_follows_forecast"] = P.flag(new["end_follows_forecast"])
     if "moves" in new:                       # replaces the whole set
         mv = new.get("moves") if isinstance(new.get("moves"), dict) else {}
         out["moves"] = {str(k)[:60]: num(v) for k, v in mv.items() if num(v) is not None}
@@ -406,6 +412,13 @@ def limits(batch: dict) -> dict:
     return {k: bs.get(k, pl[k]) for k in WARN_DEFAULTS}
 
 
+def course(batch: dict) -> dict:
+    """The end of the fermentation that applies: the batch's own setting, else its plan's."""
+    bs = clean_settings(batch.get("settings"))
+    pl = P.course(batch["plan"])
+    return {k: bs.get(k, pl[k]) for k in P.COURSE_DEFAULTS}
+
+
 def settings(batch: dict, adds: list[dict] | None = None, reference: dict | None = None) -> A.Settings:
     plan, amounts = batch["plan"], batch["amounts"]
     an = plan["analysis"]
@@ -576,6 +589,42 @@ def _ref_warnings(ref: dict | None) -> list[str]:
     return out
 
 
+def _forecast(batch: dict, rows, s: A.Settings):
+    """(forecast, from_day, from_mday, end) on the evaluated rows.
+
+    end: what the plan / batch calls the end of the fermentation (course()),
+    with its forecast day (decay model, Estimate or None), Baumé and ABV then."""
+    plan = batch["plan"]
+    target_be = F.target_baume(plan["targets"]["smv"])
+    # forecast from a moromi day (Tomezoe = 1, logged else planned); without
+    # a Tomezoe the start is moromi day 1
+    from_mday = plan["process"]["forecast_from_mday"]
+    tome = None if s.tomezoe_ts is None else (s.tomezoe_ts - s.start_ts) / DAY
+    from_day = (tome or 0.0) + from_mday - 1
+    crs = course(batch)
+    done = crs["end_criterion"] == "done"
+    # forecast on the measurements converted to the water in the batch now
+    # (a water addition is no step in the curve; analysis.as_now)
+    fc = F.forecast(A.as_now(rows), target_be, from_day=from_day, planned_press_day=P.press_day(plan, tome),
+                    done_below=crs["done_below"] if done else None)
+    dc, ab = fc.decay, fc.ab
+    end = {"criterion": crs["end_criterion"], "done_below": crs["done_below"],
+           "follows": crs["end_follows_forecast"],
+           "day": (dc.done_day if done else dc.end_day) if dc else None,
+           "be": (dc.done_be if dc else None) if done else target_be,
+           "abv": (ab.abv_at_done if done else ab.abv_at_target) if ab else None}
+    return fc, from_day, from_mday, end
+
+
+def end_forecast(batch: dict, events: list[dict]) -> float | None:
+    """Day (since the start) the forecast expects the end of the fermentation, else None."""
+    if not batch.get("started"):
+        return None
+    _meas, rows, _temps, _source, s, *_ = evaluate(batch, events)
+    end = _forecast(batch, rows, s)[3]
+    return end["day"].value if end["day"] else None
+
+
 def analyze(batch: dict, events: list[dict], temps=None, now: float | None = None, prices=None,
             reference: dict | None = None) -> dict:
     """Everything the batch view shows: rows, forecast, temperatures, warnings,
@@ -591,23 +640,17 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
     ref = reference_summary(reference, rows, s, added_(adds))
 
     target_be = F.target_baume(plan["targets"]["smv"])
-    # forecast from a moromi day (Tomezoe = 1, logged else planned); without
-    # a Tomezoe the start is moromi day 1
-    from_mday = plan["process"]["forecast_from_mday"]
-    from_day = (0.0 if s.tomezoe_ts is None else (s.tomezoe_ts - s.start_ts) / DAY) + from_mday - 1
-    # pressing: planned from the (logged, else planned) Tomezoe; once the decay
-    # model predicts when the target is reached, that date takes over
-    press_day = P.press_day(plan, None if s.tomezoe_ts is None else (s.tomezoe_ts - s.start_ts) / DAY)
-    # forecast on the measurements converted to the water in the batch now
-    # (a water addition is no step in the curve; analysis.as_now)
+    fc, from_day, from_mday, end = _forecast(batch, rows, s)
     fc_rows = A.as_now(rows)
-    fc = F.forecast(fc_rows, target_be, from_day=from_day, planned_press_day=press_day)
+    # pressing: planned from the (logged, else planned) Tomezoe; once the decay
+    # model predicts the end (target reached / fermentation done), that date takes over
+    press_day = fc.planned_press_day
     press = {"plan_day": press_day, "day": press_day, "source": "plan"}
     pressed = [e["ts"] for e in events if e.get("kind") == "press"]
     if pressed:
         press.update(day=(min(pressed) - s.start_ts) / DAY, source="logged")
-    elif fc.decay and fc.decay.end_day:
-        press.update(day=fc.decay.end_day.value, source="forecast")
+    elif end["day"]:
+        press.update(day=end["day"].value, source="forecast")
 
     last_day = max((r.day for r in rows), default=0.0)
     if now is not None and not batch.get("finished"):
@@ -615,7 +658,7 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
     ends = [last_day] + [d for d in (press_day, press["day"]) if d is not None]
     if ref and ref["points"] and ref["points"][-1]["day"] is not None:
         ends.append(ref["points"][-1]["day"])
-    for est in (fc.decay.end_day if fc.decay else None, fc.linear.end_day if fc.linear else None):
+    for est in (end["day"], fc.decay.end_day if fc.decay else None, fc.linear.end_day if fc.linear else None):
         if est:
             ends += [v for v in (est.value, est.high) if v is not None]
     x_end = min(max(ends) + 1, last_day + 40)
@@ -642,7 +685,7 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
                         f"(caution above {lim['molality_warn']:g}).")
     if not pressed:
         warnings += _ref_warnings(ref)
-    if fc.decay and fc.decay.end_day is None and not pressed:
+    if end["criterion"] == "target" and fc.decay and fc.decay.end_day is None and not pressed:
         warnings.append(f"At this pace Baumé levels out at {fc.decay.floor_be:.2f}, "
                         f"above the target {target_be:.2f}.")
 
@@ -655,13 +698,14 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
         "moromi": moromi_marks(plan, adds, s.start_ts),
         "limits": lim,
         "limit_defaults": P.limits(plan),           # the plan's (from its template)
+        "course_defaults": P.course(plan),
         "stages": [{"name": st["name"], "day": st["day"]} for st in plan["stages"]],
         "lots": lots_,
         "additions": adds,
         "plan_vs_actual": plan_vs_actual(batch, adds),
         "minerals": minerals(batch, adds),
         **production(batch, events, prices, lots_, adds,
-                     abv=fc.ab.abv_at_target.value if fc.ab and fc.ab.abv_at_target else None,
+                     abv=end["abv"].value if end["abv"] else None,
                      abv_source="forecast",
                      abv_last=next((r.abv for r in reversed(rows) if not r.excluded and r.abv is not None), None)),
         "rows": [_row_dict(e, r, reference) for e, r in zip(meas, rows)],
@@ -673,6 +717,8 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
             "target_abv": plan["targets"]["abv"],
             "from_day": from_day,
             "from_mday": from_mday,
+            "end": {**end, "day": asdict(end["day"]) if end["day"] else None,
+                    "abv": asdict(end["abv"]) if end["abv"] else None},
             "press": press,
             "linear": asdict(fc.linear) if fc.linear else None,
             "decay": asdict(fc.decay) if fc.decay else None,
@@ -724,5 +770,10 @@ def schedule(batch: dict, events: list[dict]) -> dict:
         done.setdefault((e.get("data") or {}).get("task"), (e.get("id"), e["ts"]))
     moves = clean_settings(batch.get("settings"))["moves"]
     start = batch.get("started")
+    # the end step follows the forecast (if so set), unless logged or moved by hand
+    fc = None
+    if start and S.ANCHOR_PRESS not in logged and S.ANCHOR_PRESS not in moves and course(batch)["end_follows_forecast"]:
+        d = end_forecast(batch, events)
+        fc = {S.ANCHOR_PRESS: start + d * DAY} if d is not None else None
     return S.build(batch["plan"], batch["amounts"], start, logged if start else None,
-                   moves if start else None, done)
+                   moves if start else None, done, fc)

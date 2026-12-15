@@ -325,6 +325,7 @@ a.btnlink:hover { border-color:var(--accent); }
 .anc.can { cursor:pointer; } .anc.can:hover { border-color:var(--accent); }
 .anc.src-logged { border-color:#2e6b47; } .anc.src-logged small { color:#7ee0a3; }
 .anc.src-moved small, .anc.src-shifted small { color:var(--heat); }
+.anc.src-forecast { border-color:#2f5f8f; } .anc.src-forecast small { color:#5aa9ff; }
 .moveform { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; margin:-.2rem 0 .8rem; font-size:.85rem; }
 .moveform input { background:#0f1216; color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:.35rem .45rem; }
 .moveform button { background:#222a33; color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:.35rem .75rem; cursor:pointer; }

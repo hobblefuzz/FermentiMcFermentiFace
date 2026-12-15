@@ -247,8 +247,8 @@ def _batch(app, b: dict, now: float) -> dict:
     rows = [x for x in A["rows"] if not x.get("excluded")]
     last = rows[-1] if rows else {}
     f = A.get("forecast") or {}
-    dc, ab = f.get("decay") or {}, f.get("ab") or {}
-    end = (dc.get("end_day") or {}).get("value")
+    dc, ab, fe = f.get("decay") or {}, f.get("ab") or {}, f.get("end") or {}
+    end = (fe.get("day") or {}).get("value")             # target reached / fermentation done (plan)
     soon = now - DAY / 2                                  # as the MCP tools: today's tasks still count as next
     open_ = sorted((t for t in sched["tasks"] if not t.get("done_ts") and t.get("ts") is not None), key=lambda t: t["ts"])
     nxt = next((t for t in open_ if t["ts"] >= soon), None)
@@ -258,7 +258,7 @@ def _batch(app, b: dict, now: float) -> dict:
             "baume": _r(last.get("baume")), "abv": _r(last.get("abv"), 1), "smv": _r(last.get("smv"), 1),
             "delta_be": _r(last.get("delta_be")), "last_measurement": last.get("ts"),
             "target_date": start + end * DAY if end is not None and start else None,
-            "final_baume": _r(dc.get("floor_be")), "abv_at_target": _r((ab.get("abv_at_target") or {}).get("value"), 1),
+            "final_baume": _r(dc.get("floor_be")), "abv_at_target": _r((fe.get("abv") or {}).get("value"), 1),
             "next_task": nxt["name"][:250] if nxt else None, "next_task_time": nxt["ts"] if nxt else None,
             "overdue_tasks": sum(1 for t in open_ if t["ts"] < soon),
             "warnings": A.get("warnings") or [],

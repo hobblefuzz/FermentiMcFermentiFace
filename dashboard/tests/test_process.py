@@ -12,8 +12,19 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from sake import batch as B, plan as P  # noqa: E402
+import math  # noqa: E402
+
+from sake import analysis as AN, batch as B, forecast as F, plan as P  # noqa: E402
 from test_brewing import START, batch_261107, events_261107  # noqa: E402
+
+DAY = 86400.0
+
+
+def F_Row(day, baume):
+    """An evaluated row for the forecast alone."""
+    r = AN.Row.__new__(AN.Row)
+    r.day, r.baume, r.abv, r.excluded = day, baume, None, False
+    return r
 
 try:
     import flask
@@ -29,7 +40,8 @@ def batch(process=None, **settings):
 class PlanProcess(unittest.TestCase):
     def test_defaults(self):
         pr = P.normalize(None)["process"]
-        self.assertEqual(pr, {"end_name": "Pressing", "forecast_from_mday": 0.0, **P.WARN_DEFAULTS})
+        self.assertEqual(pr, {"end_name": "Pressing", "forecast_from_mday": 0.0, "end_criterion": "target",
+                              "done_below": 0.1, "end_follows_forecast": False, **P.WARN_DEFAULTS})
         self.assertNotIn("regression_from_day", P.normalize(None)["analysis"])
 
     def test_old_plans_converted(self):
@@ -103,6 +115,80 @@ class ForecastFrom(unittest.TestCase):
         self.assertEqual(B.analyze(b, events_261107())["forecast"]["from_day"], 0.0)   # start = moromi day 1
 
 
+class EndCriterion(unittest.TestCase):
+    def test_plan_and_settings_cleaned(self):
+        pr = P.normalize({"process": {"end_criterion": "x", "done_below": 0, "end_follows_forecast": "on"}})["process"]
+        self.assertEqual((pr["end_criterion"], pr["done_below"], pr["end_follows_forecast"]), ("target", 0.01, True))
+        pr = P.normalize({"process": {"end_criterion": "done", "done_below": "0.2", "end_follows_forecast": "false"}})["process"]
+        self.assertEqual((pr["end_criterion"], pr["done_below"], pr["end_follows_forecast"]), ("done", 0.2, False))
+        s = B.clean_settings({"end_criterion": "done", "done_below": 9, "end_follows_forecast": 1})
+        self.assertEqual((s["end_criterion"], s["done_below"], s["end_follows_forecast"]), ("done", 5.0, True))
+        s = B.clean_settings({"end_criterion": "nope", "done_below": "", "end_follows_forecast": None})
+        self.assertFalse({"end_criterion", "done_below", "end_follows_forecast"} & set(s))
+        self.assertEqual(B.course(batch({"end_criterion": "done"}, done_below=0.3)),
+                         {"end_criterion": "done", "done_below": 0.3, "end_follows_forecast": False})
+
+    def test_done_day_of_an_exact_curve(self):
+        # Bé = 1 + 6·exp(-0.3 (t - 12)) measured daily from day 12: drop 0.1 °Bé/day on
+        # day 12 + ln(6·0.3 / 0.1) / 0.3, Baumé then 1 + 0.1 / 0.3
+        rows = [F_Row(12 + i, 1 + 6 * math.exp(-0.3 * i)) for i in range(8)]
+        fc = F.forecast(rows, target_be=-0.5, from_day=0, done_below=0.1)
+        # k comes from a grid in 1 % steps: a few hundredths of a day off
+        self.assertAlmostEqual(fc.decay.done_day.value, 12 + math.log(18) / 0.3, delta=0.05)
+        self.assertAlmostEqual(fc.decay.done_be, 1 + 0.1 / 0.3, delta=0.01)
+        self.assertIsNone(fc.decay.end_day)                          # target below the floor
+        self.assertIsNone(F.forecast(rows, -0.5, 0).decay.done_day)   # not asked for
+
+    def test_261107_target_unchanged(self):
+        f = B.analyze(batch_261107(), events_261107())["forecast"]
+        self.assertEqual(f["end"]["criterion"], "target")
+        self.assertEqual(f["end"]["day"], f["decay"]["end_day"])
+        self.assertEqual(f["end"]["abv"], f["ab"]["abv_at_target"])
+        self.assertAlmostEqual(f["press"]["day"], 27.688549416823953, places=9)
+
+    def test_261107_fermentation_done(self):
+        a = B.analyze(batch_261107(end_criterion="done"), events_261107())
+        f, d = a["forecast"], a["forecast"]["decay"]
+        t = d["first_day"] + math.log(d["amplitude"] * d["k"] / 0.1) / d["k"]
+        self.assertAlmostEqual(f["end"]["day"]["value"], t, places=9)
+        self.assertAlmostEqual(f["end"]["be"], d["floor_be"] + 0.1 / d["k"], places=9)
+        self.assertLess(f["end"]["day"]["low"], t)
+        self.assertGreater(f["end"]["day"]["high"], t)
+        self.assertEqual((f["press"]["source"], f["press"]["day"]), ("forecast", t))
+        self.assertAlmostEqual(a["yield"]["expected"]["abv"], f["end"]["abv"]["value"], places=9)
+        self.assertLess(f["end"]["day"]["value"], f["decay"]["end_day"]["value"])   # 25.5 before 27.7
+
+    def test_schedule_follows_the_forecast(self):
+        b = batch_261107(end_criterion="done", end_follows_forecast=True)
+        b["plan"]["tasks"] = [{"id": "t1", "anchor": "press", "offset": -2, "name": "Cold crash", "temp": "",
+                               "amounts": "", "note": ""}]
+        ev = events_261107()
+        day = B.end_forecast(b, ev)
+        sc = B.schedule(b, ev)
+        pr = next(a for a in sc["anchors"] if a["name"] == "press")
+        self.assertEqual(pr["source"], "forecast")
+        self.assertAlmostEqual(pr["day"], day, places=6)
+        self.assertAlmostEqual(sc["tasks"][0]["day"], day - 2, places=6)
+        # moved by hand or logged wins; switched off: the plan
+        b["settings"]["moves"] = {"press": START + 30 * DAY}
+        pr = next(a for a in B.schedule(b, ev)["anchors"] if a["name"] == "press")
+        self.assertEqual((pr["source"], pr["day"]), ("moved", 30.0))
+        b["settings"]["moves"] = {}
+        logged = ev + [{"id": 99, "ts": START + 29 * DAY, "kind": "press", "note": "", "excluded": False,
+                        "data": {"volume_l": 10}}]
+        self.assertEqual(next(a for a in B.schedule(b, logged)["anchors"] if a["name"] == "press")["source"], "logged")
+        b["settings"]["end_follows_forecast"] = False
+        pr = next(a for a in B.schedule(b, ev)["anchors"] if a["name"] == "press")
+        self.assertEqual((pr["source"], pr["day"]), ("plan", 33.0))
+
+    def test_no_forecast_yet(self):
+        b = batch_261107(end_follows_forecast=True)
+        ev = events_261107()[:2]
+        self.assertIsNone(B.end_forecast(b, ev))
+        self.assertEqual(next(a for a in B.schedule(b, ev)["anchors"] if a["name"] == "press")["source"], "plan")
+        self.assertIsNone(B.end_forecast({**b, "started": None}, events_261107()))
+
+
 @unittest.skipIf(flask is None, "Flask not installed")
 class Api(unittest.TestCase):
     def setUp(self):
@@ -132,6 +218,18 @@ class Api(unittest.TestCase):
         self.assertEqual(b["settings"]["fast_above"], 2.5)
         a = self.c.get(f"/api/batches/{b['id']}/analysis").get_json()
         self.assertEqual((a["limits"]["fast_above"], a["limit_defaults"]["fast_above"]), (2.5, 3.0))
+
+    def test_end_settings_of_a_running_batch(self):
+        tid = self.c.get("/api/templates").get_json()[0]["id"]
+        b = self.c.post("/api/batches", json={"name": "b", "template_id": tid}).get_json()
+        self.c.post(f"/api/batches/{b['id']}/start", json={"ts": START})
+        b = self.c.put(f"/api/batches/{b['id']}", json={"settings": {"end_criterion": "done", "done_below": 0.05,
+                                                                     "end_follows_forecast": True}}).get_json()
+        a = self.c.get(f"/api/batches/{b['id']}/analysis").get_json()
+        self.assertEqual((a["forecast"]["end"]["criterion"], a["forecast"]["end"]["done_below"]), ("done", 0.05))
+        self.assertEqual(a["course_defaults"], {"end_criterion": "target", "done_below": 0.1, "end_follows_forecast": False})
+        s = self.c.get(f"/api/batches/{b['id']}/schedule").get_json()
+        self.assertEqual(next(x for x in s["anchors"] if x["name"] == "press")["source"], "plan")   # no measurements yet
 
 
 if __name__ == "__main__":

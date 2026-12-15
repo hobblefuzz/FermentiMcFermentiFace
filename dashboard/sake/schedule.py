@@ -104,14 +104,16 @@ def normalize_tasks(tasks, stage_names: list[str]) -> list[dict]:
     return out
 
 
-def anchors(plan: dict, logged: dict | None = None, moves: dict | None = None) -> list[dict]:
+def anchors(plan: dict, logged: dict | None = None, moves: dict | None = None,
+            forecast: dict | None = None) -> list[dict]:
     """[{name, plan_day, day, source}] for start, the stages and pressing.
 
-    logged / moves: {anchor: day} — logged stages (first addition) and
-    pressing, anchors moved by hand. source: "logged", "moved", "shifted" (follows an
-    earlier delay) or "plan".
+    logged / moves / forecast: {anchor: day} — logged stages (first addition)
+    and pressing, anchors moved by hand, pressing from the forecast (when the
+    plan lets it follow). source: "logged", "moved", "forecast", "shifted"
+    (follows an earlier delay) or "plan".
     """
-    logged, moves = logged or {}, moves or {}
+    logged, moves, forecast = logged or {}, moves or {}, forecast or {}
     out = [{"name": ANCHOR_START, "plan_day": 0.0, "day": 0.0, "source": "plan"}]
     delay = 0.0
     for st in sorted(plan["stages"], key=lambda s: s["day"]):
@@ -132,6 +134,8 @@ def anchors(plan: dict, logged: dict | None = None, moves: dict | None = None) -
         out.append({"name": ANCHOR_PRESS, "plan_day": pd, "day": logged[ANCHOR_PRESS], "source": "logged"})
     elif ANCHOR_PRESS in moves:
         out.append({"name": ANCHOR_PRESS, "plan_day": pd, "day": moves[ANCHOR_PRESS], "source": "moved"})
+    elif ANCHOR_PRESS in forecast:
+        out.append({"name": ANCHOR_PRESS, "plan_day": pd, "day": forecast[ANCHOR_PRESS], "source": "forecast"})
     elif tome:
         out.append({"name": ANCHOR_PRESS, "plan_day": pd, "day": tome["day"] + after,
                     "source": "plan" if tome["source"] == "plan" else "shifted"})
@@ -160,16 +164,15 @@ def amounts_text(plan: dict, amounts: dict, task: dict) -> str:
 
 
 def build(plan: dict, amounts: dict, start_ts: float | None, logged: dict | None = None,
-          moves: dict | None = None, done: dict | None = None) -> dict:
+          moves: dict | None = None, done: dict | None = None, forecast: dict | None = None) -> dict:
     """The schedule of a batch.
 
     start_ts: day 0 (None for a batch not started: days only).
-    logged / moves: {anchor: ts}; done: {task id: (event id, ts)}.
+    logged / moves / forecast: {anchor: ts}; done: {task id: (event id, ts)}.
     """
     to_day = (lambda ts: (ts - start_ts) / DAY) if start_ts is not None else None
-    lg = {k: to_day(v) for k, v in (logged or {}).items()} if to_day else {}
-    mv = {k: to_day(v) for k, v in (moves or {}).items()} if to_day else {}
-    anc = anchors(plan, lg, mv)
+    lg, mv, fc = ({k: to_day(v) for k, v in (d or {}).items()} if to_day else {} for d in (logged, moves, forecast))
+    anc = anchors(plan, lg, mv, fc)
     at = {a["name"]: a for a in anc}
     ts = (lambda d: start_ts + d * DAY) if start_ts is not None else (lambda d: None)
     for a in anc:

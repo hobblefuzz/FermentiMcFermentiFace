@@ -27,6 +27,14 @@ WARN_DEFAULTS = {"stall_below": 0.2, "stall_only_above_be": 1.0, "fast_above": 0
 WARN_RANGE = {"stall_below": (0.0, 20.0), "stall_only_above_be": (-20.0, 20.0), "fast_above": (0.0, 20.0),
               "molality_warn": (0.0, 20.0), "molality_limit": (0.0, 20.0)}
 MDAY_RANGE = (-40.0, 120.0)
+# end of the fermentation (plan["process"]), a batch's settings can override it too:
+# "target" = Baumé reaches the target (from the target SMV); "done" = the forecast
+# drop falls below done_below °Bé/day. end_follows_forecast: the end step (pressing)
+# in the schedule moves with the forecast.
+END_CRITERIA = ("target", "done")
+COURSE_DEFAULTS = {"end_criterion": "target", "done_below": 0.1, "end_follows_forecast": False}
+DONE_RANGE = (0.01, 5.0)
+OVERRIDES = {**WARN_DEFAULTS, **COURSE_DEFAULTS}       # what a batch may set for itself
 
 # The spreadsheet "Rezept_Vorlage_v5" as a template.
 DEFAULT_PLAN = {
@@ -57,7 +65,7 @@ DEFAULT_PLAN = {
     # How the batch runs: the name of its last step (pressing, filtering, …),
     # the moromi day from which the forecast uses the measurements, and the
     # warning limits a batch of this plan starts with.
-    "process": {"end_name": "Pressing", "forecast_from_mday": 0.0, **WARN_DEFAULTS},
+    "process": {"end_name": "Pressing", "forecast_from_mday": 0.0, **COURSE_DEFAULTS, **WARN_DEFAULTS},
     # Rice handling: guide values and the expected weight gain over the dry
     # input per stage in % (spreadsheet sheet "Reis", Koro sushi rice).
     "rice": {"soak_h": 5.0, "steam_min": 50.0,
@@ -77,6 +85,20 @@ def _f(v, default):
         return float(v)
     except (TypeError, ValueError):
         return default
+
+
+def flag(v) -> bool:
+    """A switch from JSON or a form: true, 1, "1", "true", "on", "yes"."""
+    return v is True or (not isinstance(v, bool) and str(v).strip().lower() in ("1", "1.0", "true", "on", "yes"))
+
+
+def end_criterion(v, default: str = "target") -> str:
+    return v if v in END_CRITERIA else default
+
+
+def done_below(v, default: float = COURSE_DEFAULTS["done_below"]) -> float:
+    v = _f(v, default)
+    return min(max(v if math.isfinite(v) else default, DONE_RANGE[0]), DONE_RANGE[1])
 
 
 def normalize(plan: dict | None) -> dict:
@@ -153,6 +175,9 @@ def _process(p: dict, stages: list[dict], tome: str | None) -> dict:
     v = _f(g.get("forecast_from_mday"), d["forecast_from_mday"])
     if math.isfinite(v):
         out["forecast_from_mday"] = min(max(v, MDAY_RANGE[0]), MDAY_RANGE[1])
+    out["end_criterion"] = end_criterion(g.get("end_criterion"))
+    out["done_below"] = done_below(g.get("done_below"))
+    out["end_follows_forecast"] = flag(g.get("end_follows_forecast"))
     for k, (lo, hi) in WARN_RANGE.items():
         v = _f(g.get(k), d[k])
         out[k] = min(max(v if math.isfinite(v) else d[k], lo), hi)
@@ -162,6 +187,11 @@ def _process(p: dict, stages: list[dict], tome: str | None) -> dict:
 def limits(plan: dict) -> dict:
     """The warning limits of a plan."""
     return {k: plan["process"][k] for k in WARN_DEFAULTS}
+
+
+def course(plan: dict) -> dict:
+    """The end of the fermentation of a plan: criterion, done_below, end_follows_forecast."""
+    return {k: plan["process"][k] for k in COURSE_DEFAULTS}
 
 
 def ref_id(v) -> int | None:

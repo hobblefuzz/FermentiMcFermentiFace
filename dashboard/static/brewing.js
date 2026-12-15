@@ -63,9 +63,17 @@
   const LIMIT_FIELDS = [["stall_below", "Stall below [°Bé/day]", "0.05"], ["stall_only_above_be", "… only while Baumé above [°Bé]", "0.1"],
                         ["fast_above", "Very fast above [°Bé/day]", "0.05"],
                         ["molality_warn", "Caution above [mol/kg]", "0.1"], ["molality_limit", "Yeast's limit [mol/kg]", "0.1"]];
+  // end of the fermentation (sake/plan.py COURSE_DEFAULTS)
+  const END_CRIT = [["target", "Target Baumé reached"], ["done", "Fermentation done"]];
+  const endCritOpts = sel => END_CRIT.map(([v, l]) => `<option value="${v}"${v === sel ? " selected" : ""}>${l}</option>`).join("");
+  const courseText = (c, p) => `${c.end_criterion === "done" ? `fermentation done (drop below ${fx(c.done_below, 2)} °Bé/day)` : "target Baumé"}`
+    + ` · ${esc(endName(p).toLowerCase())} ${c.end_follows_forecast ? "follows the forecast" : "as planned"}`;
+  const COURSE_SUB = "Target: Baumé reaches the target SMV. Done: the forecast drop falls below the limit (brews without a target sweetness). "
+    + "Follows the forecast: the end step and its tasks move with it (also calendar, MQTT) until logged or moved by hand.";
   const PROCESS_HELP = "How a batch of this plan runs. End step: the name of the last step (pressing, filtering, …) in the schedule, "
     + "the forecast and the yield card. Forecast from moromi day: the forecast uses the measurements from this day on "
-    + "(moromi day 1 = the stage marked \"Day 1\"). Warning limits: what a new batch of this plan starts with; "
+    + "(moromi day 1 = the stage marked \"Day 1\"). End of the fermentation: " + COURSE_SUB + " "
+    + "End of the fermentation and warning limits are what a new batch of this plan starts with; "
     + "a batch can change them under Measurements → Settings. 0 switches a warning off.";
 
   // Inputs carry data-path ("size.vessel_l", "stages.2.rice_pct"); computed
@@ -212,10 +220,18 @@
               <label>Forecast from moromi day${numIn("process.forecast_from_mday", p.process.forecast_from_mday, "1")}</label>
               <div class="sub">Moromi day 1 = the stage marked "Day 1"; the forecast uses the measurements from this day on.</div>
             </div>
-            ${opts.batch ? `<div class="mgroup"><h3>Warning limits</h3>
-              <div class="sub">This plan's: ${LIMIT_FIELDS.map(([k, l]) => `${esc(l.replace(/ \[.*$/, ""))} ${p.process[k] ? fx(p.process[k], 2) : "off"}`).join(" · ")}.
-                The batch's own: Moromi → Measurements → Settings.</div></div>`
-            : `<div class="mgroup"><h3>ΔBé warnings</h3>
+            ${opts.batch ? `<div class="mgroup"><h3>End &amp; warning limits</h3>
+              <div class="sub">This plan's end of the fermentation: ${courseText(p.process, p)}.</div>
+              <div class="sub">This plan's warning limits: ${LIMIT_FIELDS.map(([k, l]) => `${esc(l.replace(/ \[.*$/, ""))} ${p.process[k] ? fx(p.process[k], 2) : "off"}`).join(" · ")}.</div>
+              <div class="sub">The batch's own: Moromi → Measurements → Settings.</div></div>`
+            : `<div class="mgroup"><h3>End of the fermentation</h3>
+              <label>Ends when<select data-path="process.end_criterion"${dis}>${endCritOpts(p.process.end_criterion)}</select></label>
+              <label>Done below [°Bé/day]${numIn("process.done_below", p.process.done_below, "0.01")}</label>
+              <label class="chk"><input type="checkbox" data-path="process.end_follows_forecast"${p.process.end_follows_forecast ? " checked" : ""}${dis}>
+                <span><span data-endname>${esc(endName(p))}</span> follows the forecast</span></label>
+              <div class="sub">${esc(COURSE_SUB)}</div>
+            </div>
+            <div class="mgroup"><h3>ΔBé warnings</h3>
               ${LIMIT_FIELDS.slice(0, 3).map(([k, l, st]) => `<label>${l}${numIn("process." + k, p.process[k], st)}</label>`).join("")}
               <div class="sub">0 = off. Hiroshima guide (sake): 0.4–0.6 early, 0.5–0.7 at the peak, 0.2–0.5 at the end.</div>
             </div>
@@ -254,12 +270,13 @@
 
     function wire() {
       root.querySelectorAll("[data-path]").forEach(el => {
-        const ev = (el.tagName === "SELECT" || el.type === "radio") ? "change" : "input";
+        const ev = (el.tagName === "SELECT" || el.type === "radio" || el.type === "checkbox") ? "change" : "input";
         el.addEventListener(ev, () => {
           const path = el.dataset.path;
           if (el.type === "radio" && !el.checked) return;
           let v = el.value;
           if (el.type === "number") v = v === "" ? 0 : +v;      // an empty field counts as 0
+          if (el.type === "checkbox") v = el.checked;
           if (path === "reference") v = v === "" ? null : +v;
           if (/^stages\.\d+\.name$/.test(path)) {               // keep references to the stage
             const old = p.stages[+path.split(".")[1]].name;
@@ -431,8 +448,9 @@
     const when = ts => { const d = new Date(ts * 1000), t = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
       return `${WD[d.getDay()]} ${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${t === "00:00" ? "" : ", " + t}`; };
     const dayKey = ts => { const d = new Date(ts * 1000); return d.getFullYear() * 10000 + d.getMonth() * 100 + d.getDate(); };
-    const SRC = { logged: "logged", moved: "moved", shifted: "shifted", plan: "plan" };
+    const SRC = { logged: "logged", moved: "moved", forecast: "forecast", shifted: "shifted", plan: "plan" };
     // when the forecast expects the target (pressing), rounded to the hour
+    const follows = () => { const f = forecast && forecast(); return !!(f && f.follows); };
     const pressForecast = () => {
       const f = forecast && forecast();
       return f && f.source === "forecast" && f.day != null ? Math.round((b.started + f.day * 86400) / 3600) * 3600 : null;
@@ -448,9 +466,10 @@
         const shift = a.plan_day != null && Math.abs(a.day - a.plan_day) > 0.01 ? ` ${signed(a.day - a.plan_day, 1)} d` : "";
         const label = started ? when(a.ts) : `day ${fx(a.day, 0)}`;
         const can = started && a.source !== "logged";
-        const fc = a.name === "press" ? pressForecast() : null;
+        const fc = a.name === "press" && a.source !== "forecast" ? pressForecast() : null;
         return `<span class="anc src-${a.source}${can ? " can" : ""}" data-a="${esc(a.name)}" title="${a.source === "logged" ? (a.name === "press" ? `${endName(b.plan).toLowerCase()} logged` : "logged as an addition")
-          : a.source === "moved" ? "moved by hand — click to change" : a.source === "shifted" ? "follows an earlier delay — click to move" : "as planned — click to move"}">
+          : a.source === "moved" ? "moved by hand — click to change" : a.source === "forecast" ? "follows the forecast — click to move by hand"
+          : a.source === "shifted" ? "follows an earlier delay — click to move" : "as planned — click to move"}">
           <b>${esc(ALBL(a.name, b.plan))}</b> ${label}<small>${SRC[a.source]}${shift}</small>${fc ? `<small class="fc">· forecast ${when(fc)}</small>` : ""}</span>`;
       }).join("");
       const a = moving && S.anchors.find(x => x.name === moving);
@@ -458,8 +477,8 @@
         ${a ? `<div class="moveform"><b>${esc(ALBL(a.name, b.plan))}</b> on
           <input type="datetime-local" id="mvTs" value="${localInput(a.ts)}">
           <button class="go" id="mvSave">Move</button>
-          ${a.name === "press" && pressForecast() ? '<button id="mvFc">Use the forecast</button>' : ""}
-          ${(b.settings.moves || {})[a.name] != null ? '<button id="mvReset">Back to the plan</button>' : ""}
+          ${a.name === "press" && !follows() && pressForecast() ? '<button id="mvFc">Use the forecast</button>' : ""}
+          ${(b.settings.moves || {})[a.name] != null ? `<button id="mvReset">Back to the ${a.name === "press" && follows() ? "forecast" : "plan"}</button>` : ""}
           <button id="mvCancel">Cancel</button>
           <span class="dim">Later stages and their tasks follow.</span></div>` : ""}`;
     }
@@ -860,7 +879,10 @@
     // ── forecast tiles (first: where the moromi stands)
     const forecastHelp = () => {
       const f = A.forecast, dc = f.decay, n = dc ? dc.n : f.linear ? f.linear.n : 0;
-      return "When Baumé reaches the target (from the target SMV) and the ABV it will have then. "
+      const E = f.end;
+      return (E.criterion === "done"
+        ? `When the fermentation is done — the forecast drop of Baumé falls below ${fx(E.done_below, 2)} °Bé per day (decay model) — and the Baumé and ABV it will have then. `
+        : "When Baumé reaches the target (from the target SMV) and the ABV it will have then. ")
         + (n ? `Based on ${n} measurements since day ${fx(dc ? dc.first_day : f.from_day, 1)}` : `Uses the measurements from moromi day ${fx(f.from_mday, 0)} (plan) on`)
         + "; excluded ones are left out. ± is the 90 % confidence interval: with 90 % probability the value lies in this range. "
         + "Final Baumé: where Baumé levels out if the moromi is left to ferment (decay model, which follows a slowing fermentation). The grey dotted line in the course chart is the straight line of the spreadsheet; it tends to call the end too early. "
@@ -893,23 +915,25 @@
         tiles.push(`<div class="stat"><div class="lbl">Reference · ${esc(R.name)}</div><div class="val ${cls}">${val}</div>
           <div class="sub">${sub}${L ? ` · moromi day ${fx(L.mday, 1)}` : ""}</div></div>`);
       }
-      tiles.push(tile("Target", `Bé ${fx(f.target_be, 2)}`, `SMV ${signed(-10 * f.target_be, 1)} · ABV ${fx(f.target_abv, 1)} %`));
-      const dc = f.decay, ab = f.ab, pr = A.yield.pressed;
+      const E = f.end, done = E.criterion === "done", lbl = done ? "Fermentation done" : "Target reached";
+      tiles.push(done ? tile("End", `ΔBé &lt; ${fx(E.done_below, 2)}`, "°Bé per day: the fermentation is done")
+        : tile("Target", `Bé ${fx(f.target_be, 2)}`, `SMV ${signed(-10 * f.target_be, 1)} · ABV ${fx(f.target_abv, 1)} %`));
+      const dc = f.decay, pr = A.yield.pressed;
       if (pr) {
         tiles.push(tile(`${esc(endName(b.plan))} · logged`, fmtWhen(pr.ts), `day ${fx((pr.ts - s0) / 86400, 1)} · ${fx(pr.volume_l, 2)} L`));
-      } else if (dc && dc.end_day) {
-        const e = dc.end_day;
-        tiles.push(tile("Target reached", fmtWhen(s0 + e.value * 86400), pmDays(e)));
-      } else if (dc) {
-        tiles.push(tile("Target reached", "not at this pace", "Baumé levels out above the target"));
+      } else if (E.day) {
+        tiles.push(tile(lbl, fmtWhen(s0 + E.day.value * 86400), pmDays(E.day)));
+      } else if (dc && !done) {
+        tiles.push(tile(lbl, "not at this pace", "Baumé levels out above the target"));
       } else {
-        tiles.push(tile("Target reached", "–", `needs 3 measurements from moromi day ${fx(f.from_mday, 0)} with a slowing drop`));
+        tiles.push(tile(lbl, "–", `needs 3 measurements from moromi day ${fx(f.from_mday, 0)} with a slowing drop`));
       }
+      if (done && E.be != null) tiles.push(tile("Baumé at the end", `Bé ${fx(E.be, 2)}`, `SMV ${signed(-10 * E.be, 1)} · decay model`));
       if (dc) tiles.push(tile("Final Baumé", `Bé ${fx(dc.floor_be, 2)}`,
         `${pm(dc.floor_be, dc.floor_low, dc.floor_high, 2)} · SMV ${signed(-10 * dc.floor_be, 1)}`));
-      if (ab && ab.abv_at_target) {
-        const e = ab.abv_at_target;
-        tiles.push(tile("ABV at the target", `${fx(e.value, 1)} %`, `A/B line · ${pm(e.value, e.low, e.high, 1, " %")}`));
+      if (E.abv) {
+        const e = E.abv;
+        tiles.push(tile(done ? "ABV at the end" : "ABV at the target", `${fx(e.value, 1)} %`, `A/B line · ${pm(e.value, e.low, e.high, 1, " %")}`));
       }
       return `<div class="stats fc">${tiles.join("")}</div>`
         + (f.converted ? `<p class="hint">💧 Water was added: the forecast uses the measurements converted to the water in the
@@ -989,7 +1013,7 @@
     // calibration and warning limits of this batch (sake/batch.py BATCH_SETTINGS, limits())
     const LIMITS = LIMIT_FIELDS;
     function settingsBox() {
-      const st = b.settings, L = A.limits;
+      const st = b.settings, L = A.limits, E = A.forecast.end;
       const inp = (id, v, step) => `<input type="number" step="${step}" id="${id}" value="${v}">`;
       return `<details class="bset calib"><summary>Settings</summary>
         <div class="mgroups">
@@ -1005,8 +1029,14 @@
             ${LIMITS.slice(3).map(([k, l, step]) => `<label>${l}${inp("cL_" + k, L[k], step)}</label>`).join("")}
             <div class="sub">0 = off. Sake yeast stops at about 5.0 mol/kg (Hakutsuru, JP2021136898A); aim to end at 0.9–1.0 × that.</div>
           </div>
+          <div class="mgroup"><h3>End of the fermentation</h3>
+            <label>Ends when<select id="cEndCrit">${endCritOpts(E.criterion)}</select></label>
+            <label>Done below [°Bé/day]${inp("cDoneBelow", E.done_below, "0.01")}</label>
+            <label class="chk"><input type="checkbox" id="cFollows"${E.follows ? " checked" : ""}> ${esc(endName(b.plan))} follows the forecast</label>
+            <div class="sub">${esc(COURSE_SUB)}</div>
+          </div>
         </div>
-        <div class="btns"><button id="cSave" class="go">Save settings</button><button id="cDefaults" title="The limits this batch's plan brought from its template">Template limits</button></div>
+        <div class="btns"><button id="cSave" class="go">Save settings</button><button id="cDefaults" title="Warning limits and end of the fermentation as this batch's plan brought them from its template">Template values</button></div>
       </details>`;
     }
 
@@ -1049,7 +1079,7 @@
       ac = additionsCard($("addBox"), b, A, load);
       yieldCard($("yieldBox"), b, A, load);
       costsCard($("costBox"), b, () => A, load);
-      scheduleCard($("schedBox"), b, () => A.forecast.press).load().catch(fail);
+      scheduleCard($("schedBox"), b, () => ({ ...A.forecast.press, follows: A.forecast.end.follows })).load().catch(fail);
       lotsCard($("lotBox"), b, ins, () => A.lots, load).render();
       kojiCard($("kojiBox"), b, () => A.lots, load).load().catch(fail);
       $("refSel").onchange = async () => {
@@ -1073,6 +1103,8 @@
       $("cSave").onclick = async () => {
         const settings = { brix_offset: $("cBrixOff").value, abv_offset: $("cAbvOff").value };
         LIMITS.forEach(([k]) => { settings[k] = $("cL_" + k).value; });
+        Object.assign(settings, { end_criterion: $("cEndCrit").value, done_below: $("cDoneBelow").value,
+                                  end_follows_forecast: $("cFollows").checked });
         try {
           const nb = await api("PUT", "/api/batches/" + b.id, { settings });
           b.settings = nb.settings;
@@ -1082,9 +1114,12 @@
       };
       $("cDefaults").onclick = () => {
         LIMITS.forEach(([k]) => { $("cL_" + k).value = A.limit_defaults[k]; });
+        const cd = A.course_defaults;
+        $("cEndCrit").value = cd.end_criterion; $("cDoneBelow").value = cd.done_below; $("cFollows").checked = cd.end_follows_forecast;
         setDirty(true);
       };
-      root.querySelectorAll("details.calib input").forEach(el => el.addEventListener("input", () => setDirty(true)));
+      root.querySelectorAll("details.calib input, details.calib select").forEach(el => {
+        el.addEventListener("input", () => setDirty(true)); el.addEventListener("change", () => setDirty(true)); });
       const charts = [];
       if (has || A.temps.length) charts.push(courseChart());
       if (has) charts.push(...smallCharts());
@@ -1146,7 +1181,7 @@
         ...(on("refabv") ? rp.filter(p => p.abv != null).map(p => p.abv + p.abv_sd) : [])) + 1);
       const dR = on("dbe") && miniChart.range(rows.map(r => r.delta_be).concat(rows.map(r => r.delta_be_measured), [0, s.fast_above].filter(v => v != null)), 0.12, 0.6);
       const tR = on("temp") && miniChart.range(temps.map(p => p[1]).concat(rows.map(r => r.data.temp_c)), 0.12, 2);
-      const end = f.decay && f.decay.end_day ? f.decay.end_day : f.linear && f.linear.end_day ? f.linear.end_day : null;
+      const end = f.end.day ? f.end.day : f.end.criterion === "target" && f.linear && f.linear.end_day ? f.linear.end_day : null;
       const panels = [{
         weight: 3,
         y: { min: beR[0], max: beR[1], fmt: v => v.toFixed(1), color: c.be, label: "Baumé [°Bé]" },
@@ -1230,15 +1265,16 @@
         }));
       };
       const ab = rows.filter(r => r.abv != null && r.baume != null).map(r => [r.abv, r.baume, { hollow: r.excluded }, r]);
-      const abt = f.ab && f.ab.abv_at_target;
+      const abt = f.end.abv, yEnd = f.end.be ?? f.target_be;      // the ABV at the end (target / done)
       const abRef = rp.filter(p => p.abv != null && p.baume != null).map(p => [p.abv, p.baume]);
       small("cAB", ab, { fmt: v => v.toFixed(1), color: c.be, label: "Baumé [°Bé]" }, {
         xlabel: "ABV [%]", xs: (abt ? [abt.value, abt.low, abt.high].filter(v => v != null) : []).concat(abRef.map(p => p[0])),
-        ys: [f.target_be].concat(abRef.map(p => p[1])), ymin: 2,
+        ys: [f.target_be, yEnd].concat(abRef.map(p => p[1])), ymin: 2,
         layers: [
           abRef.length && { type: "line", pts: abRef, color: alpha(c.be, 0.55), dash: [1, 3], width: 1.2 },
           { type: "hline", y: f.target_be, color: c.tgt, dash: [5, 4] },
-          abt && abt.low != null && { type: "hband", x0: abt.low, x1: abt.high ?? abt.value + 3, y: f.target_be, color: "rgba(90,169,255,.3)" },
+          yEnd !== f.target_be && { type: "hline", y: yEnd, color: "rgba(90,169,255,.55)", dash: [2, 3], label: "end" },
+          abt && abt.low != null && { type: "hband", x0: abt.low, x1: abt.high ?? abt.value + 3, y: yEnd, color: "rgba(90,169,255,.3)" },
           f.curves.ab && { type: "line", pts: f.curves.ab, color: "rgba(139,151,166,.75)", dash: [2, 4], width: 1.4 },
         ].filter(Boolean) });
       const byM = key => rows.filter(r => mday(r) && r[key] != null).map(r => [r.moromi_day, r[key], { hollow: r.excluded }, r]);

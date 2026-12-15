@@ -146,23 +146,29 @@ def row_out(x) -> dict:
 
 
 def forecast_out(f, start) -> dict:
-    dc, ab = f.get("decay") or {}, f.get("ab") or {}
-    end = dc.get("end_day") or {}
+    dc, ab, fe = f.get("decay") or {}, f.get("ab") or {}, f.get("end") or {}
     out = {"target_baume": r(f.get("target_be")), "target_smv": r(-10 * f["target_be"], 1) if f.get("target_be") is not None else None,
            "target_abv": f.get("target_abv")}
+    done = fe.get("criterion") == "done"
+    key = "fermentation_done" if done else "target_reached"
+    if done:
+        out["end_criterion"] = f"fermentation done: the drop falls below {fe.get('done_below')} Baume per day"
+    end = (fe.get("day") if fe else dc.get("end_day")) or {}
     if end.get("value") is not None and start:
-        out["target_reached"] = fmt_ts(start + end["value"] * DAY)
+        out[key] = fmt_ts(start + end["value"] * DAY)
         if end.get("low") is not None and end.get("high") is not None:
-            out["target_reached_90pct"] = [fmt_ts(start + end["low"] * DAY), fmt_ts(start + end["high"] * DAY)]
-    elif dc:
+            out[key + "_90pct"] = [fmt_ts(start + end["low"] * DAY), fmt_ts(start + end["high"] * DAY)]
+    elif dc and not done:
         out["target_reached"] = "not at this pace: Baume levels out above the target"
+    if done and fe.get("be") is not None:
+        out["baume_at_the_end"] = r(fe["be"])
     if f.get("converted"):
         out["basis"] = "measurements converted to the water in the batch now (water was added)"
     if dc.get("floor_be") is not None:
         out["final_baume"] = r(dc["floor_be"])
-    at = ab.get("abv_at_target") or {}
+    at = (fe.get("abv") if fe else ab.get("abv_at_target")) or {}
     if at.get("value") is not None:
-        out["abv_at_target"] = r(at["value"], 1)
+        out["abv_at_the_end" if done else "abv_at_target"] = r(at["value"], 1)
     return clean(out)
 
 

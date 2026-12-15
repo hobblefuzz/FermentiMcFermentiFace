@@ -103,6 +103,12 @@ def sheets(batch: dict, an: dict | None, lots: list[dict], sched: dict, koji: li
             ["Forecast from moromi day", plan["process"]["forecast_from_mday"]],
             ["Tracker", st.get("tracker") or ""], ["Brix offset [°Bx]", st["brix_offset"]],
             ["ABV offset [%]", st["abv_offset"]], ["Notes", plan.get("notes") or ""]]
+    e = an["forecast"]["end"] if an else {"criterion": plan["process"]["end_criterion"],
+                                           "done_below": plan["process"]["done_below"],
+                                           "follows": plan["process"]["end_follows_forecast"]}
+    info.insert(8, ["End of the fermentation", (f"fermentation done (drop below {e['done_below']:g} °Bé/day)"
+                                                if e["criterion"] == "done" else "target Baumé")
+                    + (f"; {plan['process']['end_name'].lower()} follows the forecast" if e["follows"] else "")])
     if an:
         f = an["forecast"]
         if an.get("reference"):
