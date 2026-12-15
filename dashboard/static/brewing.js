@@ -173,10 +173,10 @@
               <div class="sub">${ro && opts.batch ? "Change it in the Course card of the batch." : "Baumé and ABV per moromi day ± SD the batch is compared with (📈 References)."}</div>
             </div>
             <div class="mgroup"><h3>Pressing</h3>
-              <label>Pressing [days after ${esc(p.tome_stage || "Tomezoe")}]${numIn("schedule.press_after_tome", p.schedule.press_after_tome, "1")}</label>
+              <label>Pressing [days after moromi day 1]${numIn("schedule.press_after_tome", p.schedule.press_after_tome, "1")}</label>
               <label>Expected yield [%]${numIn("yield.pct", p.yield.pct, "1")}</label>
               <label>Bottling ABV [%]${numIn("yield.bottling_abv", p.yield.bottling_abv, "0.5")}</label>
-              <div class="sub">Pressing on day <b data-out="press_day"></b> (plan); the forecast's date is shown next to it. Expected genshu <b data-out="genshu"></b>.</div>
+              <div class="sub">Pressing on moromi day <b data-out="press_mday"></b> = day <b data-out="press_day"></b> after the start (plan); the forecast's date is shown next to it. Expected genshu <b data-out="genshu"></b>.</div>
             </div>
             <div class="mgroup"><h3>Analysis</h3>
               <label>Bound water [% of dry rice]${numIn("analysis.bound_water_pct", p.analysis.bound_water_pct, "1")}</label>
@@ -313,6 +313,7 @@
       out("yeast", grams(am.yeast.dry_g) + " g");
       out("target_be", fx(am.target_baume, 2) + " Bé");
       out("press_day", am.press_day == null ? "–" : fx(am.press_day, 0));
+      out("press_mday", am.press_day == null ? "–" : fx(+p.schedule.press_after_tome + 1, 0));   // moromi day 1 = the marked stage
       const base = (am.water_ml + am.koji_g * 1.2 + am.kakemai_g * 1.4) / 1000;   // sake/pressing.py
       out("genshu", `${fx(base * p.yield.pct / 100, 2)} L`);
       (p.water ? p.water.sources : []).forEach((w, i) => out(`w.${i}`, fx(w.share * am.water_ml / 1000, 2)));

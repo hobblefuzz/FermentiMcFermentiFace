@@ -98,7 +98,7 @@ def sheets(batch: dict, an: dict | None, lots: list[dict], sched: dict, koji: li
     info = [["Batch", batch["name"]], ["Status", batch["status"]], ["Start (day 0)", _dt(batch["started"])],
             ["Finished", _dt(batch["finished"])], ["Target SMV", plan["targets"]["smv"]],
             ["Target ABV [%]", plan["targets"]["abv"]],
-            ["Pressing [days after " + str(plan["tome_stage"]) + "]", plan["schedule"]["press_after_tome"]],
+            ["Pressing [days after moromi day 1]", plan["schedule"]["press_after_tome"]],
             ["Tracker", st.get("tracker") or ""], ["Brix offset [°Bx]", st["brix_offset"]],
             ["ABV offset [%]", st["abv_offset"]], ["Notes", plan.get("notes") or ""]]
     if an:
