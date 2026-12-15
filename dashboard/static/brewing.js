@@ -57,6 +57,17 @@
 
   // ───────────────────────────────────────── plan editor
   // Renders a plan into `root`. opts: { readonly, onChange(plan) }.
+  // the plan's name of the end step (pressing, filtering, …; sake/plan.py process)
+  const endName = p => (p && p.process && p.process.end_name) || "Pressing";
+  // warning limits (sake/plan.py WARN_DEFAULTS): plan process group and batch settings
+  const LIMIT_FIELDS = [["stall_below", "Stall below [°Bé/day]", "0.05"], ["stall_only_above_be", "… only while Baumé above [°Bé]", "0.1"],
+                        ["fast_above", "Very fast above [°Bé/day]", "0.05"],
+                        ["molality_warn", "Caution above [mol/kg]", "0.1"], ["molality_limit", "Yeast's limit [mol/kg]", "0.1"]];
+  const PROCESS_HELP = "How a batch of this plan runs. End step: the name of the last step (pressing, filtering, …) in the schedule, "
+    + "the forecast and the yield card. Forecast from moromi day: the forecast uses the measurements from this day on "
+    + "(moromi day 1 = the stage marked \"Day 1\"). Warning limits: what a new batch of this plan starts with; "
+    + "a batch can change them under Measurements → Settings. 0 switches a warning off.";
+
   // Inputs carry data-path ("size.vessel_l", "stages.2.rice_pct"); computed
   // cells carry data-out and are refreshed from the calc response.
   function planEditor(root, plan, amounts, opts) {
@@ -163,7 +174,7 @@
 
         <section class="card"${tab("moromi")}>
           <div class="card-head"><div class="htitle"><h2>Targets &amp; analysis</h2>
-            <span class="help" data-tip="Used by the measurements and forecasts of a batch. Bound water: water taken up by the rice when soaking and steaming, in % of the dry rice — enters the dissolution value. Expected yield: genshu in % of water + koji × 1.2 + kakemai × 1.4 (litres, as the spreadsheet); a pressed batch shows its real value to set this. Bottling ABV: what the genshu is diluted to. Rice gains: expected weight over the dry input after each step; rice lots are compared against them (a batch has them in its rice lots card). Warning limits for the measurements are set per batch.">?</span></div></div>
+            <span class="help" data-tip="Used by the measurements and forecasts of a batch. Bound water: water taken up by the rice when soaking and steaming, in % of the dry rice — enters the dissolution value. Expected yield: genshu in % of water + koji × 1.2 + kakemai × 1.4 (litres, as the spreadsheet); a pressed batch shows its real value to set this. Bottling ABV: what the genshu is diluted to. Rice gains: expected weight over the dry input after each step; rice lots are compared against them (a batch has them in its rice lots card). Forecast and warning limits: see Process.">?</span></div></div>
           <div class="mgroups">
             <div class="mgroup"><h3>Targets</h3>
               <label>Target SMV (+ dry, − sweet)${numIn("targets.smv", p.targets.smv, "0.5")}</label>
@@ -172,15 +183,14 @@
               <label>Reference course<select data-path="reference" data-refsel${dis}>${refOptions(refsCache || [], p.reference)}</select></label>
               <div class="sub">${ro && opts.batch ? "Change it in the Course card of the batch." : "Baumé and ABV per moromi day ± SD the batch is compared with (📈 References)."}</div>
             </div>
-            <div class="mgroup"><h3>Pressing</h3>
-              <label>Pressing [days after moromi day 1]${numIn("schedule.press_after_tome", p.schedule.press_after_tome, "1")}</label>
+            <div class="mgroup"><h3 data-endname>${esc(endName(p))}</h3>
+              <label><span><span data-endname>${esc(endName(p))}</span> [days after moromi day 1]</span>${numIn("schedule.press_after_tome", p.schedule.press_after_tome, "1")}</label>
               <label>Expected yield [%]${numIn("yield.pct", p.yield.pct, "1")}</label>
               <label>Bottling ABV [%]${numIn("yield.bottling_abv", p.yield.bottling_abv, "0.5")}</label>
-              <div class="sub">Pressing on moromi day <b data-out="press_mday"></b> = day <b data-out="press_day"></b> after the start (plan); the forecast's date is shown next to it. Expected genshu <b data-out="genshu"></b>.</div>
+              <div class="sub"><span data-endname>${esc(endName(p))}</span> on moromi day <b data-out="press_mday"></b> = day <b data-out="press_day"></b> after the start (plan); the forecast's date is shown next to it. Expected genshu <b data-out="genshu"></b>.</div>
             </div>
             <div class="mgroup"><h3>Analysis</h3>
               <label>Bound water [% of dry rice]${numIn("analysis.bound_water_pct", p.analysis.bound_water_pct, "1")}</label>
-              <label>Forecast from [day]${numIn("analysis.regression_from_day", p.analysis.regression_from_day, "1")}</label>
             </div>
             ${opts.batch ? "" : `<div class="mgroup"><h3>Rice</h3>
               <label>Soak [h], default for lots${numIn("rice.soak_h", p.rice.soak_h, "0.5")}</label>
@@ -192,6 +202,28 @@
             </div>`}
           </div>
           <label class="notes">Notes<textarea data-path="notes" rows="3"${dis}>${esc(p.notes)}</textarea></label>
+        </section>
+        <section class="card"${tab("moromi")}>
+          <div class="card-head"><div class="htitle"><h2>Process</h2>
+            <span class="help" data-tip="${esc(PROCESS_HELP)}">?</span></div></div>
+          <div class="mgroups">
+            <div class="mgroup"><h3>Course</h3>
+              <label>Name of the end step${inp("process.end_name", p.process.end_name, ' class="txt" maxlength="30" placeholder="Pressing"')}</label>
+              <label>Forecast from moromi day${numIn("process.forecast_from_mday", p.process.forecast_from_mday, "1")}</label>
+              <div class="sub">Moromi day 1 = the stage marked "Day 1"; the forecast uses the measurements from this day on.</div>
+            </div>
+            ${opts.batch ? `<div class="mgroup"><h3>Warning limits</h3>
+              <div class="sub">This plan's: ${LIMIT_FIELDS.map(([k, l]) => `${esc(l.replace(/ \[.*$/, ""))} ${p.process[k] ? fx(p.process[k], 2) : "off"}`).join(" · ")}.
+                The batch's own: Moromi → Measurements → Settings.</div></div>`
+            : `<div class="mgroup"><h3>ΔBé warnings</h3>
+              ${LIMIT_FIELDS.slice(0, 3).map(([k, l, st]) => `<label>${l}${numIn("process." + k, p.process[k], st)}</label>`).join("")}
+              <div class="sub">0 = off. Hiroshima guide (sake): 0.4–0.6 early, 0.5–0.7 at the peak, 0.2–0.5 at the end.</div>
+            </div>
+            <div class="mgroup"><h3>Molality</h3>
+              ${LIMIT_FIELDS.slice(3).map(([k, l, st]) => `<label>${l}${numIn("process." + k, p.process[k], st)}</label>`).join("")}
+              <div class="sub">0 = off. Sake yeast stops at about 5.0 mol/kg (Hakutsuru, JP2021136898A); aim to end at 0.9–1.0 × that.</div>
+            </div>`}
+          </div>
         </section>
         ${opts.batch ? "" : `<section class="card">
           <div class="card-head"><div class="htitle"><h2>Schedule</h2>
@@ -245,7 +277,8 @@
           } else {
             setPath(path, v);
           }
-          if (te && (/^stages\./.test(path) || path === "tome_stage" || path === "schedule.press_after_tome")) {
+          if (path === "process.end_name") root.querySelectorAll("[data-endname]").forEach(x => { x.textContent = endName(p); });
+          if (te && (/^stages\./.test(path) || path === "tome_stage" || path === "schedule.press_after_tome" || path === "process.end_name")) {
             clearTimeout(te._t); te._t = setTimeout(() => te.render(), 400);   // anchor names and days
           }
           changed();
@@ -327,7 +360,7 @@
   const TASKS_HELP = "Tasks hang on the start (day 0), a stage or pressing, with an offset in days. "
     + "In a batch they move with their anchor: a stage logged later (an addition) or moved by hand shifts every later stage, "
     + "pressing follows the pressing stage. Amounts: the planned amounts of the anchor stage, or the dry yeast.";
-  const ALBL = n => n === "start" ? "Start (day 0)" : n === "press" ? "Pressing" : n;
+  const ALBL = (n, p) => n === "start" ? "Start (day 0)" : n === "press" ? endName(p) : n;
   const AMOUNT_OPTS = [["", "–"], ["stage", "stage amounts"], ["yeast", "dry yeast"]];
   // planned day of an anchor in a plan (no shifts)
   const anchorDay = (p, n) => {
@@ -351,7 +384,7 @@
       el.innerHTML = `<div class="tablewrap"><table class="ptable tasks">
         <thead><tr><th>At</th><th>+ Days</th><th>Day [d]</th><th>Task</th><th>Temperature</th><th>Amounts</th><th>Note</th>${ro ? "" : '<th class="xcol"></th>'}</tr></thead>
         <tbody>${T.map((t, i) => `<tr data-i="${i}">
-          <td><select data-k="anchor"${dis}>${anchors.map(n => `<option value="${esc(n)}"${n === t.anchor ? " selected" : ""}>${esc(ALBL(n))}</option>`).join("")}</select></td>
+          <td><select data-k="anchor"${dis}>${anchors.map(n => `<option value="${esc(n)}"${n === t.anchor ? " selected" : ""}>${esc(ALBL(n, p))}</option>`).join("")}</select></td>
           <td><input type="number" step="0.5" data-k="offset" value="${t.offset}"${dis}></td>
           <td class="out" data-day>${dayOf(t)}</td>
           <td><textarea data-k="name" rows="2"${dis}>${esc(t.name)}</textarea></td>
@@ -416,13 +449,13 @@
         const label = started ? when(a.ts) : `day ${fx(a.day, 0)}`;
         const can = started && a.source !== "logged";
         const fc = a.name === "press" ? pressForecast() : null;
-        return `<span class="anc src-${a.source}${can ? " can" : ""}" data-a="${esc(a.name)}" title="${a.source === "logged" ? (a.name === "press" ? "pressing logged" : "logged as an addition")
+        return `<span class="anc src-${a.source}${can ? " can" : ""}" data-a="${esc(a.name)}" title="${a.source === "logged" ? (a.name === "press" ? `${endName(b.plan).toLowerCase()} logged` : "logged as an addition")
           : a.source === "moved" ? "moved by hand — click to change" : a.source === "shifted" ? "follows an earlier delay — click to move" : "as planned — click to move"}">
-          <b>${esc(ALBL(a.name))}</b> ${label}<small>${SRC[a.source]}${shift}</small>${fc ? `<small class="fc">· forecast ${when(fc)}</small>` : ""}</span>`;
+          <b>${esc(ALBL(a.name, b.plan))}</b> ${label}<small>${SRC[a.source]}${shift}</small>${fc ? `<small class="fc">· forecast ${when(fc)}</small>` : ""}</span>`;
       }).join("");
       const a = moving && S.anchors.find(x => x.name === moving);
       return `<div class="anchors">${items}</div>
-        ${a ? `<div class="moveform"><b>${esc(ALBL(a.name))}</b> on
+        ${a ? `<div class="moveform"><b>${esc(ALBL(a.name, b.plan))}</b> on
           <input type="datetime-local" id="mvTs" value="${localInput(a.ts)}">
           <button class="go" id="mvSave">Move</button>
           ${a.name === "press" && pressForecast() ? '<button id="mvFc">Use the forecast</button>' : ""}
@@ -439,7 +472,7 @@
         <td class="nm">${t.ts != null ? when(t.ts) : ""}<div class="dim">day ${fx(t.day, t.day % 1 ? 1 : 0)}</div></td>
         <td class="task">${esc(t.name)}${t.amounts_text ? `<div class="amt">${esc(t.amounts_text)}</div>` : ""}${t.note ? `<div class="dim">${esc(t.note)}</div>` : ""}</td>
         <td class="temp">${esc(t.temp)}</td>
-        <td class="nm"><span class="dim">${esc(ALBL(t.anchor))}${t.offset ? ` ${t.offset > 0 ? "+" : "−"}${fx(Math.abs(t.offset), t.offset % 1 ? 1 : 0)} d` : ""}</span></td>
+        <td class="nm"><span class="dim">${esc(ALBL(t.anchor, b.plan))}${t.offset ? ` ${t.offset > 0 ? "+" : "−"}${fx(Math.abs(t.offset), t.offset % 1 ? 1 : 0)} d` : ""}</span></td>
       </tr>`;
     }
 
@@ -658,7 +691,7 @@
       ${started ? `<div id="bAnalysis"></div>
       <details class="plandetails" data-tab="stages"><summary>Plan · frozen at the start</summary><div id="bEditor"></div></details>`
       : `<div id="bEditor"></div>
-        <section class="card" data-tab="moromi"><p class="hint">Measurements, course, forecast, analysis and pressing
+        <section class="card" data-tab="moromi"><p class="hint">Measurements, course, forecast, analysis and ${esc(endName(b.plan).toLowerCase())}
           follow once the batch is started (▶ Start …).</p></section>
         <div id="bLots" data-tab="rice"></div><div id="bKoji" data-tab="rice"></div>
         <div id="bSched" data-tab="stages"></div><div id="bCosts" data-tab="costs"></div>`}`;
@@ -828,7 +861,7 @@
     const forecastHelp = () => {
       const f = A.forecast, dc = f.decay, n = dc ? dc.n : f.linear ? f.linear.n : 0;
       return "When Baumé reaches the target (from the target SMV) and the ABV it will have then. "
-        + (n ? `Based on ${n} measurements since day ${fx(dc ? dc.first_day : f.from_day, 1)}` : `Uses the measurements from day ${fx(f.from_day, 0)} of the plan on`)
+        + (n ? `Based on ${n} measurements since day ${fx(dc ? dc.first_day : f.from_day, 1)}` : `Uses the measurements from moromi day ${fx(f.from_mday, 0)} (plan) on`)
         + "; excluded ones are left out. ± is the 90 % confidence interval: with 90 % probability the value lies in this range. "
         + "Final Baumé: where Baumé levels out if the moromi is left to ferment (decay model, which follows a slowing fermentation). The grey dotted line in the course chart is the straight line of the spreadsheet; it tends to call the end too early. "
         + "Moromi day: days since the Moto (day 0, as the Day column) and since the Hatsuzoe (day 0) — logged additions, else the plan. "
@@ -863,14 +896,14 @@
       tiles.push(tile("Target", `Bé ${fx(f.target_be, 2)}`, `SMV ${signed(-10 * f.target_be, 1)} · ABV ${fx(f.target_abv, 1)} %`));
       const dc = f.decay, ab = f.ab, pr = A.yield.pressed;
       if (pr) {
-        tiles.push(tile("Pressed", fmtWhen(pr.ts), `day ${fx((pr.ts - s0) / 86400, 1)} · ${fx(pr.volume_l, 2)} L`));
+        tiles.push(tile(`${esc(endName(b.plan))} · logged`, fmtWhen(pr.ts), `day ${fx((pr.ts - s0) / 86400, 1)} · ${fx(pr.volume_l, 2)} L`));
       } else if (dc && dc.end_day) {
         const e = dc.end_day;
         tiles.push(tile("Target reached", fmtWhen(s0 + e.value * 86400), pmDays(e)));
       } else if (dc) {
         tiles.push(tile("Target reached", "not at this pace", "Baumé levels out above the target"));
       } else {
-        tiles.push(tile("Target reached", "–", `needs 3 measurements from day ${fx(f.from_day, 0)} with a slowing drop`));
+        tiles.push(tile("Target reached", "–", `needs 3 measurements from moromi day ${fx(f.from_mday, 0)} with a slowing drop`));
       }
       if (dc) tiles.push(tile("Final Baumé", `Bé ${fx(dc.floor_be, 2)}`,
         `${pm(dc.floor_be, dc.floor_low, dc.floor_high, 2)} · SMV ${signed(-10 * dc.floor_be, 1)}`));
@@ -913,7 +946,8 @@
       { k: "oe", h: "Orig. ext. [°P]", t: "Original extract", c: r => fx(r.orig_extract, 1) },
       { k: "dis", h: "Dissol. [kg/kg]", t: "Dissolved kg per kg rice", c: r => fx(r.dissolution, 3) },
       { k: "mol", h: "Molality [mol/kg]", t: "Estimate; yellow above the caution limit, red at the yeast's limit (Settings)",
-        cls: r => r.molality == null ? "" : r.molality >= A.limits.molality_limit ? "bad" : r.molality >= A.limits.molality_warn ? "warnc" : "",
+        cls: r => r.molality == null ? "" : A.limits.molality_limit && r.molality >= A.limits.molality_limit ? "bad"
+          : A.limits.molality_warn && r.molality >= A.limits.molality_warn ? "warnc" : "",
         c: r => fx(r.molality, 2) },
       { k: "bmd", h: "BMD [°Bé·d]", t: "Baumé × moromi day", c: r => fx(r.bmd, 1) },
     ];
@@ -952,10 +986,8 @@
         </div></details>`;
     }
 
-    // calibration and warning limits of this batch (sake/batch.py BATCH_SETTINGS)
-    const LIMITS = [["stall_below", "Stall below [°Bé/day]", "0.05"], ["stall_only_above_be", "… only while Baumé above [°Bé]", "0.1"],
-                    ["fast_above", "Very fast above [°Bé/day]", "0.05"],
-                    ["molality_warn", "Caution above [mol/kg]", "0.1"], ["molality_limit", "Yeast's limit [mol/kg]", "0.1"]];
+    // calibration and warning limits of this batch (sake/batch.py BATCH_SETTINGS, limits())
+    const LIMITS = LIMIT_FIELDS;
     function settingsBox() {
       const st = b.settings, L = A.limits;
       const inp = (id, v, step) => `<input type="number" step="${step}" id="${id}" value="${v}">`;
@@ -967,14 +999,14 @@
           </div>
           <div class="mgroup"><h3>ΔBé warnings</h3>
             ${LIMITS.slice(0, 3).map(([k, l, step]) => `<label>${l}${inp("cL_" + k, L[k], step)}</label>`).join("")}
-            <div class="sub">Hiroshima guide: 0.4–0.6 early, 0.5–0.7 at the peak, 0.2–0.5 at the end.${A.reference ? " <b>Very fast</b> is off while a reference course is chosen." : ""}</div>
+            <div class="sub">0 = off. Hiroshima guide (sake): 0.4–0.6 early, 0.5–0.7 at the peak, 0.2–0.5 at the end.${A.reference ? " <b>Very fast</b> is off while a reference course is chosen." : ""}</div>
           </div>
           <div class="mgroup"><h3>Molality</h3>
             ${LIMITS.slice(3).map(([k, l, step]) => `<label>${l}${inp("cL_" + k, L[k], step)}</label>`).join("")}
-            <div class="sub">Yeast stops at about 5.0 mol/kg (Hakutsuru, JP2021136898A); aim to end at 0.9–1.0 × that.</div>
+            <div class="sub">0 = off. Sake yeast stops at about 5.0 mol/kg (Hakutsuru, JP2021136898A); aim to end at 0.9–1.0 × that.</div>
           </div>
         </div>
-        <div class="btns"><button id="cSave" class="go">Save settings</button><button id="cDefaults">Default limits</button></div>
+        <div class="btns"><button id="cSave" class="go">Save settings</button><button id="cDefaults" title="The limits this batch's plan brought from its template">Template limits</button></div>
       </details>`;
     }
 
@@ -1112,7 +1144,7 @@
         on("refbe") ? rp.filter(p => p.baume != null).flatMap(p => [p.baume - p.baume_sd, p.baume + p.baume_sd]) : []), 0.08, 2) || [-2, 8];
       const abvMax = Math.ceil(Math.max(f.target_abv, ...rows.map(r => r.abv ?? 0),
         ...(on("refabv") ? rp.filter(p => p.abv != null).map(p => p.abv + p.abv_sd) : [])) + 1);
-      const dR = on("dbe") && miniChart.range(rows.map(r => r.delta_be).concat(rows.map(r => r.delta_be_measured), [0, s.fast_above]), 0.12, 0.6);
+      const dR = on("dbe") && miniChart.range(rows.map(r => r.delta_be).concat(rows.map(r => r.delta_be_measured), [0, s.fast_above].filter(v => v != null)), 0.12, 0.6);
       const tR = on("temp") && miniChart.range(temps.map(p => p[1]).concat(rows.map(r => r.data.temp_c)), 0.12, 2);
       const end = f.decay && f.decay.end_day ? f.decay.end_day : f.linear && f.linear.end_day ? f.linear.end_day : null;
       const panels = [{
@@ -1164,7 +1196,7 @@
         : { x: st.day, label: st.name + " (plan)" });
       if (on("marks")) {
         A.plan_vs_actual.other.forEach(a => markers.push({ x: a.day, label: a.stage, color: "rgba(90,169,255,.75)", dash: [1, 0] }));
-        if (f.press.day != null) markers.push({ x: f.press.day, label: f.press.source === "logged" ? "pressed" : `pressing (${f.press.source})`,
+        if (f.press.day != null) markers.push({ x: f.press.day, label: `${endName(b.plan).toLowerCase()} (${f.press.source})`,
           color: c.press, dash: f.press.source === "logged" ? [1, 0] : undefined });
       }
       if (now != null) markers.push({ x: now, label: "now", color: "rgba(230,233,238,.6)", dash: [1, 0] });
@@ -1216,10 +1248,10 @@
         xs: rx("dissolution"), ys: ry("dissolution"), layers: refLayers(rp, "mday", "dissolution", c.abv, "y") });
       small("cMol", byM("molality"), { fmt: v => v.toFixed(1), color: c.heat, label: "Molality [mol/kg]" }, {
         integer: true, xlabel: "Moromi day [d]", ymin: 0.3,
-        xs: rx("molality"), ys: [A.limits.molality_warn, A.limits.molality_limit].concat(ry("molality")),
-        layers: [{ type: "hline", y: A.limits.molality_warn, color: "rgba(255,179,71,.6)", dash: [3, 3], label: "caution" },
-                 { type: "hline", y: A.limits.molality_limit, color: "rgba(255,138,128,.7)", dash: [3, 3], label: "yeast's limit" },
-                 ...refLayers(rp, "mday", "molality", c.heat, "y")] });
+        xs: rx("molality"), ys: [A.limits.molality_warn, A.limits.molality_limit].filter(Boolean).concat(ry("molality")),   // 0 = off
+        layers: [A.limits.molality_warn && { type: "hline", y: A.limits.molality_warn, color: "rgba(255,179,71,.6)", dash: [3, 3], label: "caution" },
+                 A.limits.molality_limit && { type: "hline", y: A.limits.molality_limit, color: "rgba(255,138,128,.7)", dash: [3, 3], label: "yeast's limit" },
+                 ...refLayers(rp, "mday", "molality", c.heat, "y")].filter(Boolean) });
       return out;
     }
 
@@ -2004,6 +2036,7 @@
   function yieldCard(box, b, A, reload) {
     let form = null;
     const Y = A.yield, P = Y.pressed, D = Y.dilution, E = Y.expected;
+    const endLow = endName(b.plan).toLowerCase();
     const lastAbv = (() => { const r = [...A.rows].reverse().find(x => !x.excluded && x.abv != null); return r ? r.abv : null; })();
     const tile = (lbl, val, sub) => `<div class="stat"><div class="lbl">${lbl}</div><div class="val">${val}</div><div class="sub">${sub}</div></div>`;
 
@@ -2011,14 +2044,14 @@
       const t = [];
       if (!P) {
         t.push(tile("Genshu · expected", LTR(E.volume_l), `${fx(Y.yield_pct_plan, 0)} % of ${LTR(Y.base_l)}`));
-        t.push(tile("ABV at pressing", E.abv == null ? "–" : `${fx(E.abv, 1)} %`,
+        t.push(tile(`ABV at ${esc(endName(b.plan).toLowerCase())}`, E.abv == null ? "–" : `${fx(E.abv, 1)} %`,
           E.abv_source === "forecast" ? "forecast (A/B line)" : "target ABV of the plan"));
         t.push(tile(`Water to ${fx(Y.bottling_abv, 1)} %`, LTR(E.water_l), E.final_l == null ? "" : `→ ${LTR(E.final_l)} diluted`));
       } else {
         t.push(tile("Genshu", LTR(P.volume_l), `${fx(P.yield_pct, 0)} % yield (plan ${fx(Y.yield_pct_plan, 0)} %)`
           + (P.l_per_kg_rice != null ? ` · ${fx(P.l_per_kg_rice, 2)} L per kg rice` : "")));
-        t.push(tile("ABV", P.abv == null ? "–" : `${fx(P.abv, 1)} %`, P.abv_source === "measured" ? "measured at pressing"
-          : P.abv_source ? "last measurement (none entered at pressing)" : "enter it with the pressing"));
+        t.push(tile("ABV", P.abv == null ? "–" : `${fx(P.abv, 1)} %`, P.abv_source === "measured" ? `measured at ${esc(endLow)}`
+          : P.abv_source ? `last measurement (none entered at ${esc(endLow)})` : `enter it with the ${esc(endLow)}`));
         if (P.kasu_g != null) t.push(tile("Sake kasu", `${fx(P.kasu_g / 1000, 2)} kg`, P.kasu_pct != null ? `${fx(P.kasu_pct, 0)} % of the rice` : ""));
         const tgt = `${fx(D.target_abv, 1)} %`;
         if (D.added_l > 0) t.push(tile(`Diluted to ${tgt}`, LTR(D.final_l), `${LTR(D.added_l)} water added`
@@ -2035,15 +2068,15 @@
         <thead><tr><th>Time</th><th>Logged</th><th>Amount</th><th>ABV [%]</th><th>Kasu [g]</th><th>Note</th></tr></thead>
         <tbody>${Y.events.map(e => { const d = e.data || {}; const pr = e.kind === "press";
           return `<tr data-ev="${e.id}"><td>${fmtDate(e.ts)}</td>
-            <td class="nm">${pr ? "Pressing" : `Dilution${d.target_abv ? ` to ${fx(d.target_abv, 1)} %` : ""}`}</td>
+            <td class="nm">${pr ? esc(endName(b.plan)) : `Dilution${d.target_abv ? ` to ${fx(d.target_abv, 1)} %` : ""}`}</td>
             <td>${pr ? LTR(d.volume_l) : `${fx(d.water_ml, 0)} ml water`}</td><td>${fx(d.abv, 1)}</td>
             <td>${pr ? fx(d.kasu_g, 0) : ""}</td><td class="nm">${esc(e.note || "")}</td></tr>`; }).join("")}</tbody></table></div>`;
     }
 
     function render() {
       box.innerHTML = `<section class="card">
-        <div class="card-head"><div class="htitle"><h2>Pressing &amp; yield</h2><span class="help" data-tip="${esc(YIELD_HELP)}">?</span></div>
-          <div class="headbtns"><button id="yPress">+ Pressing</button>${P ? '<button id="yDil">+ Dilution</button>' : ""}</div></div>
+        <div class="card-head"><div class="htitle"><h2>${esc(endName(b.plan))} &amp; yield</h2><span class="help" data-tip="${esc(YIELD_HELP)}">?</span></div>
+          <div class="headbtns"><button id="yPress">+ ${esc(endName(b.plan))}</button>${P ? '<button id="yDil">+ Dilution</button>' : ""}</div></div>
         <div id="yForm"></div>
         ${tiles()}
         ${table()}
@@ -2061,7 +2094,7 @@
       const x = isNew ? (press ? {} : { water_ml: D && D.open_l ? Math.round(D.open_l * 1000) : null,
                                        target_abv: D ? D.target_abv : Y.bottling_abv }) : ev.data || {};
       fb.innerHTML = `<div class="mform"><div class="mgroups"><div class="mgroup">
-          <h3>${press ? "Pressing" : "Dilution"}</h3>
+          <h3>${press ? esc(endName(b.plan)) : "Dilution"}</h3>
           <label>Date &amp; time<input type="datetime-local" id="yTs" value="${localInput(ev.ts || Date.now() / 1000)}"></label>
           ${press ? `<label>Pressed sake [L]<input type="number" step="0.01" id="yVol" value="${v(x.volume_l)}"></label>
             <label>ABV [%]<input type="number" step="0.1" id="yAbv" value="${v(x.abv)}"></label>
@@ -2098,7 +2131,7 @@
         } catch (e) { fail(e); }
       };
       if ($("yDel")) $("yDel").onclick = async () => {
-        if (!confirm(`Delete this ${press ? "pressing" : "dilution"}?`)) return;
+        if (!confirm(`Delete this ${press ? endLow : "dilution"}?`)) return;
         try { await api("DELETE", `/api/batches/${b.id}/events/${ev.id}`); close(); await reload(); } catch (e) { fail(e); }
       };
       if (!keep) fb.scrollIntoView({ behavior: "smooth", block: "start" });

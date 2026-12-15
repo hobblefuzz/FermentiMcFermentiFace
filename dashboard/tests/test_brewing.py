@@ -137,9 +137,10 @@ class BatchAnalysis(unittest.TestCase):
                                          "flask": " Pyk 1 ", "acidity": float("nan")})
         self.assertEqual(d, {"sg": 1.04, "flask": "Pyk 1"})
         self.assertEqual(B.clean_settings({"brix_offset": 99}, {"tracker": "moromi"}),
-                         {"tracker": "moromi", "brix_offset": 5.0, "abv_offset": 0.0, **B.WARN_DEFAULTS, "moves": {}, "prices": None})
+                         {"tracker": "moromi", "brix_offset": 5.0, "abv_offset": 0.0, "moves": {}, "prices": None})
         s = B.clean_settings({"fast_above": "0.9", "molality_warn": "", "stall_below": -1})
-        self.assertEqual((s["fast_above"], s["molality_warn"], s["stall_below"]), (0.9, 4.5, 0.0))
+        self.assertEqual((s["fast_above"], s["stall_below"]), (0.9, 0.0))
+        self.assertNotIn("molality_warn", s)                       # not given: the plan's limit applies
 
     def test_warning_limits_from_the_batch_settings(self):
         a = B.analyze(batch_261107(), events_261107())
@@ -336,7 +337,7 @@ class Api(unittest.TestCase):
         self.assertEqual(len(self.c.get(f"/api/batches/{bid}/events").get_json()), 6)
 
         b = self.c.put(f"/api/batches/{bid}", json={"settings": {"tracker": "", "abv_offset": 0.4}}).get_json()
-        self.assertEqual(b["settings"], {"tracker": "", "brix_offset": 0.0, "abv_offset": 0.4, **B.WARN_DEFAULTS, "moves": {},
+        self.assertEqual(b["settings"], {"tracker": "", "brix_offset": 0.0, "abv_offset": 0.4, "moves": {},
                                         "prices": C.DEFAULT_PRICES})
         a = self.c.get(f"/api/batches/{bid}/analysis").get_json()
         self.assertIsNone(a["temp_source"])

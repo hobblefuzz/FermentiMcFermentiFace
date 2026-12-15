@@ -53,15 +53,13 @@ MEASUREMENT_FIELDS = ("brix", "flask_empty_g", "flask_water_g", "flask_sample_g"
                       "temp_c", "acidity", "amino")
 
 # Per batch, editable at any time (not part of the frozen plan).
-# Warning limits of the measurements, factory defaults. ΔBé: Hiroshima prefecture
-# guide values (spreadsheet). Molality: Hakutsuru, JP2021136898A — the yeast
-# reaches its limit at about 4.99 mol/kg; plan to end at 0.9–1.0 × that.
-WARN_DEFAULTS = {"stall_below": 0.2, "stall_only_above_be": 1.0, "fast_above": 0.7,
-                 "molality_warn": 4.5, "molality_limit": 5.0}
+# Warning limits (plan.WARN_DEFAULTS): the plan's process group holds them; a
+# limit in the batch settings overrides the plan's (batches before 2026-12-15
+# stored all of them).
+WARN_DEFAULTS = P.WARN_DEFAULTS
 # moves: schedule anchors (stage name / "press") moved by hand -> unix time
 # prices: the batch's own price list (sake/costs.py); None = the current list
-BATCH_SETTINGS = {"tracker": "", "brix_offset": 0.0, "abv_offset": 0.0, **WARN_DEFAULTS, "moves": {},
-                  "prices": None}
+BATCH_SETTINGS = {"tracker": "", "brix_offset": 0.0, "abv_offset": 0.0, "moves": {}, "prices": None}
 
 MAX_OFFSET = 5.0
 
@@ -173,17 +171,17 @@ def check_event(kind: str, data: dict, note: str) -> str | None:
 
 def clean_settings(new, base=None) -> dict:
     out = dict(BATCH_SETTINGS)
-    out.update({k: v for k, v in (base or {}).items() if k in BATCH_SETTINGS})
+    out.update({k: v for k, v in (base or {}).items() if k in BATCH_SETTINGS or k in WARN_DEFAULTS})
     new = new if isinstance(new, dict) else {}
     if "tracker" in new:
         out["tracker"] = str(new.get("tracker") or "").strip()[:60]
     for k in ("brix_offset", "abv_offset"):
         if k in new:
             out[k] = offset(new.get(k))
-    for k in WARN_DEFAULTS:
+    for k, (lo, hi) in P.WARN_RANGE.items():
         v = num(new.get(k)) if k in new else None
         if v is not None:
-            out[k] = min(max(v, -20.0 if k == "stall_only_above_be" else 0.0), 20.0)
+            out[k] = min(max(v, lo), hi)
     if "moves" in new:                       # replaces the whole set
         mv = new.get("moves") if isinstance(new.get("moves"), dict) else {}
         out["moves"] = {str(k)[:60]: num(v) for k, v in mv.items() if num(v) is not None}
@@ -401,10 +399,17 @@ def tome_day(plan: dict) -> float | None:
     return None
 
 
+def limits(batch: dict) -> dict:
+    """The warning limits that apply: the batch's own, else its plan's."""
+    bs = clean_settings(batch.get("settings"))
+    pl = P.limits(batch["plan"])
+    return {k: bs.get(k, pl[k]) for k in WARN_DEFAULTS}
+
+
 def settings(batch: dict, adds: list[dict] | None = None, reference: dict | None = None) -> A.Settings:
     plan, amounts = batch["plan"], batch["amounts"]
     an = plan["analysis"]
-    bs = clean_settings(batch.get("settings"))
+    bs, lim = clean_settings(batch.get("settings")), limits(batch)
     start = float(batch["started"])
     tome = [a["ts"] for a in adds or [] if a["stage"] == plan["tome_stage"]]
     td = tome_day(plan)
@@ -414,9 +419,9 @@ def settings(batch: dict, adds: list[dict] | None = None, reference: dict | None
         water_l=amounts["water_ml"] / 1000,
         rice_kg=amounts["rice_g"] / 1000,
         bound_water_pct=an["bound_water_pct"],
-        stall_below=bs["stall_below"],
-        stall_only_above_be=bs["stall_only_above_be"],
-        fast_above=None if reference else bs["fast_above"],
+        stall_below=lim["stall_below"] or None,              # 0 = off
+        stall_only_above_be=lim["stall_only_above_be"],
+        fast_above=None if reference else lim["fast_above"] or None,
         brix_offset=bs["brix_offset"],
         abv_offset=bs["abv_offset"],
     )
@@ -586,7 +591,10 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
     ref = reference_summary(reference, rows, s, added_(adds))
 
     target_be = F.target_baume(plan["targets"]["smv"])
-    from_day = plan["analysis"]["regression_from_day"]
+    # forecast from a moromi day (Tomezoe = 1, logged else planned); without
+    # a Tomezoe the start is moromi day 1
+    from_mday = plan["process"]["forecast_from_mday"]
+    from_day = (0.0 if s.tomezoe_ts is None else (s.tomezoe_ts - s.start_ts) / DAY) + from_mday - 1
     # pressing: planned from the (logged, else planned) Tomezoe; once the decay
     # model predicts when the target is reached, that date takes over
     press_day = P.press_day(plan, None if s.tomezoe_ts is None else (s.tomezoe_ts - s.start_ts) / DAY)
@@ -622,16 +630,16 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
         elif r.rate == "fast":
             warnings.append(f"Very fast: Baumé dropped {r.delta_be:.2f} per day "
                             f"(more than {s.fast_above:g}).")
-    bs = clean_settings(batch.get("settings"))
+    lim = limits(batch)
     mol = next((r for r in reversed(valid) if r.molality is not None), None)
     if pressed:
         pass
-    elif mol and mol.molality >= bs["molality_limit"]:
+    elif mol and lim["molality_limit"] and mol.molality >= lim["molality_limit"]:      # 0 = off
         warnings.append(f"Molality {mol.molality:.2f} mol/kg is at the yeast's limit "
-                        f"({bs['molality_limit']:g}): fermentation may stop — consider adding water.")
-    elif mol and mol.molality >= bs["molality_warn"]:
+                        f"({lim['molality_limit']:g}): fermentation may stop — consider adding water.")
+    elif mol and lim["molality_warn"] and mol.molality >= lim["molality_warn"]:
         warnings.append(f"Molality {mol.molality:.2f} mol/kg is close to the yeast's limit "
-                        f"(caution above {bs['molality_warn']:g}).")
+                        f"(caution above {lim['molality_warn']:g}).")
     if not pressed:
         warnings += _ref_warnings(ref)
     if fc.decay and fc.decay.end_day is None and not pressed:
@@ -645,8 +653,8 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
     return _finite({
         "settings": {**asdict(s), "tomezoe_planned": not tome_logged},
         "moromi": moromi_marks(plan, adds, s.start_ts),
-        "limits": {k: bs[k] for k in WARN_DEFAULTS},
-        "limit_defaults": WARN_DEFAULTS,
+        "limits": lim,
+        "limit_defaults": P.limits(plan),           # the plan's (from its template)
         "stages": [{"name": st["name"], "day": st["day"]} for st in plan["stages"]],
         "lots": lots_,
         "additions": adds,
@@ -664,6 +672,7 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
             "target_be": target_be,
             "target_abv": plan["targets"]["abv"],
             "from_day": from_day,
+            "from_mday": from_mday,
             "press": press,
             "linear": asdict(fc.linear) if fc.linear else None,
             "decay": asdict(fc.decay) if fc.decay else None,

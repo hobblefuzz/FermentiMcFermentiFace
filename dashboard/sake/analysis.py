@@ -163,7 +163,7 @@ class Settings:
     water_l: float                     # total brewing water, used without additions
     rice_kg: float                     # total dry rice incl. koji rice, used without additions
     bound_water_pct: float = 35.0
-    stall_below: float = 0.2           # ΔBé/day below this ...
+    stall_below: float | None = 0.2    # ΔBé/day below this ... (None: off)
     stall_only_above_be: float = 1.0   # ... while Baumé is above this = stall warning
     fast_above: float | None = 0.7     # ΔBé/day above this = very fast (None: off)
     brix_offset: float = 0.0           # calibration, added to every Brix reading
@@ -296,7 +296,7 @@ def evaluate(measurements: list[Measurement], s: Settings,
                 r.delta_be = xround((be0 - r.baume) / (day - prev.day), 2)
             if temps:
                 r.temp_mean, r.temp_min, r.temp_max = _temps_between(temps, prev.ts, m.ts)
-            if r.delta_be < s.stall_below and r.baume > s.stall_only_above_be:
+            if s.stall_below is not None and r.delta_be < s.stall_below and r.baume > s.stall_only_above_be:
                 r.rate = "stall"
             elif s.fast_above is not None and r.delta_be > s.fast_above:
                 r.rate = "fast"

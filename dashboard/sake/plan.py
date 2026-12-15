@@ -9,12 +9,24 @@ amounts when it is started.
 from __future__ import annotations
 
 import copy
+import math
 
 from . import recipe as R
 from . import schedule as S
 from . import water as W
 
 ADDITION_BASES = ("water_total", "water_stage", "rice_total", "fixed")
+
+# Warning limits of the measurements, factory defaults (0 = off, except the
+# Baumé threshold). ΔBé: Hiroshima prefecture guide values (spreadsheet).
+# Molality: Hakutsuru, JP2021136898A — the yeast reaches its limit at about
+# 4.99 mol/kg; plan to end at 0.9–1.0 × that. A plan carries its own copy
+# (plan["process"]); a batch's settings can override them.
+WARN_DEFAULTS = {"stall_below": 0.2, "stall_only_above_be": 1.0, "fast_above": 0.7,
+                 "molality_warn": 4.5, "molality_limit": 5.0}
+WARN_RANGE = {"stall_below": (0.0, 20.0), "stall_only_above_be": (-20.0, 20.0), "fast_above": (0.0, 20.0),
+              "molality_warn": (0.0, 20.0), "molality_limit": (0.0, 20.0)}
+MDAY_RANGE = (-40.0, 120.0)
 
 # The spreadsheet "Rezept_Vorlage_v5" as a template.
 DEFAULT_PLAN = {
@@ -41,8 +53,11 @@ DEFAULT_PLAN = {
     # Expected genshu in % of water + koji × 1.2 + kakemai × 1.4 (sake/pressing.py)
     # and the ABV it is diluted to for bottling (spreadsheet "Kostenkalkulation").
     "yield": {"pct": 50.0, "bottling_abv": 16.0},
-    # warning limits live in the batch settings (batch.WARN_DEFAULTS)
-    "analysis": {"bound_water_pct": 35.0, "regression_from_day": 10.0},
+    "analysis": {"bound_water_pct": 35.0},
+    # How the batch runs: the name of its last step (pressing, filtering, …),
+    # the moromi day from which the forecast uses the measurements, and the
+    # warning limits a batch of this plan starts with.
+    "process": {"end_name": "Pressing", "forecast_from_mday": 0.0, **WARN_DEFAULTS},
     # Rice handling: guide values and the expected weight gain over the dry
     # input per stage in % (spreadsheet sheet "Reis", Koro sushi rice).
     "rice": {"soak_h": 5.0, "steam_min": 50.0,
@@ -112,6 +127,7 @@ def normalize(plan: dict | None) -> dict:
         tome_day = next((s["day"] for s in stages if s["name"] == out["tome_stage"]), 0.0)
         sched["press_after_tome"] = max(0.0, _f(old, 0.0) - tome_day)
     p["schedule"] = sched
+    out["process"] = _process(p, stages, out["tome_stage"])
     for group in ("yeast", "targets", "analysis", "rice", "schedule", "yield"):
         g = {**d[group], **(p.get(group) or {})}
         out[group] = {k: (g[k] if k == "stage" else _f(g[k], d[group][k])) for k in d[group]}
@@ -123,6 +139,29 @@ def normalize(plan: dict | None) -> dict:
     # brewing schedule: tasks hung on start / a stage / pressing (sake/schedule.py)
     out["tasks"] = S.normalize_tasks(p.get("tasks"), names)
     return out
+
+
+def _process(p: dict, stages: list[dict], tome: str | None) -> dict:
+    d = DEFAULT_PLAN["process"]
+    g = dict(p.get("process") or {})
+    old = (p.get("analysis") or {}).get("regression_from_day")   # plans before 2026-12-15: days after the start
+    if "forecast_from_mday" not in g and old is not None:
+        tome_day = next((s["day"] for s in stages if s["name"] == tome), 0.0)
+        g["forecast_from_mday"] = _f(old, 0.0) - tome_day + 1
+    out = {"end_name": str(g.get("end_name") or "").strip()[:30] or d["end_name"],
+           "forecast_from_mday": d["forecast_from_mday"]}
+    v = _f(g.get("forecast_from_mday"), d["forecast_from_mday"])
+    if math.isfinite(v):
+        out["forecast_from_mday"] = min(max(v, MDAY_RANGE[0]), MDAY_RANGE[1])
+    for k, (lo, hi) in WARN_RANGE.items():
+        v = _f(g.get(k), d[k])
+        out[k] = min(max(v if math.isfinite(v) else d[k], lo), hi)
+    return out
+
+
+def limits(plan: dict) -> dict:
+    """The warning limits of a plan."""
+    return {k: plan["process"][k] for k in WARN_DEFAULTS}
 
 
 def ref_id(v) -> int | None:

@@ -61,8 +61,9 @@ def schedule_rows(sched: dict) -> list[list]:
     return rows
 
 
-def yield_rows(prod: dict | None) -> list[list]:
-    """Sheet "Yield & costs": expected and pressed yield, dilution, cost lines."""
+def yield_rows(prod: dict | None, end_name: str = "Pressing") -> list[list]:
+    """Sheet "Yield & costs": expected and pressed yield, dilution, cost lines.
+    end_name: the plan's name of the end step (pressing, filtering, …)."""
     if not prod:
         return []
     y, c = prod["yield"], prod["costs"]
@@ -73,7 +74,7 @@ def yield_rows(prod: dict | None) -> list[list]:
             ["Yield [%]", y["yield_pct_plan"], _r(p and p["yield_pct"], 1)],
             ["Genshu [L]", _r(e["volume_l"], 2), _r(p and p["volume_l"], 2)],
             ["Genshu ABV [%]", _r(e["abv"], 1), _r(p and p["abv"], 1)],
-            ["Pressed", None, _dt(p and p["ts"])],
+            [f"{end_name} date", None, _dt(p and p["ts"])],
             ["Sake kasu [g]", None, _r(p and p["kasu_g"], 0)],
             ["Litres per kg rice", None, _r(p and p["l_per_kg_rice"], 2)],
             ["Bottling ABV [%]", y["bottling_abv"], d and d["target_abv"]],
@@ -98,14 +99,15 @@ def sheets(batch: dict, an: dict | None, lots: list[dict], sched: dict, koji: li
     info = [["Batch", batch["name"]], ["Status", batch["status"]], ["Start (day 0)", _dt(batch["started"])],
             ["Finished", _dt(batch["finished"])], ["Target SMV", plan["targets"]["smv"]],
             ["Target ABV [%]", plan["targets"]["abv"]],
-            ["Pressing [days after moromi day 1]", plan["schedule"]["press_after_tome"]],
+            [f"{plan['process']['end_name']} [days after moromi day 1]", plan["schedule"]["press_after_tome"]],
+            ["Forecast from moromi day", plan["process"]["forecast_from_mday"]],
             ["Tracker", st.get("tracker") or ""], ["Brix offset [°Bx]", st["brix_offset"]],
             ["ABV offset [%]", st["abv_offset"]], ["Notes", plan.get("notes") or ""]]
     if an:
         f = an["forecast"]
         if an.get("reference"):
             info.append(["Reference course", an["reference"]["name"]])
-        info += [["Forecast: pressing day", _r((f.get("press") or {}).get("day"), 1)],
+        info += [[f"Forecast: {plan['process']['end_name'].lower()} day", _r((f.get("press") or {}).get("day"), 1)],
                  ["Warnings", "\n".join(an.get("warnings") or [])]]
     out = [("Batch", [["Field", "Value"]] + info)]
 
@@ -161,7 +163,7 @@ def sheets(batch: dict, an: dict | None, lots: list[dict], sched: dict, koji: li
     if len(kr) > 1:
         out.append(("Koji runs", kr))
     if prod:
-        out.append(("Yield & costs", yield_rows(prod)))
+        out.append(("Yield & costs", yield_rows(prod, plan["process"]["end_name"])))
     return out
 
 
