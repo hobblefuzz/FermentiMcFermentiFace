@@ -242,8 +242,9 @@ def lots(batch: dict, events: list[dict]) -> list[dict]:
     return out
 
 
-def additions(events: list[dict], lots_: list[dict], start_ts: float | None) -> list[dict]:
-    """Logged additions with kakemai and koji as dry rice."""
+def additions(events: list[dict], lots_: list[dict], start_ts: float | None, plan: dict | None = None) -> list[dict]:
+    """Logged additions with kakemai and koji as dry rice; grain_g: extras the
+    plan marks as grain (e.g. nuruk)."""
     by_id = {x["id"]: x for x in lots_}
     out = []
     for e in sorted((e for e in events if e.get("kind") == "addition"),
@@ -257,6 +258,7 @@ def additions(events: list[dict], lots_: list[dict], start_ts: float | None) -> 
             g, lt = d.get(k + "_g"), by_id.get(d.get(k + "_lot"))
             a[k + "_g"], a[k + "_lot"] = g, d.get(k + "_lot")
             a[k + "_dry_g"] = None if g is None else g * (lt["dry_per_g"] if lt else 1.0)
+        a["grain_g"] = P.grain_total_g(plan, a["extras"]) if plan else 0.0
         out.append(a)
     return out
 
@@ -343,7 +345,8 @@ def totals(batch: dict, adds: list[dict], lots_: list[dict]) -> dict:
         bought += sum(got) if got else t[kind + "_g"]
         if got:
             from_lots.append(kind)
-    return {**t, "rice_g": t["koji_g"] + t["kakemai_g"], "rice_bought_g": bought, "rice_lots": from_lots,
+    return {**t, "rice_g": t["koji_g"] + t["kakemai_g"], "grain_g": P.grain_total_g(batch["plan"], extras),
+            "rice_bought_g": bought, "rice_lots": from_lots,
             "extras": extras, "source": "logged + plan" if logged and planned else "logged" if logged else "plan"}
 
 
@@ -362,7 +365,7 @@ def production(batch: dict, events: list[dict], prices=None, lots_=None, adds=No
     if lots_ is None:
         lots_ = lots(batch, events)
     if adds is None:
-        adds = additions(events, lots_, batch.get("started"))
+        adds = additions(events, lots_, batch.get("started"), batch["plan"])
     t = totals(batch, adds, lots_)
 
     def of(kind):
@@ -431,6 +434,7 @@ def settings(batch: dict, adds: list[dict] | None = None, reference: dict | None
         tomezoe_ts=min(tome) if tome else None if td is None else start + td * DAY,
         water_l=amounts["water_ml"] / 1000,
         rice_kg=amounts["rice_g"] / 1000,
+        grain_kg=P.grain_total_g(plan, amounts.get("additions")) / 1000,
         bound_water_pct=an["bound_water_pct"],
         stall_below=lim["stall_below"] or None,              # 0 = off
         stall_only_above_be=lim["stall_only_above_be"],
@@ -503,7 +507,8 @@ def _curves(fc: F.Forecast, rows, from_day, x_end):
 def added_(adds: list[dict]) -> list[A.Addition] | None:
     """Logged additions for the analysis: water in L, rice as dry kg."""
     return [A.Addition(a["ts"], (a["water_ml"] or 0) / 1000,
-                       ((a["kakemai_dry_g"] or 0) + (a["koji_dry_g"] or 0)) / 1000) for a in adds] or None
+                       ((a["kakemai_dry_g"] or 0) + (a["koji_dry_g"] or 0)) / 1000,
+                       (a.get("grain_g") or 0) / 1000) for a in adds] or None
 
 
 def evaluate(batch: dict, events: list[dict], temps=None, reference: dict | None = None):
@@ -516,7 +521,7 @@ def evaluate(batch: dict, events: list[dict], temps=None, reference: dict | None
         temps = _manual_temps(meas)
         source = "manual" if temps else None
     lots_ = lots(batch, events)
-    adds = additions(events, lots_, batch.get("started"))
+    adds = additions(events, lots_, batch.get("started"), batch["plan"])
     s = settings(batch, adds, reference)
     added = added_(adds)
     rows = A.evaluate([measurement(e) for e in meas], s, additions=added, temps=temps or None)
@@ -546,9 +551,11 @@ def _ref_derived(p: dict, s: A.Settings, additions) -> dict:
     if m >= 1:
         out["molality"] = A.molality(A.extract_g100ml(sg, a), a)
     if s.tomezoe_ts is not None:
-        water, rice = A._amounts_at(s.tomezoe_ts + (m - 1) * DAY, s, additions)
-        if rice > 0:
-            out["dissolution"] = A.dissolution(A.original_extract(sg, a), water, rice, s.bound_water_pct)
+        at = s.tomezoe_ts + (m - 1) * DAY
+        water, rice = A._amounts_at(at, s, additions)
+        grain = A._grain_at(at, s, additions)
+        if rice + grain > 0:
+            out["dissolution"] = A.dissolution(A.original_extract(sg, a), water, rice, s.bound_water_pct, grain)
     return out
 
 

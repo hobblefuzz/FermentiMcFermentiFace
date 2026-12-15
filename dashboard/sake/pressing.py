@@ -2,6 +2,7 @@
 
 As the spreadsheet "Kostenkalkulation":
   expected genshu [L] = yield % × (water [L] + koji [kg] × 1.2 + kakemai [kg] × 1.4)
+  Other grain added dry (additions marked as grain, e.g. nuruk) counts like koji.
   dilution (wari-mizu) = water that brings the genshu to the bottling ABV
 
 Logged as batch events:
@@ -17,10 +18,10 @@ from . import recipe as R
 KOJI_FACTOR, KAKEMAI_FACTOR = 1.2, 1.4
 
 
-def base_l(water_ml: float, koji_g: float, kakemai_g: float) -> float:
+def base_l(water_ml: float, koji_g: float, kakemai_g: float, grain_g: float = 0.0) -> float:
     """Reference volume the yield % refers to (spreadsheet B22 without the %)."""
-    return R.expected_yield_l(100, (water_ml or 0) / 1000, (koji_g or 0) / 1000, (kakemai_g or 0) / 1000,
-                              KOJI_FACTOR, KAKEMAI_FACTOR)
+    return R.expected_yield_l(100, (water_ml or 0) / 1000, ((koji_g or 0) + (grain_g or 0)) / 1000,
+                              (kakemai_g or 0) / 1000, KOJI_FACTOR, KAKEMAI_FACTOR)
 
 
 def water_to(volume_l, abv, target):
@@ -41,12 +42,12 @@ def summary(plan: dict, totals: dict, abv_expected=None, abv_source=None, presse
             abv_last=None) -> dict:
     """Expected and actual yield, and the water to the bottling ABV.
 
-    totals: {water_ml, koji_g, kakemai_g (dry rice), rice_g, source}
+    totals: {water_ml, koji_g, kakemai_g (dry rice), rice_g, grain_g (other grain), source}
     abv_expected: genshu ABV expected at pressing (forecast, else the plan target)
     presses / dilutions: events in time order; abv_last: the last measured ABV
     """
     y = plan["yield"]
-    base = base_l(totals["water_ml"], totals["koji_g"], totals["kakemai_g"])
+    base = base_l(totals["water_ml"], totals["koji_g"], totals["kakemai_g"], totals.get("grain_g") or 0.0)
     if abv_expected is None:
         abv_expected, abv_source = plan["targets"]["abv"], "plan"
     bottling = y["bottling_abv"]
@@ -54,6 +55,7 @@ def summary(plan: dict, totals: dict, abv_expected=None, abv_source=None, presse
     exp_water = water_to(exp_l, abv_expected, bottling)
     out = {
         "base_l": base, "basis": totals.get("source"), "rice_g": totals.get("rice_g"),
+        "grain_g": totals.get("grain_g") or 0.0,
         "yield_pct_plan": y["pct"], "bottling_abv": bottling,
         "expected": {"volume_l": exp_l, "abv": abv_expected, "abv_source": abv_source,
                      "water_l": exp_water, "final_l": None if exp_water is None else exp_l + exp_water},
@@ -74,7 +76,7 @@ def summary(plan: dict, totals: dict, abv_expected=None, abv_source=None, presse
     else:
         abv, abv_src = abv_last, ("last measurement" if abv_last is not None else None)
     kasu = _sum(presses, "kasu_g")
-    rice = totals.get("rice_g")
+    rice = (totals.get("rice_g") or 0) + (totals.get("grain_g") or 0)      # all grain, dry
     out["pressed"] = {
         "ts": presses[0]["ts"], "volume_l": vol, "abv": abv, "abv_source": abv_src, "kasu_g": kasu,
         "yield_pct": 100 * vol / base if base else None,

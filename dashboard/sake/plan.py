@@ -140,7 +140,8 @@ def normalize(plan: dict | None) -> dict:
         stage = a.get("stage") if a.get("stage") in names else (names[0] if names else None)
         adds.append({"name": str(a.get("name") or "").strip() or "Addition",
                      "dose": _f(a.get("dose"), 0.0), "basis": basis,
-                     "unit": str(a.get("unit") or "g"), "stage": stage})
+                     "unit": str(a.get("unit") or "g"), "stage": stage,
+                     "grain": flag(a.get("grain"))})       # counts as grain (dry mass), e.g. nuruk
     out["additions"] = adds
 
     sched = dict(p.get("schedule") or {})
@@ -187,6 +188,23 @@ def _process(p: dict, stages: list[dict], tome: str | None) -> dict:
 def limits(plan: dict) -> dict:
     """The warning limits of a plan."""
     return {k: plan["process"][k] for k in WARN_DEFAULTS}
+
+
+GRAIN_UNITS = {"g": 1.0, "kg": 1000.0}
+
+
+def grain_g(amount, unit) -> float | None:
+    """An amount in g or kg as grams; None for other units."""
+    f = GRAIN_UNITS.get(str(unit or "").strip().lower())
+    return None if f is None or amount is None else float(amount) * f
+
+
+def grain_total_g(plan: dict, items) -> float:
+    """Grams of grain among additions [{name, amount, unit}]: those the plan
+    marks as grain (by name, case and spaces ignored), in g or kg."""
+    names = {a["name"].strip().lower() for a in plan["additions"] if a.get("grain")}
+    return sum(grain_g(x.get("amount"), x.get("unit")) or 0.0 for x in items or []
+               if str(x.get("name") or "").strip().lower() in names)
 
 
 def course(plan: dict) -> dict:
@@ -240,6 +258,8 @@ def compute(plan: dict) -> dict:
         except ValueError as e:
             problems.append(f"{a['name']}: {e}")
             amount = None
+        if a["grain"] and amount is not None and grain_g(amount, a["unit"]) is None:
+            problems.append(f"{a['name']}: counts as grain only in g or kg")
         adds.append({**a, "amount": amount})
 
     cells = R.yeast_cells(pa.rice_kg, p["yeast"]["factor"])
@@ -263,6 +283,7 @@ def compute(plan: dict) -> dict:
             "water_pct": sum(s["water_pct"] for s in p["stages"]),
         },
         "additions": adds,
+        "grain_g": grain_total_g(p, adds),            # additions that count as grain (dry)
         "yeast": {"cells": cells, "dry_g": R.yeast_grams(cells, p["yeast"]["cells_per_g"])},
         "target_baume": -p["targets"]["smv"] / 10,
         "press_day": press_day(p),

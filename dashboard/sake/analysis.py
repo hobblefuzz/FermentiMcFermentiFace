@@ -90,15 +90,16 @@ def original_extract(sg: float, abv: float) -> float:
 
 
 def dissolution(orig_extract: float, water_l: float, rice_kg: float,
-                bound_water_pct: float = 35.0) -> float:
+                bound_water_pct: float = 35.0, grain_kg: float = 0.0) -> float:
     """Dissolved rice extract per kg dry rice [Q], in kg/kg.
 
     Total water = brewing water + water bound in the rice (soaking/steaming,
     `bound_water_pct` of the dry rice). Independent of the water ratio, so it
-    is the number to compare recipes with.
+    is the number to compare recipes with. grain_kg: other grain added dry
+    (e.g. nuruk): counts per kg like rice, brings no bound water.
     """
     total_water = water_l + rice_kg * bound_water_pct / 100
-    return xround(total_water * orig_extract / (100 - orig_extract) / rice_kg, 3)
+    return xround(total_water * orig_extract / (100 - orig_extract) / (rice_kg + grain_kg), 3)
 
 
 def total_water(water_l: float, rice_kg: float, bound_water_pct: float = 35.0) -> float:
@@ -150,10 +151,12 @@ class Measurement:
 
 @dataclass
 class Addition:
-    """Something added to the batch: water in litres, rice as dry-rice kg."""
+    """Something added to the batch: water in litres, rice as dry-rice kg,
+    other grain (e.g. nuruk, added dry) in kg."""
     ts: float
     water_l: float = 0.0
     rice_kg: float = 0.0
+    grain_kg: float = 0.0
 
 
 @dataclass
@@ -163,6 +166,7 @@ class Settings:
     water_l: float                     # total brewing water, used without additions
     rice_kg: float                     # total dry rice incl. koji rice, used without additions
     bound_water_pct: float = 35.0
+    grain_kg: float = 0.0              # other grain (additions marked as grain), used without additions
     stall_below: float | None = 0.2    # ΔBé/day below this ... (None: off)
     stall_only_above_be: float = 1.0   # ... while Baumé is above this = stall warning
     fast_above: float | None = 0.7     # ΔBé/day above this = very fast (None: off)
@@ -199,6 +203,7 @@ class Row:
     temp_max: float | None = None
     water_l: float | None = None       # water used for dissolution
     rice_kg: float | None = None
+    grain_kg: float | None = None
 
 
 def _amounts_at(ts: float, s: Settings, additions: list[Addition] | None) -> tuple[float, float]:
@@ -207,6 +212,12 @@ def _amounts_at(ts: float, s: Settings, additions: list[Addition] | None) -> tup
     water = sum(a.water_l for a in additions if a.ts <= ts)
     rice = sum(a.rice_kg for a in additions if a.ts <= ts)
     return water, rice
+
+
+def _grain_at(ts: float, s: Settings, additions: list[Addition] | None) -> float:
+    if not additions:
+        return s.grain_kg
+    return sum(a.grain_kg for a in additions if a.ts <= ts)
 
 
 def _water_at(ts: float, s: Settings, additions: list[Addition] | None) -> float:
@@ -218,7 +229,7 @@ def water_factor(t0: float, t1: float | None, s: Settings, additions: list[Addit
     additions in (t0, t1] (t1 None: all): the product of before / after."""
     f = 1.0
     for a in additions or []:
-        if a.ts > t0 and (t1 is None or a.ts <= t1) and a.water_l > 0 and not a.rice_kg:
+        if a.ts > t0 and (t1 is None or a.ts <= t1) and a.water_l > 0 and not a.rice_kg and not a.grain_kg:
             after = _water_at(a.ts, s, additions)
             if after > 0:
                 f *= max(after - a.water_l, 0.0) / after
@@ -279,8 +290,9 @@ def evaluate(measurements: list[Measurement], s: Settings,
             r.bmd = bmd(r.baume, mday)
         if in_moromi and r.orig_extract is not None:
             r.water_l, r.rice_kg = _amounts_at(m.ts, s, additions)
-            if r.rice_kg > 0:
-                r.dissolution = dissolution(r.orig_extract, r.water_l, r.rice_kg, s.bound_water_pct)
+            r.grain_kg = _grain_at(m.ts, s, additions)
+            if r.rice_kg + r.grain_kg > 0:
+                r.dissolution = dissolution(r.orig_extract, r.water_l, r.rice_kg, s.bound_water_pct, r.grain_kg)
         if in_moromi and r.extract is not None:
             r.molality = molality(r.extract, r.abv)
 
@@ -288,7 +300,7 @@ def evaluate(measurements: list[Measurement], s: Settings,
             r.delta_be = r.delta_be_measured = xround((prev.baume - r.baume) / (day - prev.day), 2)
             between = [a for a in additions or [] if prev.ts < a.ts <= m.ts]
             r.diluted = any(a.water_l > 0 for a in between)
-            if r.diluted and not any(a.rice_kg for a in between):
+            if r.diluted and not any(a.rice_kg or a.grain_kg for a in between):
                 # water only: what the previous sample would read right after
                 # the water; the rest of the drop is fermentation
                 be0 = baume(diluted_sg(prev.sg, water_factor(prev.ts, m.ts, s, additions)))

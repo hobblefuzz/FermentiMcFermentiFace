@@ -70,6 +70,9 @@
     + ` · ${esc(endName(p).toLowerCase())} ${c.end_follows_forecast ? "follows the forecast" : "as planned"}`;
   const COURSE_SUB = "Target: Baumé reaches the target SMV. Done: the forecast drop falls below the limit (brews without a target sweetness). "
     + "Follows the forecast: the end step and its tasks move with it (also calendar, MQTT) until logged or moved by hand.";
+  const ADDITIONS_HELP = "Acids, salts, nutrients … per stage. Dose per L of all water, per L of the stage's water, per kg of rice "
+    + "or a fixed amount. Grain: the addition counts as grain added dry (e.g. nuruk in makgeolli) — in the dissolution and "
+    + "the yield like rice, without water bound in it; only with unit g or kg. Logged additions count by the same name.";
   const PROCESS_HELP = "How a batch of this plan runs. End step: the name of the last step (pressing, filtering, …) in the schedule, "
     + "the forecast and the yield card. Forecast from moromi day: the forecast uses the measurements from this day on "
     + "(moromi day 1 = the stage marked \"Day 1\"). End of the fermentation: " + COURSE_SUB + " "
@@ -142,9 +145,12 @@
         </section>
 
         <section class="card"${tab("stages")}>
-          <div class="card-head"><h2>Additions</h2></div>
+          <div class="card-head"><div class="htitle"><h2>Additions</h2>
+            <span class="help" data-tip="${esc(ADDITIONS_HELP)}">?</span></div></div>
           <div class="tablewrap"><table class="ptable">
-            <thead><tr><th>Name</th><th>Dose</th><th>Unit</th><th>Per</th><th>Added at</th><th>Amount</th>${ro ? "" : '<th class="xcol"></th>'}</tr></thead>
+            <thead><tr><th>Name</th><th>Dose</th><th>Unit</th><th>Per</th><th>Added at</th>
+              <th title="Counts as grain (dry mass, e.g. nuruk): in the dissolution and the yield like rice">Grain</th>
+              <th>Amount</th>${ro ? "" : '<th class="xcol"></th>'}</tr></thead>
             <tbody>${p.additions.map((x, i) => `<tr>
               <td>${inp(`additions.${i}.name`, x.name, ' class="nm wide"')}</td>
               <td>${numIn(`additions.${i}.dose`, x.dose, "any")}</td>
@@ -152,6 +158,7 @@
               <td><select data-path="additions.${i}.basis"${dis}>${BASES.map(([k, l]) =>
                 `<option value="${k}"${k === x.basis ? " selected" : ""}>${l}</option>`).join("")}</select></td>
               <td><select data-path="additions.${i}.stage"${dis}>${stageOpts(x.stage)}</select></td>
+              <td><input type="checkbox" data-path="additions.${i}.grain"${x.grain ? " checked" : ""}${dis}></td>
               <td class="out" data-out="add.${i}"></td>
               ${ro ? "" : `<td class="xcol"><button class="x" data-del="additions.${i}" title="Remove">✕</button></td>`}
             </tr>`).join("")}</tbody>
@@ -312,7 +319,7 @@
           p.stages.push({ name: `Stage ${p.stages.length + 1}`, day: last ? last.day + 1 : 0,
                           rice_pct: 0, koji_pct: 0, water_pct: 0 });
         } else {
-          p.additions.push({ name: "", dose: 0, unit: "g", basis: "fixed",
+          p.additions.push({ name: "", dose: 0, unit: "g", basis: "fixed", grain: false,
                              stage: p.stages[0] ? p.stages[0].name : null });
         }
         changed(); render();
@@ -342,7 +349,7 @@
       root.querySelector('[data-out="totals"]').innerHTML =
         [["Dry rice", grams(am.rice_g) + " g"], ["Koji rice", grams(am.koji_g) + " g"],
          ["Kakemai", grams(am.kakemai_g) + " g"], ["Water", grams(am.water_ml) + " ml"],
-         ["Dry yeast", grams(am.yeast.dry_g) + " g"]]
+         ["Dry yeast", grams(am.yeast.dry_g) + " g"], ...(am.grain_g > 0 ? [["Other grain", grams(am.grain_g) + " g"]] : [])]
           .map(([l, v]) => `<div class="stat"><div class="lbl">${l}</div><div class="val">${v}</div></div>`).join("");
       am.stages.forEach((s, i) => {
         out(`st.${i}.rice_g`, grams(s.rice_g)); out(`st.${i}.koji_g`, grams(s.koji_g));
@@ -968,7 +975,7 @@
         c: r => fx(r.temp_mean != null ? r.temp_mean : r.data.temp_c, 1) },
       { k: "extract", h: "Extract [g/100 ml]", c: r => fx(r.extract, 2) },
       { k: "oe", h: "Orig. ext. [°P]", t: "Original extract", c: r => fx(r.orig_extract, 1) },
-      { k: "dis", h: "Dissol. [kg/kg]", t: "Dissolved kg per kg rice", c: r => fx(r.dissolution, 3) },
+      { k: "dis", h: "Dissol. [kg/kg]", t: "Dissolved kg per kg rice (with additions marked as grain)", c: r => fx(r.dissolution, 3) },
       { k: "mol", h: "Molality [mol/kg]", t: "Estimate; yellow above the caution limit, red at the yeast's limit (Settings)",
         cls: r => r.molality == null ? "" : A.limits.molality_limit && r.molality >= A.limits.molality_limit ? "bad"
           : A.limits.molality_warn && r.molality >= A.limits.molality_warn ? "warnc" : "",
@@ -1070,7 +1077,7 @@
         </section>
         ${has ? `<section class="card" data-tab="moromi"><div class="card-head"><h2>Analysis</h2></div>
           <div class="chartgrid">${[["cAB", "A/B line · Baumé over ABV"], ["cBMD", "BMD · Baumé × moromi day"],
-            ["cDis", "Dissolution · per kg rice"], ["cMol", "Molality (estimate)"]].map(([id, t]) =>
+            ["cDis", `Dissolution · per kg ${A.settings.grain_kg > 0 ? "rice + grain" : "rice"}`], ["cMol", "Molality (estimate)"]].map(([id, t]) =>
             `<div><div class="ctitle">${t}</div><div class="chart-wrap"><canvas id="${id}"></canvas><div class="tip" id="${id}T" hidden></div></div></div>`).join("")}
           </div>${A.reference ? `<p class="hint">Dotted: the reference course "${esc(A.reference.name)}"; BMD with ±1 / ±2 SD.
             Dissolution and molality of the reference are computed from its Baumé and ABV, with this batch's rice and water.</p>` : ""}</section>` : ""}
@@ -2073,6 +2080,7 @@
     let form = null;
     const Y = A.yield, P = Y.pressed, D = Y.dilution, E = Y.expected;
     const endLow = endName(b.plan).toLowerCase();
+    const grainLbl = Y.grain_g > 0 ? "rice + grain" : "rice";       // additions marked as grain (nuruk …)
     const lastAbv = (() => { const r = [...A.rows].reverse().find(x => !x.excluded && x.abv != null); return r ? r.abv : null; })();
     const tile = (lbl, val, sub) => `<div class="stat"><div class="lbl">${lbl}</div><div class="val">${val}</div><div class="sub">${sub}</div></div>`;
 
@@ -2085,10 +2093,10 @@
         t.push(tile(`Water to ${fx(Y.bottling_abv, 1)} %`, LTR(E.water_l), E.final_l == null ? "" : `→ ${LTR(E.final_l)} diluted`));
       } else {
         t.push(tile("Genshu", LTR(P.volume_l), `${fx(P.yield_pct, 0)} % yield (plan ${fx(Y.yield_pct_plan, 0)} %)`
-          + (P.l_per_kg_rice != null ? ` · ${fx(P.l_per_kg_rice, 2)} L per kg rice` : "")));
+          + (P.l_per_kg_rice != null ? ` · ${fx(P.l_per_kg_rice, 2)} L per kg ${grainLbl}` : "")));
         t.push(tile("ABV", P.abv == null ? "–" : `${fx(P.abv, 1)} %`, P.abv_source === "measured" ? `measured at ${esc(endLow)}`
           : P.abv_source ? `last measurement (none entered at ${esc(endLow)})` : `enter it with the ${esc(endLow)}`));
-        if (P.kasu_g != null) t.push(tile("Sake kasu", `${fx(P.kasu_g / 1000, 2)} kg`, P.kasu_pct != null ? `${fx(P.kasu_pct, 0)} % of the rice` : ""));
+        if (P.kasu_g != null) t.push(tile("Sake kasu", `${fx(P.kasu_g / 1000, 2)} kg`, P.kasu_pct != null ? `${fx(P.kasu_pct, 0)} % of the ${grainLbl}` : ""));
         const tgt = `${fx(D.target_abv, 1)} %`;
         if (D.added_l > 0) t.push(tile(`Diluted to ${tgt}`, LTR(D.final_l), `${LTR(D.added_l)} water added`
           + (D.final_abv != null ? ` · ${fx(D.final_abv, 1)} % ${D.final_abv_source}` : "")

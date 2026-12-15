@@ -121,9 +121,10 @@ def sheets(batch: dict, an: dict | None, lots: list[dict], sched: dict, koji: li
     for s, a in zip(plan["stages"], am.get("stages", [])):
         pl.append([s["name"], s["day"], s["rice_pct"], s["koji_pct"], s["water_pct"],
                    _r(a["rice_g"], 0), _r(a["koji_g"], 0), _r(a["kakemai_g"], 0), _r(a["water_ml"], 0)])
-    pl += [[], ["Addition", "Amount", "Unit", "Stage"]]
+    pl += [[], ["Addition", "Amount", "Unit", "Stage", "Counts as grain"]]
     for a in am.get("additions", []):
-        pl.append([a["name"], _r(a.get("amount"), 2), a.get("unit"), a.get("stage")])
+        grain = any(x["grain"] and x["name"] == a["name"] for x in plan["additions"])
+        pl.append([a["name"], _r(a.get("amount"), 2), a.get("unit"), a.get("stage"), "yes" if grain else ""])
     pl.append(["Dry yeast", _r((am.get("yeast") or {}).get("dry_g"), 2), "g", plan["yeast"]["stage"]])
     w = plan.get("water")
     if w:
