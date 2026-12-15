@@ -101,7 +101,7 @@
             <thead><tr><th>Stage</th><th>Day [d]</th><th>Rice [%]</th><th>Koji [%]</th><th>Water [%]</th>
               <th>Rice [g]</th><th>Koji [g]</th><th>Kakemai [g]</th><th>Water [ml]</th>
               <th title="Koji rice in % of the stage's rice">Koji-buai [%]</th><th title="Water in % of the stage's rice">Kumimizu [%]</th>
-              <th title="Moromi day 1">Day 1</th>${ro ? "" : "<th></th>"}</tr></thead>
+              <th title="Moromi day 1">Day 1</th>${ro ? "" : '<th class="xcol"></th>'}</tr></thead>
             <tbody>${p.stages.map((s, i) => `<tr>
               <td>${inp(`stages.${i}.name`, s.name, ' class="nm"')}</td>
               <td>${numIn(`stages.${i}.day`, s.day, "1")}</td>
@@ -112,12 +112,12 @@
               <td class="out" data-out="st.${i}.kakemai_g"></td><td class="out" data-out="st.${i}.water_ml"></td>
               <td class="out" data-out="st.${i}.koji_buai"></td><td class="out" data-out="st.${i}.kumimizu"></td>
               <td><input type="radio" name="tome-${uid}" data-path="tome_stage" value="${esc(s.name)}"${s.name === p.tome_stage ? " checked" : ""}${dis}></td>
-              ${ro ? "" : `<td><button class="x" data-del="stages.${i}" title="Remove stage">✕</button></td>`}
+              ${ro ? "" : `<td class="xcol"><button class="x" data-del="stages.${i}" title="Remove stage">✕</button></td>`}
             </tr>`).join("")}</tbody>
             <tfoot><tr><th>Sum</th><th></th>
               <th data-out="sum.rice_pct"></th><th data-out="sum.koji_pct"></th><th data-out="sum.water_pct"></th>
               <th data-out="tot.rice_g"></th><th data-out="tot.koji_g"></th><th data-out="tot.kakemai_g"></th><th data-out="tot.water_ml"></th>
-              <th data-out="tot.koji_buai"></th><th data-out="tot.kumimizu"></th><th></th>${ro ? "" : "<th></th>"}</tr></tfoot>
+              <th data-out="tot.koji_buai"></th><th data-out="tot.kumimizu"></th><th></th>${ro ? "" : '<th class="xcol"></th>'}</tr></tfoot>
           </table></div>
           ${ro ? "" : '<div class="btns"><button data-add="stage">+ Stage</button></div>'}
         </section>
@@ -125,7 +125,7 @@
         <section class="card"${tab("stages")}>
           <div class="card-head"><h2>Additions</h2></div>
           <div class="tablewrap"><table class="ptable">
-            <thead><tr><th>Name</th><th>Dose</th><th>Unit</th><th>Per</th><th>Added at</th><th>Amount</th>${ro ? "" : "<th></th>"}</tr></thead>
+            <thead><tr><th>Name</th><th>Dose</th><th>Unit</th><th>Per</th><th>Added at</th><th>Amount</th>${ro ? "" : '<th class="xcol"></th>'}</tr></thead>
             <tbody>${p.additions.map((x, i) => `<tr>
               <td>${inp(`additions.${i}.name`, x.name, ' class="nm wide"')}</td>
               <td>${numIn(`additions.${i}.dose`, x.dose, "any")}</td>
@@ -134,7 +134,7 @@
                 `<option value="${k}"${k === x.basis ? " selected" : ""}>${l}</option>`).join("")}</select></td>
               <td><select data-path="additions.${i}.stage"${dis}>${stageOpts(x.stage)}</select></td>
               <td class="out" data-out="add.${i}"></td>
-              ${ro ? "" : `<td><button class="x" data-del="additions.${i}" title="Remove">✕</button></td>`}
+              ${ro ? "" : `<td class="xcol"><button class="x" data-del="additions.${i}" title="Remove">✕</button></td>`}
             </tr>`).join("")}</tbody>
           </table></div>
           ${ro ? "" : '<div class="btns"><button data-add="addition">+ Addition</button></div>'}
@@ -348,7 +348,7 @@
     function render() {
       const p = getPlan(), anchors = ["start", ...p.stages.map(x => x.name), "press"];
       el.innerHTML = `<div class="tablewrap"><table class="ptable tasks">
-        <thead><tr><th>At</th><th>+ Days</th><th>Day [d]</th><th>Task</th><th>Temperature</th><th>Amounts</th><th>Note</th>${ro ? "" : "<th></th>"}</tr></thead>
+        <thead><tr><th>At</th><th>+ Days</th><th>Day [d]</th><th>Task</th><th>Temperature</th><th>Amounts</th><th>Note</th>${ro ? "" : '<th class="xcol"></th>'}</tr></thead>
         <tbody>${T.map((t, i) => `<tr data-i="${i}">
           <td><select data-k="anchor"${dis}>${anchors.map(n => `<option value="${esc(n)}"${n === t.anchor ? " selected" : ""}>${esc(ALBL(n))}</option>`).join("")}</select></td>
           <td><input type="number" step="0.5" data-k="offset" value="${t.offset}"${dis}></td>
@@ -357,7 +357,7 @@
           <td><input data-k="temp" class="temp" value="${esc(t.temp)}"${dis}></td>
           <td><select data-k="amounts"${dis}>${AMOUNT_OPTS.map(([k, l]) => `<option value="${k}"${k === t.amounts ? " selected" : ""}>${l}</option>`).join("")}</select></td>
           <td><textarea data-k="note" rows="2"${dis}>${esc(t.note)}</textarea></td>
-          ${ro ? "" : '<td><button class="x" data-del title="Remove task">✕</button></td>'}
+          ${ro ? "" : '<td class="xcol"><button class="x" data-del title="Remove task">✕</button></td>'}
         </tr>`).join("")}</tbody></table></div>
         ${ro ? "" : '<div class="btns"><button data-addtask>+ Task</button><button data-sorttasks>Sort by day</button></div>'}`;
       el.querySelectorAll("tr[data-i]").forEach(tr => {

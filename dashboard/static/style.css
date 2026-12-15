@@ -349,6 +349,8 @@ table.tasks textarea { background:#0c0f13; border:1px solid var(--line); color:v
 table.tasks input[type=number] { width:56px; }
 table.tasks input.temp { width:90px; }
 table.tasks td { vertical-align:top; }
+/* the ✕ column of wide plan tables (stages, additions, tasks) stays at the right edge while the table scrolls */
+table.ptable .xcol { position:sticky; right:0; z-index:1; background:var(--card); box-shadow:-10px 0 8px -8px rgba(0,0,0,.7); }
 table.sched td.task { text-align:left; white-space:normal; min-width:260px; max-width:560px; }
 table.sched td.temp { min-width:84px; max-width:120px; white-space:normal; text-align:left; }
 .anc small.fc { color:var(--fan-i); }
