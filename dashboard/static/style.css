@@ -627,3 +627,4 @@ table.costs .psrc a { color:inherit; }
 .wfrow input[type=number] { width:70px; }
 .wfrow input.txt { flex:1; width:60px; min-width:0; padding:.3rem .4rem; font-size:.8rem; }
 #view-inventory table.list td a { color:var(--accent); }
+#bStock .ok { color:var(--rh); }

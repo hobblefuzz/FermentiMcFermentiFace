@@ -69,7 +69,11 @@ DEFAULT_PLAN = {
     # Rice handling: guide values and the expected weight gain over the dry
     # input per stage in % (spreadsheet sheet "Reis", Koro sushi rice).
     "rice": {"soak_h": 5.0, "steam_min": 50.0,
-             "soaked": 30.0, "steamed": 40.0, "dekoji": 20.0, "dried": 18.0},
+             "soaked": 30.0, "steamed": 40.0, "dekoji": 20.0, "dried": 18.0,
+             "kin_g_per_kg": 0.0},                # koji-kin per kg koji rice (0: not planned)
+    # inventory items the plan takes (uids in inventory_api.py; another
+    # dashboard has other items: then only names count)
+    "links": {"koji_rice": None, "kakemai": None, "koji_kin": None, "yeast": None},
     # reference course the batch is compared with (id in brewing.db, sake/reference.py)
     "reference": None,
     # brewing-water blend from the water calculator (sake/water.py); its salts are additions
@@ -190,7 +194,8 @@ def normalize(plan: dict | None) -> dict:
         adds.append({"name": str(a.get("name") or "").strip() or "Addition",
                      "dose": _f(a.get("dose"), 0.0), "basis": basis,
                      "unit": str(a.get("unit") or "g"), "stage": stage,
-                     "grain": flag(a.get("grain"))})       # counts as grain (dry mass), e.g. nuruk
+                     "grain": flag(a.get("grain")),        # counts as grain (dry mass), e.g. nuruk
+                     "item": link(a.get("item"))})          # the inventory item it is taken from
     out["additions"] = adds
 
     sched = dict(p.get("schedule") or {})
@@ -205,6 +210,8 @@ def normalize(plan: dict | None) -> dict:
         out[group] = {k: (g[k] if k == "stage" else _f(g[k], d[group][k])) for k in d[group]}
     if out["yeast"]["stage"] not in names:
         out["yeast"]["stage"] = names[0] if names else None
+    links = p.get("links") if isinstance(p.get("links"), dict) else {}
+    out["links"] = {k: link(links.get(k)) for k in d["links"]}
     out["notes"] = str(p.get("notes") or "")
     out["reference"] = ref_id(p.get("reference"))
     out["water"] = W.clean_plan_water(p.get("water"))
@@ -259,6 +266,11 @@ def grain_total_g(plan: dict, items) -> float:
 def course(plan: dict) -> dict:
     """The end of the fermentation of a plan: criterion, done_below, end_follows_forecast."""
     return {k: plan["process"][k] for k in COURSE_DEFAULTS}
+
+
+def link(v) -> str | None:
+    """An inventory item uid, else None."""
+    return str(v).strip()[:40] or None if isinstance(v, str) else None
 
 
 def ref_id(v) -> int | None:
@@ -334,6 +346,7 @@ def compute(plan: dict) -> dict:
         "additions": adds,
         "grain_g": grain_total_g(p, adds),            # additions that count as grain (dry)
         "yeast": {"cells": cells, "dry_g": R.yeast_grams(cells, p["yeast"]["cells_per_g"])},
+        "koji_kin_g": pa.koji_kg * p["rice"]["kin_g_per_kg"],
         "target_baume": -p["targets"]["smv"] / 10,
         "press_day": press_day(p),
         "problems": problems,

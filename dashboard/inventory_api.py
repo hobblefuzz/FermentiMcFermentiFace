@@ -17,6 +17,8 @@ Every change is in the audit log; deleting hides a record.
   DELETE /api/inventory/moves/<id>     a correction or discard
   GET  /api/inventory/prices           the price list with the unit its additions are
                                        planned in and the item of the same name
+  GET  /api/batches/<id>/stock         what the batch's plan takes against the stock
+                                       (items by the plan's links, else by name / water source)
   GET/POST /api/partners · GET/PUT/DELETE /api/partners/<id>
 
 price_index(c, at): item prices by name for the costs of a batch and the
@@ -89,6 +91,17 @@ def _load(c, item_id=None):
         it["lots"] = by_item.get(it["id"], [])
         it["state"] = I.item_state(it, it["lots"])
     return items, moves, cfg
+
+
+def planned_need(c, items) -> dict:
+    """item id -> what the planned batches together take (in the item's unit)."""
+    tot = {}
+    for r in c.execute(f"SELECT * FROM batches WHERE status='planned' AND {LIVE}"):
+        b = BR._batch(r)
+        for x in I.check(I.needs(b["plan"], b["amounts"]), items):
+            if x["item"] and x["need"]:
+                tot[x["item"]["id"]] = tot.get(x["item"]["id"], 0.0) + x["need"]
+    return tot
 
 
 def price_index(c, at) -> dict:
@@ -210,12 +223,14 @@ def inventory():
     with BR._conn() as c:
         items, _, cfg = _load(c)
         partners, prices = _partners(c), BR._prices(c)
+        planned = planned_need(c, items) if cfg["plan_need"] else {}
         waters = [{"id": r["id"], "name": r["name"], "tap": bool(json.loads(r["data"]).get("tap"))}
                   for r in c.execute(f"SELECT * FROM water_sources WHERE {LIVE} ORDER BY name COLLATE NOCASE")]
     return jsonify(BR.B._finite({
         "categories": I.categories(cfg), "units": I.UNITS, "warn_days": cfg["warn_days"],
         "currency": prices["currency"], "items": items, "warnings": I.warnings(items),
-        "shopping": I.shopping(items), "partners": partners, "roles": I.ROLES, "contact_fields": I.CONTACT,
+        "shopping": I.shopping(items, planned), "plan_need": cfg["plan_need"], "partners": partners,
+        "roles": I.ROLES, "contact_fields": I.CONTACT,
         "water_sources": waters,
         "water_salts": [{"key": k, "name": s.addition, "formula": s.formula} for k, s in W.SALTS.items()]}))
 
@@ -238,6 +253,17 @@ def inv_prices():
         hit = index.get(x["name"].strip().lower())
         items[x["name"]] = {"id": hit["id"], "name": hit["name"], "unit": hit["unit"]} if hit else None
     return jsonify(BR.B._finite({"prices": prices, "units": units, "items": items}))
+
+
+@bp.route("/api/batches/<int:bid>/stock")
+def batch_stock(bid):
+    with BR._conn() as c:
+        row = BR._get_batch(c, bid)
+        if not row:
+            return BR._err("no such batch", 404)
+        b = BR._batch(row)
+        items, _, _ = _load(c)
+    return jsonify(BR.B._finite({"status": b["status"], "rows": I.check(I.needs(b["plan"], b["amounts"]), items)}))
 
 
 @bp.route("/api/inventory/settings", methods=["GET", "PUT"])

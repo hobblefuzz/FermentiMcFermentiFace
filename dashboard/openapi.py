@@ -85,6 +85,7 @@ S = SUMMARY = {
     "brewing.template_export": "A template as an exchange file",
     "brewing.import_file": "Import an exchange file: new templates / batches (?dry=1: only report)",
     "prefs.prefs": {"GET": "Dashboard settings: {devices}", "PUT": "Change the dashboard settings (devices on / off)"},
+    "brewing.batch_stock": "What the batch's plan takes against the inventory stock",
     "brewing.inv_prices": "The price list with the unit its additions are planned in and the inventory item of the same name",
     "brewing.inventory": "Inventory: categories, items with lots and stock, warnings, shopping list, partners",
     "brewing.inv_settings": {"GET": "Inventory settings: extra fields, own categories, best-before warning days",

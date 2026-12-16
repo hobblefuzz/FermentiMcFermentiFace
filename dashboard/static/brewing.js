@@ -124,9 +124,25 @@
       inp(path, val, ` type="number" step="${step}"${w ? ` style="width:${w}"` : ""}`);
     const stageOpts = sel => p.stages.map(s =>
       `<option${s.name === sel ? " selected" : ""}>${esc(s.name)}</option>`).join("");
+    // inventory items (uid) the plan takes: rank > 0 = offered, higher first
+    const itemsOf = want => (INV ? INV.items : []).map(it => ({ it, r: want(it) })).filter(x => x.r)
+      .sort((a, b) => (b.r - a.r) || a.it.name.localeCompare(b.it.name)).map(x => x.it);
+    const itemSel = (path, want, sel) => {
+      const its = itemsOf(want), known = its.some(it => it.uid === sel);
+      return `<select data-path="${path}"${dis}><option value="">—</option>${sel && !known
+        ? `<option value="${esc(sel)}" selected>(not in this inventory)</option>` : ""}${its.map(it =>
+        `<option value="${esc(it.uid)}"${it.uid === sel ? " selected" : ""}>${esc(it.name)}</option>`).join("")}</select>`;
+    };
+    const RICE = it => it.category === "rice" ? 1 : 0;
+    const KIN = it => it.category === "micro" ? (it.data && it.data.kind === "koji_kin" ? 2 : 1) : 0;
+    const YEAST = it => it.category === "micro" ? (it.data && it.data.kind === "yeast" ? 2 : 1) : 0;
+    const hasItems = (want, ...sel) => itemsOf(want).length > 0 || sel.some(Boolean);
+    let invAsked = false;
 
     function render() {
+      if (!INV && !invAsked) { invAsked = true; loadInv().then(() => { if (document.body.contains(root)) render(); }); }
       const sizeVessel = p.size.mode !== "rice";
+      const L = p.links, addInv = hasItems(ADD_CATS, ...p.additions.map(x => x.item));
       root.innerHTML = `
         <div class="problems" data-out="problems" hidden></div>
         <section class="card"${tab("stages")}>
@@ -181,7 +197,8 @@
           <div class="tablewrap"><table class="ptable">
             <thead><tr><th>Name</th><th>Dose</th><th>Unit</th><th>Per</th><th>Added at</th>
               <th title="Counts as grain (dry mass, e.g. nuruk): in the dissolution and the yield like rice">Grain</th>
-              <th>Amount</th>${ro ? "" : '<th class="xcol"></th>'}</tr></thead>
+              <th>Amount</th>${addInv ? '<th title="The inventory item it is taken from: its lots are offered when the addition is logged, its price goes into the costs">From the inventory</th>' : ""}
+              ${ro ? "" : '<th class="xcol"></th>'}</tr></thead>
             <tbody>${p.additions.map((x, i) => `<tr>
               <td>${inp(`additions.${i}.name`, x.name, ' class="nm wide"')}</td>
               <td>${numIn(`additions.${i}.dose`, x.dose, "any")}</td>
@@ -191,6 +208,7 @@
               <td><select data-path="additions.${i}.stage"${dis}>${stageOpts(x.stage)}</select></td>
               <td><input type="checkbox" data-path="additions.${i}.grain"${x.grain ? " checked" : ""}${dis}></td>
               <td class="out" data-out="add.${i}"></td>
+              ${addInv ? `<td>${itemSel(`additions.${i}.item`, ADD_CATS, x.item)}</td>` : ""}
               ${ro ? "" : `<td class="xcol"><button class="x" data-del="additions.${i}" title="Remove">✕</button></td>`}
             </tr>`).join("")}</tbody>
           </table></div>
@@ -200,8 +218,19 @@
               <label>Pitch factor ×${numIn("yeast.factor", p.yeast.factor, "0.5")}</label>
               <label>Cells [per g]${numIn("yeast.cells_per_g", p.yeast.cells_per_g, "any")}</label>
               <label>Added at<select data-path="yeast.stage"${dis}>${stageOpts(p.yeast.stage)}</select></label>
-              <div class="sub">Dry yeast: <b data-out="yeast"></b></div>
+              ${hasItems(YEAST, L.yeast) ? `<label>From the inventory${itemSel("links.yeast", YEAST, L.yeast)}</label>` : ""}
+              <div class="sub">Dry yeast: <b data-out="yeast"></b>${L.yeast ? " · choosing the item copies its cfu/g (the lot's, if given) and pitch factor" : ""}</div>
             </div>
+            <div class="mgroup"><h3>Koji-kin</h3>
+              <label>Koji-kin [g per kg koji rice]${numIn("rice.kin_g_per_kg", p.rice.kin_g_per_kg, "0.01")}</label>
+              ${hasItems(KIN, L.koji_kin) ? `<label>From the inventory${itemSel("links.koji_kin", KIN, L.koji_kin)}</label>` : ""}
+              <div class="sub">Koji-kin: <b data-out="kin"></b> · suggested for each koji rice lot by its dry input.</div>
+            </div>
+            ${hasItems(RICE, L.koji_rice, L.kakemai) ? `<div class="mgroup"><h3>Rice from the inventory</h3>
+              <label>Koji rice${itemSel("links.koji_rice", RICE, L.koji_rice)}</label>
+              <label>Kakemai${itemSel("links.kakemai", RICE, L.kakemai)}</label>
+              <div class="sub">Its lots are offered first for the rice lots of a batch.</div>
+            </div>` : ""}
           </div>
         </section>
 
@@ -316,6 +345,7 @@
           if (el.type === "number") v = v === "" ? 0 : +v;      // an empty field counts as 0
           if (el.type === "checkbox") v = el.checked;
           if (path === "reference") v = v === "" ? null : +v;
+          if (/^links\.|^additions\.\d+\.item$/.test(path)) v = v || null;
           if (/^stages\.\d+\.name$/.test(path)) {               // keep references to the stage
             const old = p.stages[+path.split(".")[1]].name;
             setPath(path, v);
@@ -333,6 +363,15 @@
             setPath(path, v);
           }
           if (path === "process.end_name") root.querySelectorAll("[data-endname]").forEach(x => { x.textContent = endName(p); });
+          if (path === "links.yeast" && v && INV) {          // cfu/g (the lot's first) and pitch factor of the item
+            const it = INV.items.find(x => x.uid === v), lot = it && fefoItem(it);
+            const lt = lot && it.lots.find(l => l.id === lot), d = (it && it.data) || {};
+            const cfu = +((lt && lt.data && lt.data.cfu_g_lot) || d.cfu_g) || 0;
+            if (cfu > 0) p.yeast.cells_per_g = cfu;
+            if (+d.pitch > 0) p.yeast.factor = +d.pitch;
+            changed(); render(); return;
+          }
+          if (/^links\./.test(path) || /\.item$/.test(path)) { changed(); render(); return; }
           if (te && (/^stages\./.test(path) || path === "tome_stage" || path === "schedule.press_after_tome" || path === "process.end_name")) {
             clearTimeout(te._t); te._t = setTimeout(() => te.render(), 400);   // anchor names and days
           }
@@ -380,7 +419,8 @@
       root.querySelector('[data-out="totals"]').innerHTML =
         [["Dry rice", grams(am.rice_g) + " g"], ["Koji rice", grams(am.koji_g) + " g"],
          ["Kakemai", grams(am.kakemai_g) + " g"], ["Water", grams(am.water_ml) + " ml"],
-         ["Dry yeast", grams(am.yeast.dry_g) + " g"], ...(am.grain_g > 0 ? [["Other grain", grams(am.grain_g) + " g"]] : [])]
+         ["Dry yeast", grams(am.yeast.dry_g) + " g"], ...(am.koji_kin_g > 0 ? [["Koji-kin", fx(am.koji_kin_g, 2) + " g"]] : []),
+         ...(am.grain_g > 0 ? [["Other grain", grams(am.grain_g) + " g"]] : [])]
           .map(([l, v]) => `<div class="stat"><div class="lbl">${l}</div><div class="val">${v}</div></div>`).join("");
       am.stages.forEach((s, i) => {
         out(`st.${i}.rice_g`, grams(s.rice_g)); out(`st.${i}.koji_g`, grams(s.koji_g));
@@ -399,6 +439,7 @@
       out("tot.kumimizu", am.rice_g ? fx(100 * am.water_ml / am.rice_g, 1) + " %" : "–");
       am.additions.forEach((x, i) => out(`add.${i}`, x.amount == null ? "–" : `${grams(x.amount)} ${x.unit}`));
       out("yeast", grams(am.yeast.dry_g) + " g");
+      out("kin", am.koji_kin_g ? `${fx(am.koji_kin_g, 2)} g` : "–");
       out("target_be", fx(am.target_baume, 2) + " Bé");
       out("press_day", am.press_day == null ? "–" : fx(am.press_day, 0));
       out("press_mday", am.press_day == null ? "–" : fx(+p.schedule.press_after_tome + 1, 0));   // moromi day 1 = the marked stage
@@ -760,7 +801,7 @@
         <section class="card" data-tab="sake"><p class="hint">${esc(endName(b.plan))}, the steps after it (ori-biki, filtration, hiire, storage, bottling)
           and analyses of the sake follow once the batch is started (▶ Start …).</p></section>
         <div id="bLots" data-tab="rice"></div><div id="bKoji" data-tab="rice"></div>
-        <div id="bSched" data-tab="stages"></div><div id="bCosts" data-tab="costs"></div>`}`;
+        <div id="bSched" data-tab="stages"></div><div id="bStock" data-tab="costs"></div><div id="bCosts" data-tab="costs"></div>`}`;
     const setTab = t => {
       tab = batchTabs[id] = t;
       vb.dataset.tab = t;
@@ -802,7 +843,8 @@
       lc.render();
       let prod = null;
       const cc = costsCard($("bCosts"), b, () => prod, async () => { await refreshCosts(); });
-      refreshCosts = async () => { prod = await api("GET", `/api/batches/${id}/yield`); cc.render(); };
+      const sc = stockCard($("bStock"), b);
+      refreshCosts = async () => { prod = await api("GET", `/api/batches/${id}/yield`); cc.render(); await sc.load(); };
       await Promise.all([kc.load(), scheduleCard($("bSched"), b).load(), refreshCosts()]);
     })().catch(fail);
     if (planned) {
@@ -1492,6 +1534,8 @@
     return `<select${id ? ` id="${id}"` : ""} ${attr}><option value="">— not from the inventory —</option>${groups.map(g =>
       `<optgroup label="${esc(g.it.name)}">${g.lots.map(l => `<option value="${l.id}"${l.id === sel ? " selected" : ""}>${esc(l.code || "no lot code")} · ${invQty(l.stock, g.it.unit)} left${l.best_before ? " · bb " + dmy(l.best_before) : ""}${l.blocked ? " · blocked" : ""}</option>`).join("")}</optgroup>`).join("")}</select>`;
   }
+  const fefoItem = it => { const g = invChoices(x => x.id === it.id ? 1 : 0, null)[0]; return g ? g.lots[0].id : null; };
+  const itemOfUid = uid => uid && INV ? INV.items.find(x => x.uid === uid) || null : null;
   const fefo = (want, name) => { const g = invChoices(want, null, name).find(x => x.it.name.toLowerCase() === (name || "").toLowerCase()); return g ? g.lots[0].id : null; };
   const ADD_CATS = it => !["rice", "water", "pack"].includes(it.category) ? 1 : 0;      // extras: chemicals, microorganisms, own
   const WATER = it => it.category === "water" ? 1 : 0;
@@ -1775,17 +1819,29 @@
       gross.focus({ preventScroll: true });
     }
 
+    // a new lot: the lots of the items the plan links (first-expired first), else those the batch took last;
+    // koji-kin by the plan's dosage per kg koji rice
+    function suggestInv(x) {
+      const L = b.plan.links || {}, open_ = lid => invChoices(() => 1, null).some(g => g.lots.some(l => l.id === lid));
+      const lastOf = (k, kind) => [...getLots()].reverse().find(l => l[k] && (!kind || l.kind === kind));
+      const linked = itemOfUid(x.kind === "koji" ? L.koji_rice : L.kakemai);
+      const prev = lastOf("inv_lot", x.kind) || lastOf("inv_lot");
+      x.inv_lot = (linked && fefoItem(linked)) || (prev && open_(prev.inv_lot) ? prev.inv_lot : null);
+      if (x.kind === "koji") {
+        const kin = itemOfUid(L.koji_kin), kp = lastOf("kin_lot", "koji");
+        x.kin_lot = (kin && fefoItem(kin)) || (kp && open_(kp.kin_lot) ? kp.kin_lot : null);
+        const dose = +b.plan.rice.kin_g_per_kg || 0;
+        if (dose && x.input_g) x.kin_g = +(dose * x.input_g / 1000).toFixed(2);
+      }
+      delete x.suggest;
+    }
+
     function open(lot, keep) {
       if (!INV) { loadInv().then(() => open(lot, keep)); return; }
       const count = k => getLots().filter(l => l.kind === k).length;
       const suggest = k => `${KIND_LBL[k]} ${count(k) + 1}`;
       const x = lot || { kind: "kakemai", name: suggest("kakemai"), input_g: null, weights: {}, ts: Date.now() / 1000, note: "" };
-      if (x.id == null && !lot) {                     // a new lot: the inventory lots the batch took last
-        const last = k => [...getLots()].reverse().find(l => l[k]);
-        const r = last("inv_lot"), k2 = [...getLots()].reverse().find(l => l.kind === "koji" && l.kin_lot);
-        if (r && invChoices(it => it.category === "rice" ? 1 : 0, null).some(g => g.lots.some(l => l.id === r.inv_lot))) x.inv_lot = r.inv_lot;
-        if (k2) { x.kin_lot = k2.kin_lot; x.kin_g = k2.kin_g; }
-      }
+      if (x.id == null && (!lot || lot.suggest)) suggestInv(x);
       form = { lot: x };
       const fb = $("lForm"), isNew = x.id == null;
       const riceG = invChoices(it => it.category === "rice" ? 1 : 0, x.inv_lot);
@@ -1855,8 +1911,15 @@
       fb.querySelectorAll("input, textarea").forEach(el => el.addEventListener("input", () => { setDirty(true); preview(); }));
       fb.querySelectorAll('input[name="lKind"]').forEach(el => el.onchange = () => {
         const name = $("lName").value === suggest(x.kind) || !$("lName").value ? suggest(kind()) : $("lName").value;
-        open({ ...x, ...data(), name, ts: new Date($("lTs").value).getTime() / 1000, note: $("lNote").value }, true);
+        open({ ...x, ...data(), name, ts: new Date($("lTs").value).getTime() / 1000, note: $("lNote").value,
+               suggest: isNew }, true);
       });
+      const dose = +b.plan.rice.kin_g_per_kg || 0;           // koji-kin follows the dry input until typed
+      if ($("lKinG") && dose) {
+        let auto = !$("lKinG").value || Math.abs(+$("lKinG").value - dose * (+$("lInput").value || 0) / 1000) < 0.006;
+        $("lKinG").addEventListener("input", () => { auto = false; });
+        $("lInput").addEventListener("input", () => { if (auto) $("lKinG").value = +(dose * (+$("lInput").value || 0) / 1000).toFixed(2) || ""; });
+      }
       const close = () => { form = null; fb.innerHTML = ""; setDirty(false); };
       $("lCancel").onclick = close;
       $("lSave").onclick = async () => {
@@ -2156,7 +2219,10 @@
         d = { stage: st || a.stage || "", water_ml: planned ? Math.round(planned.water_ml) : null,
               kakemai_lot: kl ? kl.id : null, kakemai_g: kl ? Math.round(remaining(kl)) : planned ? Math.round(planned.kakemai_g) : null,
               koji_lot: jl ? jl.id : null, koji_g: planned ? Math.round(planned.koji_g / (jl ? jl.dry_per_g : 1)) : null,
-              extras: planned ? planned.extras.map(e => ({ ...e, amount: +e.amount.toFixed(2), inv_lot: fefo(ADD_CATS, e.name) })) : [],
+              extras: planned ? planned.extras.map(e => {
+                const it = itemOfUid(e.item);
+                return { ...e, amount: +e.amount.toFixed(2), inv_lot: (it && fefoItem(it)) || fefo(ADD_CATS, e.name) };
+              }) : [],
               note: "" };
         d.water_from = plannedWater(b.plan, d.water_ml);
       }
@@ -2237,7 +2303,7 @@
           extras: [...$("aEx").querySelectorAll(".exrow")].filter(r => r.querySelector("[data-on]").checked).map(r => ({
             name: r.querySelector("[data-nm]").value, amount: r.querySelector("[data-am]").value, unit: r.querySelector("[data-un]").value,
             inv_lot: r.querySelector("[data-lot]") ? r.querySelector("[data-lot]").value || null : null,
-            lot_ref: r.querySelector("[data-ref]").value.trim() })),
+            lot_ref: r.querySelector("[data-ref]").value.trim(), item: r.querySelector("[data-item]").value || null })),
           water_from: readWater($("aWF")),
         },
       });
@@ -2262,8 +2328,9 @@
     }
 
     function exRow(e, i, fromPlan) {
-      const groups = invChoices(ADD_CATS, e.inv_lot, e.name);
-      return `<div class="exrow"><input type="checkbox" data-on${e.on ? " checked" : ""}>
+      const linked = itemOfUid(e.item);
+      const groups = invChoices(it => linked && it.id === linked.id ? 2 : ADD_CATS(it), e.inv_lot, linked ? linked.name : e.name);
+      return `<div class="exrow"><input type="checkbox" data-on${e.on ? " checked" : ""}><input type="hidden" data-item value="${esc(e.item || "")}">
         <input class="txt nm" data-nm value="${esc(e.name)}"${fromPlan ? " readonly" : ""} placeholder="name">
         <input type="number" step="any" data-am value="${e.amount ?? ""}"><input class="txt un" data-un value="${esc(e.unit || "g")}">
         <span class="exlot">${groups.length || e.inv_lot ? lotSelect(null, groups, e.inv_lot, "data-lot") : ""}
@@ -2893,6 +2960,35 @@
     : l.source === "item"
     ? `📦 <a href="#inventory/${l.item_id}">${l.price_from === "lot" ? "lot " + esc(l.lot || "–") : "item price"}</a>`
     : l.source === "blend" ? "water blend" : l.price == null ? "" : c.prices_own ? "batch prices" : "price list"}</span>`;
+
+  // a planned batch: what its plan takes against the inventory stock (inventory_api.py batch_stock)
+  function stockCard(box, b) {
+    const q = (x, u) => x == null ? "–" : `${+Number(x).toFixed(u === "kg" || u === "L" ? 3 : Math.abs(x) < 10 ? 2 : Math.abs(x) < 100 ? 1 : 0)} ${u}`;
+    async function load() {
+      let r;
+      try { r = await api("GET", `/api/batches/${b.id}/stock`); } catch (e) { return; }
+      const rows = r.rows, none = rows.filter(x => !x.item).length;
+      const per = {};                                        // rows on one item share its stock
+      rows.forEach(x => { if (x.item) per[x.item.id] = (per[x.item.id] || 0) + 1; });
+      const short = new Set(rows.filter(x => x.short > 0).map(x => x.item.id)).size;
+      box.innerHTML = `<section class="card">
+        <div class="card-head"><div class="htitle"><h2>Inventory check</h2>
+          <span class="help" data-tip="What a batch of this plan takes against the stock of the inventory (blocked lots do not count). Items: the plan's links (Additions card: From the inventory), else an item of the same name; water by the source its item names. Rows on the same item count together. Nothing is reserved; the shopping list can count what planned batches need (📦 Inventory → Fields &amp; categories).">?</span></div></div>
+        ${rows.length ? `<div class="tablewrap"><table class="list mtable">
+          <thead><tr><th>Ingredient</th><th>Need</th><th>From the inventory</th><th>In stock</th><th></th></tr></thead>
+          <tbody>${rows.map(x => `<tr><td class="nm">${esc(x.what)}</td>
+            <td>${x.item && x.need != null ? q(x.need, x.item.unit) : amountText(x.amount, x.unit)}</td>
+            <td class="nm">${x.item ? `<a href="#inventory/${x.item.id}">${esc(x.item.name)}</a>` : '<span class="dim">–</span>'}</td>
+            <td>${x.item ? q(x.stock, x.item.unit) : ""}</td>
+            <td>${!x.item ? '<span class="dim">not in the inventory</span>' : x.need == null ? '<span class="warnc">unit does not match</span>'
+              : x.short > 0 ? `<span class="bad">short ${q(x.short, x.item.unit)}${per[x.item.id] > 1 ? " (together)" : ""}</span>`
+              : '<span class="ok">✓ enough</span>'}</td></tr>`).join("")}</tbody>
+        </table></div>
+        <p class="hint">${short ? `${short} item${short > 1 ? "s" : ""} short` : "Nothing short"}${none ? ` · ${none} not in the inventory` : ""}.</p>` : '<p class="hint">The plan takes nothing yet.</p>'}
+      </section>`;
+    }
+    return { load };
+  }
 
   // getData(): {yield, costs} (analysis or /yield); reload(): fetch again and re-render
   function costsCard(box, b, getData, reload) {

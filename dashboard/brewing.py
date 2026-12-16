@@ -832,7 +832,7 @@ def batch_item(bid):
                 if row["status"] != "planned":
                     return _err("the plan of a started batch is frozen; log deviations instead", 409)
                 new, old = P.normalize(b["plan"]), P.normalize(json.loads(row["plan"]))
-                new["rice"] = old["rice"]                    # set via /rice
+                new["rice"] = {**old["rice"], "kin_g_per_kg": new["rice"]["kin_g_per_kg"]}   # the rest via /rice
                 # tasks are set via /tasks; follow renamed stages (same position)
                 ren = {o["name"]: n["name"] for o, n in zip(old["stages"], new["stages"]) if o["name"] != n["name"]}
                 new["tasks"] = P.normalize({**new, "tasks": [{**t, "anchor": ren.get(t["anchor"], t["anchor"])}

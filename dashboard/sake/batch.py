@@ -165,7 +165,8 @@ def clean_data(kind: str, data) -> dict:
         for x in data.get("extras") or []:
             if isinstance(x, dict) and _text(x.get("name")) and num(x.get("amount")) is not None:
                 extras.append({"name": _text(x.get("name")), "amount": num(x.get("amount")),
-                               "unit": _text(x.get("unit"), 10) or "g", **INV.lot_link(x)})
+                               "unit": _text(x.get("unit"), 10) or "g", **INV.lot_link(x),
+                               **({"item": P.link(x.get("item"))} if P.link(x.get("item")) else {})})
         out["extras"] = extras
         if INV.water_rows(data.get("water_from")):            # water from inventory lots (not tap water)
             out["water_from"] = INV.water_rows(data.get("water_from"))
@@ -314,10 +315,12 @@ def plan_vs_actual(batch: dict, adds: list[dict]) -> dict:
     rows = []
     for st, sa in zip(plan["stages"], am["stages"]):
         planned = {"kakemai_g": sa["kakemai_g"], "koji_g": sa["koji_g"], "water_ml": sa["water_ml"],
-                   "extras": [{"name": x["name"], "amount": x["amount"], "unit": x["unit"]}
+                   "extras": [{"name": x["name"], "amount": x["amount"], "unit": x["unit"],
+                               **({"item": x["item"]} if x.get("item") else {})}
                               for x in am["additions"] if x["stage"] == st["name"] and x["amount"]]}
         if plan["yeast"]["stage"] == st["name"]:
-            planned["extras"].append({"name": "Dry yeast", "amount": am["yeast"]["dry_g"], "unit": "g"})
+            planned["extras"].append({"name": "Dry yeast", "amount": am["yeast"]["dry_g"], "unit": "g",
+                                      **({"item": plan["links"]["yeast"]} if plan["links"]["yeast"] else {})})
         acts = [a for a in adds if a["stage"] == st["name"]]
         actual = None
         if acts:
@@ -385,6 +388,33 @@ def totals(batch: dict, adds: list[dict], lots_: list[dict]) -> dict:
             "extras": extras, "source": "logged + plan" if logged and planned else "logged" if logged else "plan"}
 
 
+def linked_rice(batch: dict, lots_: list[dict], t: dict) -> list[dict]:
+    """Rice not booked from a lot of a kind the plan links to an inventory
+    item: [{kind, amount (g), item (uid)}], priced at that item."""
+    out = []
+    for kind in ("koji", "kakemai"):
+        uid = batch["plan"]["links"]["koji_rice" if kind == "koji" else "kakemai"]
+        got = [x for x in lots_ if x["kind"] == kind and x["input_g"]]
+        g = sum(x["input_g"] for x in got if not x.get("inv_lot")) if got else t[kind + "_g"]
+        if uid and g > 0:
+            out.append({"kind": kind, "amount": g, "item": uid})
+    return out
+
+
+def koji_kin(batch: dict, lots_: list[dict]) -> dict | None:
+    """The koji-kin of a batch for the costs, not booked from a lot: as logged
+    with the koji lots, else as planned (g per kg koji rice)."""
+    logged = [x for x in lots_ if x["kind"] == "koji" and x.get("kin_g")]
+    if logged:
+        g = sum(x["kin_g"] for x in logged if not x.get("kin_lot"))
+    else:
+        g = batch["amounts"].get("koji_kin_g") or 0.0
+    if not g:
+        return None
+    item = batch["plan"]["links"]["koji_kin"]
+    return {"name": "Koji-kin", "amount": g, "unit": "g", **({"item": item} if item else {})}
+
+
 def batch_prices(batch: dict, prices=None) -> dict:
     """The batch's own price list, else the current one (prices)."""
     own = clean_settings(batch.get("settings"))["prices"]
@@ -417,9 +447,14 @@ def production(batch: dict, events: list[dict], prices=None, lots_=None, adds=No
     prices_ = batch_prices(batch, prices)
     blend = (batch["plan"].get("water") or {}).get("price_l")
     bk = INV.booked_amounts(events)                       # from inventory lots: costed at the lot prices
+    extras = [x for x in t["extras"] if not x.get("inv_lot")]
+    kin = koji_kin(batch, lots_)
+    if kin:
+        extras.append(kin)
+    if inv is not None:
+        inv = {**inv, "rice": linked_rice(batch, lots_, t)}
     costs = C.summary(prices_, max(0.0, t["rice_bought_g"] - bk["rice_g"]), max(0.0, t["water_ml"] - bk["water_ml"]),
-                      [x for x in t["extras"] if not x.get("inv_lot")], max(0.0, dil - bk["dilution_ml"] / 1000),
-                      vol, vol + dil, blend, inv)
+                      extras, max(0.0, dil - bk["dilution_ml"] / 1000), vol, vol + dil, blend, inv)
     costs.update(volume_basis=basis, genshu_l=vol, final_l=vol + dil, dilution_l=dil,
                  rice_lots=t["rice_lots"], amounts_source=t["source"], prices=prices_,
                  prices_own=bool(clean_settings(batch.get("settings"))["prices"]))

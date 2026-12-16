@@ -92,7 +92,9 @@ def summary(prices: dict, rice_g: float, water_ml: float, extras: list[dict],
     added (or to add) after pressing, counted for the diluted sake only;
     water_price: price per L of the planned water blend (water calculator),
     else the price list's water. inv: {items: name -> inventory price
-    (price_index), used: what the batch booked from lots (inventory_api.used)}.
+    (price_index), used: what the batch booked from lots (inventory_api.used),
+    rice: [{amount, item}] rice not from a lot but of an item the plan links
+    (part of rice_g)}.
     """
     from . import inventory as I
     p, inv = prices, inv or {}
@@ -107,27 +109,42 @@ def summary(prices: dict, rice_g: float, water_ml: float, extras: list[dict],
                "unit": u["unit"], "price": u["price"], "price_unit": price_unit(u["unit"]), "key": "lot",
                "source": "lot", "item_id": u["item_id"], "lot": u.get("code") or "", "price_from": u["price_from"],
                "dilution": k[2]} for k, u in used.items()]
+    rice_items = {}
+    for r in inv.get("rice") or []:
+        hit = I.lookup(inv.get("items"), "", "g", r["item"])
+        if hit and not hit.get("convert") and r["amount"] <= rice_g + 1e-6:
+            rice_g -= r["amount"]
+            ln = rice_items.setdefault(hit["id"], {
+                "name": hit["name"], "amount": 0.0, "unit": "g", "price": hit["price"], "price_unit": "kg",
+                "key": "inv", "source": "item", "item_id": hit["id"], "lot": hit.get("lot"), "price_from": hit["source"]})
+            ln["amount"] += r["amount"]
     lines = [{"name": "Rice (dry)", "amount": rice_g, "unit": "g", "price": p["rice_kg"], "price_unit": "kg",
               "key": "rice_kg", "source": "list"},
              {"name": "Water (planned blend)" if blend else "Water", "amount": water_ml, "unit": "ml",
               "price": water_price if blend else p["water_l"], "price_unit": "L",
               "key": "water_blend" if blend else "water_l", "source": "blend" if blend else "list"}]
-    if booked:                                    # all of the rice / water from lots: no line of its own
-        lines = [ln for ln in lines if ln["amount"]]
-    summed = {}
+    if booked or rice_items:                      # all of the rice / water from lots: no line of its own
+        lines = [ln for ln in lines if ln["amount"] > 1e-6]
+    lines[:0] = rice_items.values()
+    summed, linked = {}, {}
     for x in extras:
         if x.get("amount") is None:
             continue
         k = (x["name"], x.get("unit") or "g")
         summed[k] = summed.get(k, 0.0) + x["amount"]
+        if x.get("item"):
+            linked.setdefault(k, x["item"])
     items = {i["name"]: i["price"] for i in p["items"]}
     for (name, unit), amount in summed.items():
-        hit = I.lookup(inv.get("items"), name, unit)
+        hit = I.lookup(inv.get("items"), name, unit, linked.get((name, unit)))
         ln = {"name": name, "amount": amount, "unit": unit, "price": items.get(name),
               "price_unit": price_unit(unit), "key": "item", "source": "list"}
         if hit:
             ln.update(price=hit["price"], source="item", item_id=hit["id"], lot=hit.get("lot"),
                       price_from=hit["source"])
+            if hit.get("convert"):                         # g <-> ml by the item's density
+                ln.update(amount=I.convert(amount, unit, hit["convert"], hit["density"]), unit=hit["convert"],
+                          price_unit=hit["price_unit"])
         lines.append(ln)
     lines += [b for b in booked if not b["dilution"]]
     for f in p["fixed"]:

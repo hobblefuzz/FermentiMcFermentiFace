@@ -140,12 +140,13 @@
       </section>
       ${D.shopping.length ? `<section class="card">
         <div class="card-head"><div class="htitle"><h2>Shopping list</h2>
-          <span class="help" data-tip="Items below their minimum stock: the amount to reach it again, the supplier and price of the last lot (else the item's).">?</span></div>
+          <span class="help" data-tip="Items below their minimum stock: the amount to reach it again, the supplier and price of the last lot (else the item's).${D.plan_need ? " Planned batches: what the plans of all planned batches take (by the plan's links, else by name) comes on top of the minimum." : ""}">?</span></div>
           <div class="headbtns"><button id="ivCopy">Copy as text</button></div></div>
         <div class="tablewrap"><table class="list">
-          <thead><tr><th>Item</th><th>Stock</th><th>Minimum</th><th>To buy</th><th>Supplier</th><th>Cost (about)</th></tr></thead>
+          <thead><tr><th>Item</th><th>Stock</th><th>Minimum</th>${D.plan_need ? "<th>Planned batches</th>" : ""}<th>To buy</th><th>Supplier</th><th>Cost (about)</th></tr></thead>
           <tbody>${D.shopping.map(x => `<tr data-id="${x.item_id}"><td class="nm">${esc(x.name)}</td><td>${qty(x.stock, x.unit)}</td>
-            <td>${qty(x.min_stock, x.unit)}</td><td><b>${qty(x.need, x.unit)}</b></td><td>${pname(x.supplier_id)}</td>
+            <td>${x.min_stock ? qty(x.min_stock, x.unit) : "–"}</td>${D.plan_need ? `<td>${x.planned ? qty(x.planned, x.unit) : "–"}</td>` : ""}
+            <td><b>${qty(x.need, x.unit)}</b></td><td>${pname(x.supplier_id)}</td>
             <td>${money(x.cost)}</td></tr>`).join("")}</tbody></table></div></section>` : ""}`;
 
     const rows = () => {
@@ -458,7 +459,10 @@
             <span class="help" data-tip="The built-in fields are used by the dashboard (polish ratio, cfu/g, pitch factor, pure substance, size, water source). Add your own fields to any category, per item or per lot, and own categories for other goods. Removing a field hides it; values already entered stay in the records.">?</span></div>
             <span class="dirtyhint" hidden>unsaved changes</span></div>
           <div class="mgroups"><div class="mgroup"><h3>Warnings</h3>
-            <label>Best-before soon: days before<input type="number" min="0" max="365" step="1" id="sWarn" value="${S.warn_days}"></label></div></div>
+            <label>Best-before soon: days before<input type="number" min="0" max="365" step="1" id="sWarn" value="${S.warn_days}"></label></div>
+            <div class="mgroup"><h3>Shopping list</h3>
+            <label class="chk"><input type="checkbox" id="sPlanNeed"${S.plan_need ? " checked" : ""}> Count what planned batches need</label>
+            <div class="sub">On top of the minimum stock: the amounts of all planned batches (nothing is reserved).</div></div></div>
           ${D.categories.filter(c => c.builtin).map(c => `<h3 class="subhead">${esc(c.label)} <span class="dim">· stock in ${c.unit}</span></h3>
             <p class="hint">Built in: ${c.fields.filter(f => !f.extra).map(f => `${esc(f.label)}${f.level === "lot" ? " (lot)" : ""}`).join(", ")}${c.perishable ? ", best-before (lot)" : ""}</p>
             ${table(S.extra[c.key] || [], "extra:" + c.key)}`).join("")}
@@ -487,8 +491,9 @@
       vi.querySelectorAll("[data-cdel]").forEach(b => b.onclick = () => { S.own.splice(+b.dataset.cdel, 1); setDirty(true); render(); });
       $("sAddCat").onclick = () => { S.own.push({ label: "New category", unit: "pcs", perishable: true, fields: [] }); setDirty(true); render(); };
       $("sWarn").oninput = () => { S.warn_days = $("sWarn").value; setDirty(true); };
+      $("sPlanNeed").onchange = () => { S.plan_need = $("sPlanNeed").checked; setDirty(true); };
       $("sSave").onclick = async () => {
-        try { S = await api("PUT", "/api/inventory/settings", { extra: S.extra, own: S.own, warn_days: S.warn_days }); setDirty(false); await load(); render(); }
+        try { S = await api("PUT", "/api/inventory/settings", { extra: S.extra, own: S.own, warn_days: S.warn_days, plan_need: S.plan_need }); setDirty(false); await load(); render(); }
         catch (e) { fail(e); }
       };
     };
@@ -556,6 +561,6 @@
     const s = e.detail.sub;
     (s[0] === "partners" ? partnersView() : s[0] === "fields" ? fieldsView() : s[0] === "prices" ? pricesView()
       : s[0] === "new" ? newItem(s[1])
-      : s[0] ? itemView(+s[0]) : listView()).catch(fail);
+      : /^\d+$/.test(s[0] || "") ? itemView(+s[0]) : listView()).catch(fail);
   });
 })();

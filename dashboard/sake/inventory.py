@@ -198,7 +198,8 @@ def clean_config(d) -> dict:
                     "perishable": bool(c.get("perishable", True)),
                     "fields": [x for x in (_clean_field(f, keys) for f in (c.get("fields") or [])[:MAX_EXTRA]) if x]})
     warn = num(d.get("warn_days"), 0, 365)
-    return {"extra": extra, "own": own[:30], "warn_days": int(warn) if warn is not None else WARN_DAYS}
+    return {"extra": extra, "own": own[:30], "warn_days": int(warn) if warn is not None else WARN_DAYS,
+            "plan_need": bool(d.get("plan_need"))}
 
 
 def categories(config: dict) -> list[dict]:
@@ -323,18 +324,22 @@ def item_state(item: dict, lots: list[dict]) -> dict:
             "last_price": last["price"] if last else None, "last_supplier_id": last["supplier_id"] if last else None}
 
 
-def shopping(items: list[dict]) -> list[dict]:
-    """Items below their minimum stock: what to buy to reach it again
-    (items with state), with the last price and supplier."""
+def shopping(items: list[dict], planned: dict | None = None) -> list[dict]:
+    """Items below their minimum stock (plus what planned batches need,
+    planned: item id -> amount, if counted): what to buy (items with state),
+    with the last price and supplier."""
     out = []
+    planned = planned or {}
     for it in items:
         st = it["state"]
-        if it.get("min_stock") and st["stock"] < it["min_stock"]:
-            need = it["min_stock"] - st["stock"]
+        want = (it.get("min_stock") or 0) + planned.get(it["id"], 0)
+        if want and st["stock"] < want - 1e-9:
+            need = want - st["stock"]
             price = st["last_price"] if st["last_price"] is not None else it.get("price")
             out.append({"item_id": it["id"], "name": it["name"], "category": it["category"], "unit": it["unit"],
                         "stock": st["stock"], "min_stock": it["min_stock"], "need": round(need, 6),
                         "supplier_id": st["last_supplier_id"] or it.get("supplier_id"),
+                        "planned": round(planned.get(it["id"], 0), 6),
                         "price": price, "price_unit": price_unit(it["unit"]),
                         "cost": round(need / per(it["unit"]) * price, 2) if price is not None else None})
     return out
@@ -425,6 +430,62 @@ def booked_amounts(events: list[dict]) -> dict:
     return out
 
 
+# ---------------------------------------------------------------- what a plan needs
+def needs(plan: dict, amounts: dict) -> list[dict]:
+    """What a batch of this plan takes: [{what, amount, unit, uid, name}]
+    (uid: the item the plan links; name: matched by name without a link)."""
+    L = plan.get("links") or {}
+    out = [{"what": "Koji rice (dry)", "amount": amounts.get("koji_g") or 0, "unit": "g", "uid": L.get("koji_rice")},
+           {"what": "Kakemai (dry)", "amount": amounts.get("kakemai_g") or 0, "unit": "g", "uid": L.get("kakemai")}]
+    if amounts.get("koji_kin_g"):
+        out.append({"what": "Koji-kin", "amount": amounts["koji_kin_g"], "unit": "g", "uid": L.get("koji_kin")})
+    if (amounts.get("yeast") or {}).get("dry_g"):
+        out.append({"what": "Dry yeast", "amount": amounts["yeast"]["dry_g"], "unit": "g", "uid": L.get("yeast"),
+                    "name": "Dry yeast"})
+    for a in amounts.get("additions") or []:
+        if a.get("amount"):
+            out.append({"what": a["name"], "amount": a["amount"], "unit": a.get("unit") or "g", "uid": a.get("item"),
+                        "name": a["name"]})
+    w = plan.get("water")
+    for s in (w or {}).get("sources") or []:
+        out.append({"what": f"Water: {s['name']}", "amount": s["share"] * (amounts.get("water_ml") or 0), "unit": "ml",
+                    "source_id": s.get("id")})
+    return [x for x in out if x["amount"]]
+
+
+def check(rows: list[dict], items: list[dict]) -> list[dict]:
+    """Need against stock: each row with its item (by link, name or water
+    source), the need in the item's unit, the item's stock and whether all
+    rows on that item together fit. items: with lots and state."""
+    by_uid = {it.get("uid"): it for it in items if it.get("uid")}
+    by_name = {}
+    for it in items:
+        by_name.setdefault(it["name"].strip().lower(), it)
+    by_src = {}
+    for it in items:
+        sid = (it.get("data") or {}).get("source_id")
+        if it["category"] == "water" and sid is not None:
+            by_src.setdefault(int(sid), it)
+    out, total = [], {}
+    for r in rows:
+        it = (by_uid.get(r.get("uid")) if r.get("uid") else None) \
+            or (by_name.get(r["name"].strip().lower()) if r.get("name") else None) \
+            or (by_src.get(r["source_id"]) if r.get("source_id") is not None else None)
+        q = None
+        if it:
+            q = convert(r["amount"], r["unit"], it["unit"], num((it.get("data") or {}).get("density"), 0))
+            if q is not None:
+                total[it["id"]] = total.get(it["id"], 0.0) + q
+        out.append({"what": r["what"], "amount": r["amount"], "unit": r["unit"],
+                    "item": {"id": it["id"], "name": it["name"], "unit": it["unit"]} if it else None,
+                    "need": q, "stock": it["state"]["stock"] if it else None})
+    for r in out:
+        if r["item"] and r["need"] is not None:
+            short = total[r["item"]["id"]] - r["stock"]
+            r["short"] = round(short, 6) if short > 1e-9 else 0.0
+    return out
+
+
 def price_at(item: dict, lots: list[dict], at: float | None) -> dict | None:
     """The price of an item for a batch started at `at` (None: now), per
     price unit, and where it comes from (lot or item)."""
@@ -448,18 +509,31 @@ def price_index(items: list[dict], at: float | None) -> dict:
     for it in items:
         p = price_at(it, it.get("lots") or [], at)
         key = it["name"].strip().lower()
-        if p and key not in out:
-            out[key] = {"id": it["id"], "name": it["name"], "unit": it["unit"], "price_unit": price_unit(it["unit"]),
-                        "category": it.get("category"), "data": it.get("data") or {}, **p}
+        if p:
+            x = {"id": it["id"], "name": it["name"], "unit": it["unit"], "price_unit": price_unit(it["unit"]),
+                 "category": it.get("category"), "data": it.get("data") or {}, **p}
+            out.setdefault(key, x)
+            if it.get("uid"):
+                out["#" + it["uid"]] = x                   # linked by a plan (uid)
     return out
 
 
-def lookup(index: dict | None, name: str, unit: str) -> dict | None:
-    """The inventory price of an addition (name, unit g | ml | ...) if an item
-    of that name is kept in a matching unit (g / kg for g, ml / L for ml)."""
-    hit = (index or {}).get((name or "").strip().lower())
-    if hit and hit["price_unit"] == price_unit(unit):
+def lookup(index: dict | None, name: str, unit: str, uid: str | None = None) -> dict | None:
+    """The inventory price of an addition (name, unit g | ml | ...): the item
+    the plan links (uid), else the item of that name, if kept in a matching
+    unit (g / kg for g, ml / L for ml), or with a density to convert g and
+    ml: then "convert" names the unit (g | ml) the amount is to be taken in."""
+    index = index or {}
+    hit = index.get("#" + uid) if uid else None
+    hit = hit or index.get((name or "").strip().lower())
+    if not hit:
+        return None
+    if hit["price_unit"] == price_unit(unit):
         return hit
+    base = {"kg": "g", "L": "ml"}.get(hit["price_unit"])
+    dens = num((hit.get("data") or {}).get("density"), 0)
+    if base and convert(1, unit, base, dens) is not None:
+        return {**hit, "convert": base, "density": dens}
     return None
 
 

@@ -13,6 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 
 from sake import inventory as I        # noqa: E402
+from sake import plan as P             # noqa: E402
 
 try:
     import flask
@@ -118,6 +119,35 @@ class Logic(unittest.TestCase):
         self.assertEqual(I.booked_amounts(evs), {"rice_g": 500, "water_ml": 900, "dilution_ml": 300})
         self.assertEqual(I.water_rows([{"ml": 5}, {"inv_lot": "2", "ml": "7"}, {"lot_ref": " x ", "ml": 0}]),
                          [{"inv_lot": 2, "ml": 7.0}])
+
+    def test_plan_needs(self):
+        plan = P.normalize({"rice": {"kin_g_per_kg": 1.0}, "links": {"koji_rice": "u-rice", "bogus": "x"},
+                            "additions": [{"name": "Lactic acid 88 %", "dose": 1, "basis": "fixed", "unit": "g",
+                                           "item": "u-acid"}, {"name": "Salt", "dose": 2, "basis": "fixed", "unit": "g"}]})
+        self.assertEqual(plan["links"], {"koji_rice": "u-rice", "kakemai": None, "koji_kin": None, "yeast": None})
+        am = P.compute(plan)
+        self.assertAlmostEqual(am["koji_kin_g"], am["koji_g"] / 1000)
+        rows = I.needs(plan, am)
+        self.assertEqual([r["what"] for r in rows],
+                         ["Koji rice (dry)", "Kakemai (dry)", "Koji-kin", "Dry yeast", "Lactic acid 88 %", "Salt"])
+        st = lambda s: {"stock": s}
+        items = [{"id": 1, "uid": "u-rice", "name": "Yamada", "unit": "kg", "category": "rice", "state": st(1.0)},
+                 {"id": 2, "uid": "u-acid", "name": "Lactic acid 80 %", "unit": "ml", "category": "chem",
+                  "data": {"density": 1.2}, "state": st(100)},
+                 {"id": 3, "uid": "u-salt", "name": "salt", "unit": "g", "category": "chem", "state": st(1)}]
+        out = {r["what"]: r for r in I.check(rows, items)}
+        self.assertEqual(out["Koji rice (dry)"]["item"]["id"], 1)              # by the link
+        self.assertAlmostEqual(out["Koji rice (dry)"]["need"], am["koji_g"] / 1000)
+        self.assertIsNone(out["Kakemai (dry)"]["item"])                       # no link, no name
+        self.assertAlmostEqual(out["Lactic acid 88 %"]["need"], 1 / 1.2)       # by the link, g -> ml
+        self.assertEqual((out["Salt"]["item"]["id"], out["Salt"]["short"]), (3, 1.0))   # by name: 2 g of 1 g
+        self.assertEqual(out["Lactic acid 88 %"]["short"], 0.0)
+        idx = {"lactic acid 80 %": {"id": 2, "price_unit": "L"}, "#u-acid": {"id": 2, "price_unit": "L"}}
+        self.assertIsNone(I.lookup(idx, "Lactic acid 88 %", "ml"))
+        self.assertEqual(I.lookup(idx, "Lactic acid 88 %", "ml", "u-acid")["id"], 2)
+        need = {1: 0.5}
+        shop = I.shopping([{**items[0], "min_stock": 0.8, "state": {**st(1.0), "last_price": 6, "last_supplier_id": None}}], need)
+        self.assertEqual((round(shop[0]["need"], 6), shop[0]["planned"]), (0.3, 0.5))
 
 
 @unittest.skipIf(flask is None, "Flask not installed")
@@ -270,6 +300,50 @@ class Api(unittest.TestCase):
         self.assertEqual((d.get("inv_lot"), d["lot_ref"]), (None, "Yamada 60 · R1"))
         c.delete(f"/api/batches/{bid}")
         self.assertEqual(stock(rice["id"], rl["id"]), 10)
+
+    def test_plan_links(self):
+        c = self.c
+        rice = c.post("/api/inventory/items", json={"category": "rice", "name": "Yamada 60", "unit": "kg"}).get_json()
+        c.post(f"/api/inventory/items/{rice['id']}/lots", json={"code": "R1", "qty": 1, "price": 6})
+        kin = c.post("/api/inventory/items", json={"category": "micro", "name": "Tane-koji", "unit": "g", "price": 2,
+                                                   "data": {"kind": "koji_kin"}}).get_json()
+        acid = c.post("/api/inventory/items", json={"category": "chem", "name": "Lactic acid 80 %", "unit": "ml",
+                                                    "price": 40, "data": {"density": 1.2}}).get_json()
+        c.post(f"/api/inventory/items/{acid['id']}/lots", json={"code": "A1", "qty": 100, "price": 4})
+        b = c.post("/api/batches", json={"name": "261217"}).get_json()
+        plan = b["plan"]
+        plan["rice"]["kin_g_per_kg"] = 1.0
+        plan["links"].update(koji_rice=rice["uid"], kakemai=rice["uid"], koji_kin=kin["uid"])
+        plan["additions"][0]["item"] = acid["uid"]
+        b = c.put(f"/api/batches/{b['id']}", json={"plan": plan}).get_json()
+        self.assertEqual(b["plan"]["links"]["koji_kin"], kin["uid"])
+        r = c.get(f"/api/batches/{b['id']}/stock").get_json()
+        rows = {x["what"]: x for x in r["rows"]}
+        self.assertEqual(rows["Koji rice (dry)"]["item"]["name"], "Yamada 60")
+        self.assertAlmostEqual(rows["Kakemai (dry)"]["short"], b["amounts"]["rice_g"] / 1000 - 1)   # both on one item
+        self.assertEqual(rows["Koji-kin"]["short"], rows["Koji-kin"]["need"])   # no lot yet
+        self.assertEqual(rows["Lactic acid 88 %"]["item"]["name"], "Lactic acid 80 %")
+        self.assertEqual(rows["Lactic acid 88 %"]["short"], 0.0)
+        self.assertIsNone(rows["Dry yeast"]["item"])
+        # costs: the linked item's price for the planned acid and koji-kin
+        ln = {x["name"]: x for x in c.get(f"/api/batches/{b['id']}/yield").get_json()["costs"]["lines"]}
+        self.assertEqual(ln["Lactic acid 88 %"]["source"], "item")
+        self.assertEqual((ln["Lactic acid 88 %"]["unit"], ln["Lactic acid 88 %"]["price_from"]), ("ml", "lot"))
+        self.assertAlmostEqual(ln["Lactic acid 88 %"]["cost"], b["amounts"]["additions"][0]["amount"] / 1.2 / 1000 * 4, 4)
+        self.assertAlmostEqual(ln["Koji-kin"]["amount"], b["amounts"]["koji_g"] / 1000)
+        self.assertAlmostEqual(ln["Yamada 60"]["amount"], b["amounts"]["rice_g"])     # both kinds on the linked item
+        self.assertEqual((ln["Yamada 60"]["price"], ln["Yamada 60"]["price_from"]), (6, "lot"))
+        self.assertNotIn("Rice (dry)", ln)
+        self.assertEqual(ln["Koji-kin"]["source"], "item")
+        # the shopping list counts planned batches only when switched on
+        sh = lambda: {x["name"]: x for x in c.get("/api/inventory").get_json()["shopping"]}
+        self.assertEqual(sh(), {})
+        cfg = c.get("/api/inventory/settings").get_json()
+        c.put("/api/inventory/settings", json={**cfg, "plan_need": True})
+        self.assertAlmostEqual(sh()["Yamada 60"]["need"], b["amounts"]["rice_g"] / 1000 - 1)
+        self.assertIn("Tane-koji", sh())
+        c.post(f"/api/batches/{b['id']}/start")
+        self.assertNotIn("Yamada 60", sh())                                    # started: not planned any more
 
     def test_settings(self):
         c = self.c
