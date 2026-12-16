@@ -140,7 +140,7 @@ def row_out(x) -> dict:
                   "delta_baume_measured": r(x.get("delta_be_measured")) if x.get("dilution_be") is not None else None,
                   "baume_drop_by_water": r(x.get("dilution_be")),
                   "temp_c": r(x.get("temp_mean") if x.get("temp_mean") is not None else d.get("temp_c"), 1),
-                  "acidity_ml": d.get("acidity"), "amino_ml": d.get("amino"), "bmd": r(x.get("bmd"), 1),
+                  "acidity_san_do": d.get("acidity"), "amino_san_do": d.get("amino"), "bmd": r(x.get("bmd"), 1),
                   "molality": r(x.get("molality")), "excluded": x.get("excluded") or None,
                   "note": x.get("note")})
 
@@ -479,8 +479,8 @@ TOOLS = [
          "Log a measurement of a started batch. Brix (refractometer) and the specific gravity: sg directly, or "
          "the three pycnometer weights. Returns the computed Baume, SMV and ABV.",
          {**BATCH, **TIME, "brix": NUM, "sg": NUM, "temp_c": NUM,
-          "acidity": {"type": "number", "description": "Acidity, titration ml"},
-          "amino": {"type": "number", "description": "Amino acidity, titration ml"},
+          "acidity": {"type": "number", "description": "Acidity as san-do (ml of 0.1 N NaOH per 10 ml sample)"},
+          "amino": {"type": "number", "description": "Amino acidity as amino-san-do (formol titration, ml of 0.1 N NaOH per 10 ml)"},
           "flask_empty_g": NUM, "flask_water_g": NUM, "flask_sample_g": NUM, "note": {"type": "string"}},
          write=True, fn=t_add_measurement),
     tool("add_note", "Add a note", "A note in the batch log (observation, smell, foam, ...).",

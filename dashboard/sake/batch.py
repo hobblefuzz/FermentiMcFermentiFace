@@ -42,6 +42,7 @@ from . import koji as K
 from . import plan as P
 from . import pressing as PR
 from . import reference as RF
+from . import calc as CALC
 from . import schedule as S
 from . import tasting as TS
 from . import recipe as R
@@ -55,8 +56,9 @@ EVENT_KINDS_BEFORE_START = ("rice", "task")   # koji is made before day 0
 RICE_KINDS = ("kakemai", "koji")
 RICE_STAGES = {"kakemai": ("soaked", "steamed"), "koji": RICE.STAGES}
 
-# Readings of a measurement, all optional. Acidity and amino acidity are
-# titration values in ml; they are stored and shown, not calculated with.
+# Readings of a measurement, all optional. Acidity and amino acidity as
+# san-do / amino-san-do; titrated, the NaOH used (acid_ml, amino_ml) is kept
+# with the setup and gives the san-do (sake/calc.py acids).
 MEASUREMENT_FIELDS = ("brix", "flask_empty_g", "flask_water_g", "flask_sample_g", "sg",
                       "temp_c", "acidity", "amino")
 
@@ -110,7 +112,7 @@ def clean_data(kind: str, data) -> dict:
         out = {k: v for k, v in out.items() if v is not None}
         if _text(data.get("flask")):
             out["flask"] = _text(data.get("flask"))
-        return out
+        return CALC.acids(data, out)
     if kind == "rice":
         k = data.get("kind") if data.get("kind") in RICE_KINDS else "kakemai"
         weights = data.get("weights") if isinstance(data.get("weights"), dict) else {}

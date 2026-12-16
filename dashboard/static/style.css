@@ -571,3 +571,21 @@ svg.wheel text { fill:var(--dim); font-size:11px; }
 .chip.off.on { background:var(--heat); border-color:var(--heat); color:#1a1204; }
 .tasteform .mgroups { grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); }
 .tasteform .mgroup label.slider { grid-template-columns:7.5rem minmax(100px, 1fr) 2rem; margin-bottom:.15rem; }
+
+/* acids by titration (brewing.js acidFields) */
+.acidpair { display:grid; grid-template-columns:1fr 1fr; gap:.45rem; align-items:end; }
+.mgroup .acidpair label { margin-bottom:.4rem; }
+.mgroup .acidpair input { width:100%; box-sizing:border-box; }
+
+/* calculators (brewing.js calcView) */
+#view-calc .headbtns select { background:#161c22; color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:.3rem .5rem; }
+table.blend input[type=number] { width:84px; }
+table.blend input.nm { width:180px; }
+table.blend .solved { margin-left:.4rem; color:var(--heat); font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; }
+table.blend tr.water td.dim { color:var(--dim); }
+table.blend tfoot td { border-top:1px solid var(--line); padding-top:.45rem; }
+table.blend tfoot tr.target td:first-child, table.blend tfoot tr.mix td:first-child { color:var(--dim); font-size:.8rem; text-transform:uppercase; letter-spacing:.04em; }
+table.blend tfoot tr.mix td { color:#fff; font-weight:600; font-variant-numeric:tabular-nums; border-top:none; }
+#qOut { margin-top:.8rem; }
+table.blend td:nth-child(2) { white-space:nowrap; }
+.acidpair .aplbl { grid-column:1 / -1; font-size:.8rem; color:var(--fg); margin-top:.2rem; }

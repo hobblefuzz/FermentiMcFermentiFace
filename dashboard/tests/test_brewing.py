@@ -367,7 +367,8 @@ class Api(unittest.TestCase):
 
     def test_instruments(self):
         i = self.c.get("/api/brewing/instruments").get_json()
-        self.assertEqual(i, {"brix_offset": 0.0, "abv_offset": 0.0, "flasks": [], "tares": []})
+        self.assertEqual(i, {"brix_offset": 0.0, "abv_offset": 0.0, "flasks": [], "tares": [],
+                             "titration": {"sample_ml": 10.0, "naoh_n": 0.1}})
         i = self.c.put("/api/brewing/instruments", json={
             "abv_offset": "0.4", "flasks": [{"name": "Pyk 10 ml", "empty_g": 16.845, "water_g": "27.15"},
                                             {"name": ""}, {"name": "Pyk 10 ml"}],

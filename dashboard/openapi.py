@@ -51,7 +51,7 @@ S = SUMMARY = {
     # brewing
     "brewing.status": "Schema version of brewing.db, read-only state",
     "brewing.audit": "Change log, newest first (?table=&id=, ?batch=, ?limit=)",
-    "brewing.instruments": {"GET": "Instruments: calibration defaults, pycnometer flasks, tares",
+    "brewing.instruments": {"GET": "Instruments: calibration defaults, pycnometer flasks, tares, titration setup",
                             "PUT": "Change the instruments"},
     "brewing.prices": {"GET": "Price list (copied into each new batch)", "PUT": "Change the price list"},
     "brewing.calc": "Plan -> amounts in g / ml (computes only)",
@@ -84,6 +84,9 @@ S = SUMMARY = {
     "brewing.templates_export": "All templates (?ids=1,2: these) as an exchange file",
     "brewing.template_export": "A template as an exchange file",
     "brewing.import_file": "Import an exchange file: new templates / batches (?dry=1: only report)",
+    "brewing.calc_quick": "Quick analysis of a sample without a batch: SG, Baumé, SMV, ABV, extract, san-do",
+    "brewing.calc_blend": "Blend sake and water; open volumes are solved for the targets (ABV, SMV, acidity, amino, volume)",
+    "brewing.calc_sources": "Pressed or analysed batches for blending: tank volume and the latest sake analysis",
     "brewing.batch_ics": "Open tasks as calendar (iCalendar)",
     "brewing.all_ics": "Open tasks of all running batches as one calendar (iCalendar; ?token= for subscriptions)",
     "brewing.water": "Water: values, sources, profiles, salts, settings",
@@ -147,7 +150,7 @@ def _tag(path: str) -> str:
         return "Batches"
     if first in ("integrations", "notify") or path == "/metrics":
         return "Integrations"
-    if first in ("templates", "references", "sake", "brewing", "import"):
+    if first in ("templates", "references", "sake", "brewing", "import", "calc"):
         return "Recipes"
     if first == "water":
         return "Water"

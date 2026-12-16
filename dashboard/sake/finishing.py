@@ -7,7 +7,8 @@ Logged as batch events:
                     volume_l = in the tank after the step; bottling: what
                     went into bottles (the bottles, else volume_l)
   kind "analysis":  {sample?, brix?, sg? | flask_empty_g + flask_water_g +
-                     flask_sample_g, abv?, smv?, acidity?, amino?, ph?,
+                     flask_sample_g, abv?, smv?, acidity?, amino? (san-do;
+                     titrated: acid_ml / amino_ml + setup, sake/calc.py), ph?,
                      glucose?, temp_c?}  ABV and SMV measured directly, else
                     computed from Brix and SG as for the moromi
 Pressing ("press") and dilution ("dilution") are events of their own
@@ -19,6 +20,7 @@ from __future__ import annotations
 import math
 
 from . import analysis as A
+from . import calc as CALC
 from .numeric import xround
 
 STEPS = {"oribiki": "Ori-biki", "filtration": "Filtration", "hiire": "Hiire", "storage": "Storage",
@@ -82,7 +84,7 @@ def clean_analysis(data) -> dict:
         out["sample"] = d["sample"]
     if _text(d.get("flask")):
         out["flask"] = _text(d.get("flask"))
-    return out
+    return CALC.acids(d, out)
 
 
 def check_analysis(d: dict) -> str | None:

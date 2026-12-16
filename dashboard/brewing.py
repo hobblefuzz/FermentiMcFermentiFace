@@ -59,7 +59,10 @@ Endpoints (JSON):
   POST /api/import                    exchange file -> new templates / batches; ?dry=1 only reports
   GET  /api/schedule.ics       open tasks of all running batches as one calendar
   POST /api/sake/rice                 draft rice lot -> net weights and gains
-  GET/PUT /api/brewing/instruments    calibration defaults, flasks, tares
+  GET/PUT /api/brewing/instruments    calibration defaults, flasks, tares, titration setup
+  POST /api/calc/quick                a sample without a batch: SG, Baumé, SMV, ABV, extract, san-do
+  POST /api/calc/blend                {components, targets}: blend sake and water, open volumes solved
+  GET  /api/calc/sources              pressed / analysed batches: tank volume, latest sake analysis
   GET/PUT /api/brewing/prices         price list for new batches (sake/costs.py)
   GET  /api/brewing/status            schema version, read-only state
   GET  /api/brewing/audit             change log: ?table=&id=, ?batch=, ?limit=
@@ -91,6 +94,7 @@ from contextlib import contextmanager
 from flask import Blueprint, Response, g, has_request_context, jsonify, request
 
 from sake import batch as B
+from sake import calc as CALC
 from sake import costs as C
 from sake import export as X
 from sake import koji as K
@@ -501,7 +505,8 @@ def _clean_instruments(d) -> dict:
         if name and name not in [x["name"] for x in tares]:
             tares.append({"name": name, "g": B.num(t.get("g"))})
     return {"brix_offset": B.offset(d.get("brix_offset")),
-            "abv_offset": B.offset(d.get("abv_offset")), "flasks": flasks, "tares": tares}
+            "abv_offset": B.offset(d.get("abv_offset")), "flasks": flasks, "tares": tares,
+            "titration": CALC.titration(d.get("titration"))}
 
 
 def _instruments(c) -> dict:
@@ -1142,6 +1147,36 @@ def links():
     for l in koji:
         l["t0"], l["t1"], l["ongoing"] = K.resolve(l.pop("link"), runs, now)
     return jsonify({"trackers": trackers, "koji": koji})
+
+
+# ------------------------------------------------------------------ calculators (sake/calc.py)
+@bp.route("/api/calc/quick", methods=["POST"])
+def calc_quick():
+    """A sample without a batch: SG, Baumé, SMV, ABV, extract, san-do."""
+    return jsonify(B._finite(CALC.quick(_body())))
+
+
+@bp.route("/api/calc/blend", methods=["POST"])
+def calc_blend():
+    """Blend sake (and water); amounts left open are solved for the targets."""
+    b = _body()
+    return jsonify(B._finite(CALC.blend(b.get("components"), b.get("targets"))))
+
+
+@bp.route("/api/calc/sources")
+def calc_sources():
+    """Pressed or analysed batches for the blending calculator: the volume in
+    the tank and the last value of each reading of the sake analyses."""
+    out = []
+    with _conn() as c:
+        for r in c.execute(f"SELECT * FROM batches WHERE started IS NOT NULL AND {LIVE} ORDER BY started DESC"):
+            st = B.clean_settings(json.loads(r["settings"] or "{}"))
+            f = B.FN.summary(_events(c, r["id"]), st["brix_offset"], st["abv_offset"])
+            if f["pressed_ts"] is None and not f["analyses"]:
+                continue
+            out.append({"batch_id": r["id"], "name": r["name"], "status": r["status"], "tank_l": f["tank_l"],
+                        "latest": {k: f["latest"][k] for k in CALC.PROPS if k in f["latest"]}})
+    return jsonify(B._finite(out))
 
 
 # ------------------------------------------------------------------ schedule + export

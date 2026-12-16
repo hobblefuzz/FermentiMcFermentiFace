@@ -26,7 +26,7 @@ def _r(v, d):
 
 def measurement_rows(an: dict | None) -> list[list]:
     head = ["Time", "Day [d]", "Moromi day [d]", "Brix [°Bx]", "Flask [g]", "+ Water [g]", "+ Sample [g]",
-            "Acid [ml]", "Amino [ml]", "SG", "Baumé [°Bé]", "SMV", "ABV [%]", "ΔBé fermentation [°Bé/d]", "ΔBé measured [°Bé/d]",
+            "Acidity [san-do]", "Amino [amino-san-do]", "SG", "Baumé [°Bé]", "SMV", "ABV [%]", "ΔBé fermentation [°Bé/d]", "ΔBé measured [°Bé/d]",
             "Dilution by water [°Bé]", "Temp [°C]",
             "Extract [g/100 ml]", "Orig. extract [°P]", "Dissolution [kg/kg]", "Molality [mol/kg]",
             "BMD [°Bé·d]", "Excluded", "Note"]
@@ -211,7 +211,7 @@ def finishing_rows(f: dict, end_name: str = "Pressing") -> list[list]:
                      bottles, d.get("lot") or "", x["note"]])
     rows += [["Bottled [L]", None, _r(f["bottled_l"], 2)], [],
              ["Analysis", "Sample", "ABV [%]", "ABV from", "SMV", "SMV from", "Baumé [°Bé]", "SG", "Brix [°Bx]",
-              "Acidity [ml]", "Amino [ml]", "pH", "Glucose [%]", "Temp [°C]", "Note"]]
+              "Acidity [san-do]", "Amino [amino-san-do]", "pH", "Glucose [%]", "Temp [°C]", "Note"]]
     for r in f["analyses"]:
         rows.append([_dt(r["ts"]), r["sample"] or "", r["abv"], r["abv_source"] or "", r["smv"], r["smv_source"] or "",
                      r["baume"], _r(r["sg"], 4), r["brix"], r["acidity"], r["amino"], r["ph"], r["glucose"],
