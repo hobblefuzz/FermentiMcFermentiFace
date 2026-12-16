@@ -1124,11 +1124,13 @@
         <div id="yieldBox" data-tab="sake"></div>
         <div id="finBox" data-tab="sake"></div>
         <div id="anaBox" data-tab="sake"></div>
+        <div id="tasteBox" data-tab="sake"></div>
         <div id="costBox" data-tab="costs"></div>`;
       ac = additionsCard($("addBox"), b, A, load);
       yieldCard($("yieldBox"), b, A, load);
       finishCard($("finBox"), b, A, load);
       sakeAnalysesCard($("anaBox"), b, A, ins, load);
+      tastingsCard($("tasteBox"), b, A, load);
       costsCard($("costBox"), b, () => A, load);
       scheduleCard($("schedBox"), b, () => ({ ...A.forecast.press, follows: A.forecast.end.follows })).load().catch(fail);
       lotsCard($("lotBox"), b, ins, () => A.lots, load).render();
@@ -2553,6 +2555,147 @@
       if ($("saDel")) $("saDel").onclick = async () => {
         if (!confirm("Delete this analysis?")) return;
         try { await api("DELETE", `/api/batches/${b.id}/events/${ev.id}`); close(); await reload(); } catch (e) { fail(e); }
+      };
+      if (!keep) fb.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    render();
+  }
+
+  // ───────────────────────────────────────── tastings (sake/tasting.py)
+  const TASTE_HELP = "A tasting: the taste profile from 0 to 5 per attribute (half steps; untouched sliders stay empty), "
+    + "aromas from the groups, off-flavours, an overall rating from 0 to 10 and a free note; who tasted, which sample, at what temperature. "
+    + "Taste the same batch several times (after pressing, after hiire, after months of storage) to follow how it develops. "
+    + "The wheel shows the tasting open in the form, else the latest one, and dashed the mean of all tastings.";
+  const SERVE = [[5, "yuki-bie"], [10, "hana-bie"], [15, "suzu-bie"], [20, "room"], [35, "hitohada-kan"], [40, "nuru-kan"], [50, "atsu-kan"]];
+
+  // taste wheel (svg): series [{scores, cls}]
+  function tasteWheel(attrs, series, size = 300) {
+    const C = size / 2, R = size / 2 - 30, n = attrs.length;
+    const at = (i, v) => { const a = -Math.PI / 2 + 2 * Math.PI * i / n; return [C + Math.cos(a) * R * v / 5, C + Math.sin(a) * R * v / 5]; };
+    const poly = f => attrs.map((x, i) => at(i, f(x, i)).map(c => c.toFixed(1)).join(",")).join(" ");
+    const lbl = (x, i) => {
+      const [px, py] = at(i, 5.7), anchor = Math.abs(px - C) < 8 ? "middle" : px > C ? "start" : "end";
+      return `<text x="${px.toFixed(1)}" y="${(py + 4).toFixed(1)}" text-anchor="${anchor}">${esc(x.label)}</text>`;
+    };
+    return `<svg class="wheel" viewBox="-62 0 ${size + 124} ${size}" role="img" aria-label="Taste profile">
+      ${[1, 2, 3, 4, 5].map(r => `<polygon points="${poly(() => r)}" class="ring${r === 5 ? " outer" : ""}"/>`).join("")}
+      ${attrs.map((x, i) => { const [px, py] = at(i, 5); return `<line x1="${C}" y1="${C}" x2="${px.toFixed(1)}" y2="${py.toFixed(1)}" class="spoke"/>`; }).join("")}
+      ${series.filter(sr => sr.scores && Object.keys(sr.scores).length).map(sr =>
+        `<polygon points="${poly(x => sr.scores[x.key] || 0)}" class="${sr.cls}"/>`).join("")}
+      ${attrs.map(lbl).join("")}
+    </svg>`;
+  }
+
+  function tastingsCard(box, b, A, reload) {
+    let form = null;
+    const T = A.tastings, V = T.vocab;
+    const aromaName = Object.fromEntries(V.aromas.flatMap(g => g.items.map(i => [i.key, i.label])));
+    const offName = Object.fromEntries(V.off.map(o => [o.key, o.label.split(":")[0]]));
+    const last = T.rows[T.rows.length - 1];
+    const wheelSeries = draft => [
+      ...(T.rows.length > 1 ? [{ scores: T.mean, cls: "mean" }] : []),
+      { scores: draft ? draft : last && last.data.scores, cls: "cur" }];
+    const tile = (lbl, val, sub) => `<div class="stat"><div class="lbl">${lbl}</div><div class="val">${val}</div><div class="sub">${sub}</div></div>`;
+
+    function render() {
+      const R = T.rows;
+      box.innerHTML = `<section class="card">
+        <div class="card-head"><div class="htitle"><h2>Tastings</h2><span class="help" data-tip="${esc(TASTE_HELP)}">?</span></div>
+          <div class="headbtns"><button id="tsAdd" class="go">+ Tasting</button></div></div>
+        <div id="tsForm"></div>
+        ${R.length ? `<div class="stats">
+            ${tile("Overall", T.rating == null ? "–" : `${fx(T.rating, 1)} / 10`, R.length > 1 ? `mean of ${R.length} tastings` : "one tasting")}
+            ${tile("Last tasting", fmtDate(last.ts), [last.data.taster, last.data.sample && SAMPLE_LBL[last.data.sample]].filter(Boolean).map(esc).join(" · "))}
+            ${T.aromas.length ? tile("Aromas noted", esc(aromaName[T.aromas[0][0]]), T.aromas.slice(0, 5).map(([k, n]) => esc(aromaName[k]) + (n > 1 ? ` ×${n}` : "")).join(", ")) : ""}
+            ${T.off.length ? tile("Off-flavours", `<span class="warnc">${T.off.length}</span>`, T.off.map(([k, n]) => esc(offName[k]) + (n > 1 ? ` ×${n}` : "")).join(", ")) : ""}
+          </div>
+          <div class="tastegrid"><div id="tsWheel">${tasteWheel(V.attrs, wheelSeries())}
+            <div class="legend"><span class="lgi"><i style="--c:var(--heat)"></i>latest</span>${R.length > 1 ? '<span class="lgi dash"><i style="--c:var(--accent)"></i>mean of all</span>' : ""}</div></div>
+          <div class="tablewrap"><table class="list mtable">
+            <thead><tr><th>Time</th><th>Taster</th><th>Sample</th><th>Serving</th><th>Overall</th><th>Aromas</th><th>Off-flavours</th><th>Note</th></tr></thead>
+            <tbody>${R.map(r => { const d = r.data; return `<tr data-ts="${r.id}"><td>${fmtDate(r.ts)}</td><td class="nm">${esc(d.taster || "")}</td>
+              <td>${d.sample ? SAMPLE_LBL[d.sample] : "–"}</td><td>${d.serve_c == null ? "–" : fx(d.serve_c, 0) + " °C"}</td>
+              <td>${fx(d.rating, 1)}</td><td class="nm">${(d.aromas || []).map(k => esc(aromaName[k])).join(", ")}</td>
+              <td class="nm warnc">${(d.off || []).map(k => esc(offName[k])).join(", ")}</td><td class="nm">${esc(r.note)}</td></tr>`; }).join("")}</tbody>
+          </table></div></div>`
+        : '<p class="hint">Taste profile, aromas, off-flavours and a rating, as often as you taste the sake.</p>'}
+      </section>`;
+      $("tsAdd").onclick = () => open({ kind: "tasting", data: last ? { taster: last.data.taster, sample: last.data.sample, serve_c: last.data.serve_c } : {} });
+      box.querySelectorAll("tr[data-ts]").forEach(tr => tr.onclick = () => {
+        const r = T.rows.find(x => x.id === +tr.dataset.ts);
+        open({ id: r.id, ts: r.ts, kind: "tasting", data: r.data, note: r.note });
+      });
+      if (form) open(form.ev, true);
+    }
+
+    function open(ev, keep) {
+      form = { ev };
+      const fb = $("tsForm"), isNew = ev.id == null, d = ev.data || {};
+      const scores = { ...(d.scores || {}) }, aromas = new Set(d.aromas || []), off = new Set(d.off || []);
+      const tasters = [...new Set(T.rows.map(r => r.data.taster).filter(Boolean))];
+      const v = x => x == null ? "" : x;
+      fb.innerHTML = `<div class="mform tasteform">
+        <div class="mgroups">
+          <div class="mgroup"><h3>${isNew ? "New tasting" : "Tasting"}</h3>
+            <label>Date &amp; time<input type="datetime-local" id="tsTs" value="${localInput(ev.ts || Date.now() / 1000)}"></label>
+            <label>Taster<input class="txt" id="tsWho" maxlength="40" list="tsWhoL" value="${esc(v(d.taster))}" placeholder="optional">
+              <datalist id="tsWhoL">${tasters.map(t => `<option value="${esc(t)}">`).join("")}</datalist></label>
+            <label>Sample<select id="tsSample"><option value="">–</option>${Object.entries(SAMPLE_LBL).map(([k, l]) => `<option value="${k}"${k === d.sample ? " selected" : ""}>${l}</option>`).join("")}</select></label>
+            <label>Serving temperature [°C]<input type="number" step="1" id="tsServe" list="tsServeL" value="${v(d.serve_c)}">
+              <datalist id="tsServeL">${SERVE.map(([c, n]) => `<option value="${c}" label="${n}">`).join("")}</datalist></label>
+            <label>Overall [0–10]<input type="number" step="0.5" min="0" max="10" id="tsRating" value="${v(d.rating)}"></label>
+          </div>
+          <div class="mgroup"><h3>Taste profile <button type="button" id="tsClear" class="mini" title="Empty all sliders">clear</button></h3>
+            ${V.attrs.map(a => `<label class="slider" title="0 = ${esc(a.low)}, 5 = ${esc(a.high)}"><span>${esc(a.label)}</span>
+              <input type="range" min="0" max="5" step="0.5" data-sc="${a.key}" value="${scores[a.key] != null ? scores[a.key] : 0}"${scores[a.key] == null ? ' class="unset"' : ""}>
+              <b data-scv="${a.key}">${scores[a.key] == null ? "–" : fx(scores[a.key], 1)}</b></label>`).join("")}
+          </div>
+          <div class="mgroup wheelbox" id="tsLive">${tasteWheel(V.attrs, wheelSeries(scores), 260)}</div>
+        </div>
+        <h3 class="subhead">Aromas</h3>
+        <div class="chipgroups">${V.aromas.map(g => `<div class="chipgroup"><span class="dim">${esc(g.label)}</span>
+          ${g.items.map(i => `<button type="button" class="chip${aromas.has(i.key) ? " on" : ""}" data-ar="${i.key}">${esc(i.label)}</button>`).join("")}</div>`).join("")}</div>
+        <h3 class="subhead">Off-flavours</h3>
+        <div class="chipgroups"><div class="chipgroup">${V.off.map(o => `<button type="button" class="chip off${off.has(o.key) ? " on" : ""}" data-off="${o.key}" title="${esc(o.label)}">${esc(o.label.split(":")[0])}</button>`).join("")}</div></div>
+        <label class="notes">Tasting note<textarea id="tsNote" rows="3">${esc(ev.note || "")}</textarea></label>
+        <div class="btns"><button id="tsSave" class="go">Save</button><button id="tsCancel">Cancel</button>
+          ${isNew ? "" : '<button id="tsDel" class="stop">Delete</button>'}</div></div>`;
+      const live = () => { $("tsLive").innerHTML = tasteWheel(V.attrs, wheelSeries(scores), 260); };
+      fb.querySelectorAll("[data-sc]").forEach(el => el.oninput = () => {
+        scores[el.dataset.sc] = +el.value; el.classList.remove("unset");
+        fb.querySelector(`[data-scv="${el.dataset.sc}"]`).textContent = fx(+el.value, 1);
+        setDirty(true); live();
+      });
+      $("tsClear").onclick = () => {
+        Object.keys(scores).forEach(k => delete scores[k]);
+        fb.querySelectorAll("[data-sc]").forEach(el => { el.value = 0; el.classList.add("unset"); fb.querySelector(`[data-scv="${el.dataset.sc}"]`).textContent = "–"; });
+        live();
+      };
+      fb.querySelectorAll("[data-ar]").forEach(bt => bt.onclick = () => {
+        const k = bt.dataset.ar; aromas.has(k) ? aromas.delete(k) : aromas.add(k); bt.classList.toggle("on"); setDirty(true);
+      });
+      fb.querySelectorAll("[data-off]").forEach(bt => bt.onclick = () => {
+        const k = bt.dataset.off; off.has(k) ? off.delete(k) : off.add(k); bt.classList.toggle("on"); setDirty(true);
+      });
+      fb.querySelectorAll("input:not([type=range]), textarea, select").forEach(el => el.addEventListener("input", () => setDirty(true)));
+      const close = () => { form = null; fb.innerHTML = ""; setDirty(false); render(); };
+      $("tsCancel").onclick = close;
+      $("tsSave").onclick = async () => {
+        const ts = new Date($("tsTs").value).getTime() / 1000;
+        if (isNaN(ts)) { alert("Pick a date and time."); return; }
+        const data = { scores, aromas: [...aromas], off: [...off], rating: $("tsRating").value, taster: $("tsWho").value,
+                       sample: $("tsSample").value, serve_c: $("tsServe").value };
+        const body = { ts, kind: "tasting", data, note: $("tsNote").value };
+        try {
+          if (isNew) await api("POST", `/api/batches/${b.id}/events`, body);
+          else await api("PUT", `/api/batches/${b.id}/events/${ev.id}`, body);
+          form = null; setDirty(false); await reload();
+        } catch (e) { fail(e); }
+      };
+      if ($("tsDel")) $("tsDel").onclick = async () => {
+        if (!confirm("Delete this tasting?")) return;
+        try { await api("DELETE", `/api/batches/${b.id}/events/${ev.id}`); form = null; setDirty(false); await reload(); } catch (e) { fail(e); }
       };
       if (!keep) fb.scrollIntoView({ behavior: "smooth", block: "start" });
     }

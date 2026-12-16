@@ -18,6 +18,7 @@ web server.
                   storage, bottling …) (sake/finishing.py)
          kind "analysis": an analysis of the finished sake, not part of the
                   moromi course (sake/finishing.py)
+         kind "tasting": taste profile, aromas, off-flavours, rating (sake/tasting.py)
 
 Moromi day 1 is the logged addition of the Tomezoe stage, else its planned
 day. Once additions are logged, dissolution uses the water and dry rice
@@ -42,11 +43,13 @@ from . import plan as P
 from . import pressing as PR
 from . import reference as RF
 from . import schedule as S
+from . import tasting as TS
 from . import recipe as R
 from . import rice as RICE
 from .analysis import DAY
 
-EVENT_KINDS = ("measurement", "note", "rice", "addition", "task", "press", "dilution", "step", "analysis")
+EVENT_KINDS = ("measurement", "note", "rice", "addition", "task", "press", "dilution", "step", "analysis",
+               "tasting")
 EVENT_KINDS_BEFORE_START = ("rice", "task")   # koji is made before day 0
 
 RICE_KINDS = ("kakemai", "koji")
@@ -131,6 +134,8 @@ def clean_data(kind: str, data) -> dict:
         return FN.clean_step(data)
     if kind == "analysis":
         return FN.clean_analysis(data)
+    if kind == "tasting":
+        return TS.clean(data)
     if kind in ("press", "dilution"):
         keys = ("volume_l", "abv", "kasu_g") if kind == "press" else ("water_ml", "target_abv", "abv")
         out = {k: max(0.0, num(data.get(k))) for k in keys if num(data.get(k)) is not None}
@@ -176,6 +181,8 @@ def check_event(kind: str, data: dict, note: str) -> str | None:
         return FN.check_step(data)
     if kind == "analysis":
         return FN.check_analysis(data)
+    if kind == "tasting":
+        return TS.check(data, note)
     if kind == "addition" and not (data.get("water_ml") or data.get("kakemai_g")
                                    or data.get("koji_g") or data.get("extras")):
         return "enter at least one amount"
@@ -734,6 +741,7 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
         "notes": [{"id": e.get("id"), "ts": e["ts"], "note": e.get("note") or ""}
                   for e in events if e.get("kind") == "note"],
         "finishing": FN.summary(events, s.brix_offset, s.abv_offset),
+        "tastings": TS.summary(events),
         "forecast": {
             "target_be": target_be,
             "target_abv": plan["targets"]["abv"],

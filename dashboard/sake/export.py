@@ -171,9 +171,30 @@ def sheets(batch: dict, an: dict | None, lots: list[dict], sched: dict, koji: li
         out.append(("Koji runs", kr))
     if an and (an["finishing"]["steps"] or an["finishing"]["analyses"]):
         out.append(("After pressing", finishing_rows(an["finishing"], plan["process"]["end_name"])))
+    if an and an["tastings"]["rows"]:
+        out.append(("Tastings", tasting_rows(an["tastings"])))
     if prod:
         out.append(("Yield & costs", yield_rows(prod, plan["process"]["end_name"])))
     return out
+
+
+def tasting_rows(t: dict) -> list[list]:
+    """Sheet "Tastings": one row per tasting, scores 0–5, aromas and
+    off-flavours by name (sake/tasting.py)."""
+    v = t["vocab"]
+    names = {i["key"]: i["label"] for g in v["aromas"] for i in g["items"]}
+    off = {o["key"]: o["label"].split(":")[0] for o in v["off"]}
+    rows = [["Time", "Taster", "Sample", "Serving [°C]", "Overall [0–10]"] + [a["label"] for a in v["attrs"]]
+            + ["Aromas", "Off-flavours", "Note"]]
+    for r in t["rows"]:
+        d, sc = r["data"], r["data"].get("scores") or {}
+        rows.append([_dt(r["ts"]), d.get("taster") or "", d.get("sample") or "", d.get("serve_c"), d.get("rating")]
+                    + [sc.get(a["key"]) for a in v["attrs"]]
+                    + [", ".join(names[k] for k in d.get("aromas") or []), ", ".join(off[k] for k in d.get("off") or []),
+                       r["note"]])
+    if len(t["rows"]) > 1:
+        rows.append(["Mean", None, None, None, t["rating"]] + [t["mean"].get(a["key"]) for a in v["attrs"]])
+    return rows
 
 
 def finishing_rows(f: dict, end_name: str = "Pressing") -> list[list]:
