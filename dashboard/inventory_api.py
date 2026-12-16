@@ -15,7 +15,12 @@ Every change is in the audit log; deleting hides a record.
   POST /api/inventory/lots/<id>/moves  {kind: correct, qty: ±} · {kind: discard, qty}
                                        · {kind: count, counted}: the difference as a correction
   DELETE /api/inventory/moves/<id>     a correction or discard
+  GET  /api/inventory/prices           the price list with the unit its additions are
+                                       planned in and the item of the same name
   GET/POST /api/partners · GET/PUT/DELETE /api/partners/<id>
+
+price_index(c, at): item prices by name for the costs of a batch and the
+salts of the water calculator (sake/inventory.py price_index).
 """
 
 from __future__ import annotations
@@ -78,6 +83,17 @@ def _load(c, item_id=None):
     return items, moves, cfg
 
 
+def price_index(c, at) -> dict:
+    """name (lower case) -> price of the item for a batch started at `at`."""
+    items = [_row(r, ITEM_COLS) for r in c.execute(f"SELECT * FROM inv_items WHERE {LIVE} ORDER BY id")]
+    by_item = {}
+    for r in c.execute(f"SELECT * FROM inv_lots WHERE {LIVE} ORDER BY received, id"):
+        by_item.setdefault(r["item_id"], []).append(_row(r, LOT_COLS))
+    for it in items:
+        it["lots"] = by_item.get(it["id"], [])
+    return I.price_index(items, at)
+
+
 def _partners(c) -> list[dict]:
     out = []
     for r in c.execute(f"SELECT * FROM partners WHERE {LIVE} ORDER BY name COLLATE NOCASE"):
@@ -118,6 +134,26 @@ def inventory():
         "shopping": I.shopping(items), "partners": partners, "roles": I.ROLES, "contact_fields": I.CONTACT,
         "water_sources": waters,
         "water_salts": [{"key": k, "name": s.addition, "formula": s.formula} for k, s in W.SALTS.items()]}))
+
+
+@bp.route("/api/inventory/prices")
+def inv_prices():
+    """The price list for the Prices page: per addition the unit it is planned
+    in (templates and batches; g if unknown) and the item of the same name."""
+    with BR._conn() as c:
+        prices = BR._prices(c)
+        units = {"Dry yeast": "g"}
+        for t in ("templates", "batches"):
+            for r in c.execute(f"SELECT plan FROM {t} WHERE {LIVE}"):
+                for a in (json.loads(r["plan"] or "{}").get("additions") or []):
+                    if isinstance(a, dict) and a.get("name") and a.get("unit"):
+                        units.setdefault(str(a["name"]), str(a["unit"]))
+        index = price_index(c, None)
+    items = {}
+    for x in prices["items"]:
+        hit = index.get(x["name"].strip().lower())
+        items[x["name"]] = {"id": hit["id"], "name": hit["name"], "unit": hit["unit"]} if hit else None
+    return jsonify(BR.B._finite({"prices": prices, "units": units, "items": items}))
 
 
 @bp.route("/api/inventory/settings", methods=["GET", "PUT"])
@@ -219,7 +255,7 @@ def inv_lot_new(iid):
             return BR._err("enter the quantity received")
         total = I.num(b.get("price_total"), 0)
         if x["price"] is None and total is not None:
-            x["price"] = total / qty
+            x["price"] = total / qty * I.per(row["unit"])
         if not _partner_ok(c, x["supplier_id"]):
             return BR._err("no such partner", 404)
         x["data"] = json.dumps(x["data"])

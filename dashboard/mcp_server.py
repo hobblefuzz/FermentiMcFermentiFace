@@ -283,7 +283,8 @@ def t_batch_costs(a):
                   "basis": c.get("volume_basis"), "genshu_l": r(c.get("genshu_l")),
                   "without_price": c.get("missing"),
                   "lines": [clean({"item": x["name"], "amount": r(x.get("amount"), 1), "unit": x.get("unit"),
-                                   "cost": r(x.get("cost"))}) for x in c.get("lines", [])]})
+                                   "cost": r(x.get("cost")), "price_from": x.get("source")})
+                            for x in c.get("lines", [])]})
 
 
 def t_fermenter_status(a):

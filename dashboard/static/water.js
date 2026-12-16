@@ -266,12 +266,13 @@
     const adds = s => Object.entries(s.fractions).map(([ion, f]) => `${ion} ${fx(f * 1000, 0)}`).join(" · ");
     return `<section class="card">
       <div class="card-head"><div class="htitle"><h2>Salts</h2>
-        <span class="help" data-tip="Tick the salts you have: only those are used by the calculator. Mass fractions refer to the form as sold (hydrates). Prices are the price list's (⚖️ Instruments), matched by name: the same name is used for the additions of a plan.">?</span></div></div>
+        <span class="help" data-tip="Tick the salts you have: only those are used by the calculator. Mass fractions refer to the form as sold (hydrates). Prices: a chemicals item of the inventory linked to the salt (its last lot price, else its default price), else the price list (📦 Inventory → Prices) by name: the same name is used for the additions of a plan.">?</span></div></div>
       <div class="tablewrap"><table class="ptable">
         <thead><tr><th>On hand</th><th>Salt</th><th>Adds per 1 g/L [mg/L]</th><th>Price [${esc(D.currency)}/kg]</th><th>Note</th></tr></thead>
         <tbody>${D.salts.map(s => `<tr><td><input type="checkbox" data-salt="${s.key}"${s.available ? " checked" : ""} style="width:auto"></td>
           <td>${esc(s.name)} <span class="dim">${esc(s.formula)}</span></td><td class="out">${adds(s)}</td>
-          <td><input type="number" step="0.01" min="0" data-sprice="${s.key}" value="${s.price_kg ?? ""}" style="width:80px"></td>
+          <td>${s.item ? `${s.price_kg == null ? "–" : fx(s.price_kg, 2)} <a href="#inventory/${s.item.id}" title="${esc(s.item.name)}">📦</a>`
+            : `<input type="number" step="0.01" min="0" data-sprice="${s.key}" value="${s.price_kg ?? ""}" style="width:80px">`}</td>
           <td class="wnote">${esc(s.note)}</td></tr>`).join("")}</tbody>
       </table></div>
       <div class="btns"><button id="wsPrices">Save prices</button></div>

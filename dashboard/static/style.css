@@ -614,3 +614,5 @@ table.ivtable td:nth-child(3) { white-space:normal; min-width:160px; }
 
 /* Devices switched off (System → Settings, prefs.py) */
 body.nodevices .navgroup[data-group="devices"] { display:none; }
+table.costs .psrc { display:block; font-size:11px; color:var(--dim); }
+table.costs .psrc a { color:inherit; }

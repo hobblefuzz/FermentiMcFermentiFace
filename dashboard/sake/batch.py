@@ -379,10 +379,11 @@ def batch_prices(batch: dict, prices=None) -> dict:
 
 
 def production(batch: dict, events: list[dict], prices=None, lots_=None, adds=None,
-               abv=None, abv_source=None, abv_last=None) -> dict:
+               abv=None, abv_source=None, abv_last=None, inv=None) -> dict:
     """Yield (expected / pressed, dilution) and costs of a batch.
 
     abv: genshu ABV expected at pressing (forecast); abv_last: last measured.
+    inv: inventory prices by name (sake/inventory.py price_index).
     """
     if lots_ is None:
         lots_ = lots(batch, events)
@@ -402,7 +403,7 @@ def production(batch: dict, events: list[dict], prices=None, lots_=None, adds=No
         vol, dil, basis = y["expected"]["volume_l"], y["expected"]["water_l"] or 0.0, "expected"
     prices_ = batch_prices(batch, prices)
     blend = (batch["plan"].get("water") or {}).get("price_l")
-    costs = C.summary(prices_, t["rice_bought_g"], t["water_ml"], t["extras"], dil, vol, vol + dil, blend)
+    costs = C.summary(prices_, t["rice_bought_g"], t["water_ml"], t["extras"], dil, vol, vol + dil, blend, inv)
     costs.update(volume_basis=basis, genshu_l=vol, final_l=vol + dil, dilution_l=dil,
                  rice_lots=t["rice_lots"], amounts_source=t["source"], prices=prices_,
                  prices_own=bool(clean_settings(batch.get("settings"))["prices"]))
@@ -655,13 +656,14 @@ def end_forecast(batch: dict, events: list[dict]) -> float | None:
 
 
 def analyze(batch: dict, events: list[dict], temps=None, now: float | None = None, prices=None,
-            reference: dict | None = None) -> dict:
+            reference: dict | None = None, inv=None) -> dict:
     """Everything the batch view shows: rows, forecast, temperatures, warnings,
     yield and costs.
 
     temps: moromi temperature as [(ts, °C)] from the linked tracker; without
     it, temperatures entered with the measurements are used. prices: the
-    current price list (for a batch without its own). reference: the
+    current price list (for a batch without its own); inv: inventory prices
+    by name (price_index). reference: the
     reference course of the plan (sake/reference.py, with its id).
     """
     plan = batch["plan"]
@@ -734,7 +736,7 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
         "additions": adds,
         "plan_vs_actual": plan_vs_actual(batch, adds),
         "minerals": minerals(batch, adds),
-        **production(batch, events, prices, lots_, adds,
+        **production(batch, events, prices, lots_, adds, inv=inv,
                      abv=end["abv"].value if end["abv"] else None,
                      abv_source="forecast",
                      abv_last=next((r.abv for r in reversed(rows) if not r.excluded and r.abv is not None), None)),

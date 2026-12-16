@@ -9,6 +9,11 @@ A price list (global default for new batches; each batch keeps its own copy):
   fixed      [{name, cost}] per batch: disinfectant, filter paper, ...
 
 Defaults: the spreadsheet "Kostenkalkulation".
+
+Where the price of a line comes from (source): an inventory item of the same
+name (its lot or default price, sake/inventory.py price_index), else the price
+list ("list": the batch's own copy or the current one); the water from the
+planned blend ("blend"); per-batch items from the list.
 """
 
 from __future__ import annotations
@@ -77,21 +82,22 @@ def price_unit(unit: str) -> str:
 
 def summary(prices: dict, rice_g: float, water_ml: float, extras: list[dict],
             dilution_l: float | None = None, genshu_l: float | None = None,
-            final_l: float | None = None, water_price: float | None = None) -> dict:
+            final_l: float | None = None, water_price: float | None = None, inv=None) -> dict:
     """Cost lines, total and price per litre.
 
     extras: [{name, amount, unit}] (summed by name here); dilution_l: water
     added (or to add) after pressing, counted for the diluted sake only;
     water_price: price per L of the planned water blend (water calculator),
-    else the price list's water.
+    else the price list's water. inv: name -> inventory price (price_index).
     """
+    from . import inventory as I
     p = prices
     blend = water_price is not None
     lines = [{"name": "Rice (dry)", "amount": rice_g, "unit": "g", "price": p["rice_kg"], "price_unit": "kg",
-              "key": "rice_kg"},
+              "key": "rice_kg", "source": "list"},
              {"name": "Water (planned blend)" if blend else "Water", "amount": water_ml, "unit": "ml",
               "price": water_price if blend else p["water_l"], "price_unit": "L",
-              "key": "water_blend" if blend else "water_l"}]
+              "key": "water_blend" if blend else "water_l", "source": "blend" if blend else "list"}]
     summed = {}
     for x in extras:
         if x.get("amount") is None:
@@ -100,11 +106,16 @@ def summary(prices: dict, rice_g: float, water_ml: float, extras: list[dict],
         summed[k] = summed.get(k, 0.0) + x["amount"]
     items = {i["name"]: i["price"] for i in p["items"]}
     for (name, unit), amount in summed.items():
-        lines.append({"name": name, "amount": amount, "unit": unit, "price": items.get(name),
-                      "price_unit": price_unit(unit), "key": "item"})
+        hit = I.lookup(inv, name, unit)
+        ln = {"name": name, "amount": amount, "unit": unit, "price": items.get(name),
+              "price_unit": price_unit(unit), "key": "item", "source": "list"}
+        if hit:
+            ln.update(price=hit["price"], source="item", item_id=hit["id"], lot=hit.get("lot"),
+                      price_from=hit["source"])
+        lines.append(ln)
     for f in p["fixed"]:
         lines.append({"name": f["name"], "amount": None, "unit": "", "price": f["cost"], "price_unit": "batch",
-                      "key": "fixed"})
+                      "key": "fixed", "source": "list"})
     for ln in lines:
         if ln["price"] is None:
             ln["cost"] = None

@@ -1,8 +1,9 @@
 "use strict";
 // Inventory (sake/inventory.py, inventory_api.py): items, lots, movements, partners, categories.
-// Views: #inventory, #inventory/new[/<category>], #inventory/<item id>, #inventory/partners, #inventory/fields.
+// Views: #inventory, #inventory/new[/<category>], #inventory/<item id>, #inventory/partners, #inventory/fields,
+// #inventory/prices (the price list, sake/costs.py). Prices are per kg for items kept in g, per L for ml.
 (() => {
-  const { $, esc, fx, api, fail, fmtDate, setDirty } = window.brewingKit;
+  const { $, esc, fx, api, fail, fmtDate, setDirty, pricesEditor, flash } = window.brewingKit;
   const vi = $("view-inventory");
   let D = null;                                                     // GET /api/inventory
   const load = async () => (D = await api("GET", "/api/inventory"));
@@ -12,7 +13,8 @@
     + "each delivery is a lot with its lot code, supplier, best-before and price. The stock of a lot is the sum of its movements: "
     + "receipt, corrections after a count, discards (later also what batches use). Nothing is overwritten: every change is in the "
     + "change log. A blocked lot (e.g. a recall) does not count as stock. Warnings: best-before passed or within the days set "
-    + "under Fields & categories, and items below their minimum stock (the shopping list).";
+    + "under Fields & categories, and items below their minimum stock (the shopping list). Prices are per kg for items kept in g "
+    + "and per L for items kept in ml; the costs of a batch take the price of an item of the same name (Prices).";
   const DEC = { g: 1, kg: 3, ml: 0, L: 2, pcs: 0 };
   const STATUS = { ok: ["", "in stock"], soon: ["warnc", "best-before soon"], expired: ["bad", "expired"],
                    blocked: ["bad", "blocked"], empty: ["dim", "used up"] };
@@ -31,6 +33,8 @@
   const pname = id => { const p = D.partners.find(x => x.id === id); return p ? esc(p.name) : "–"; };
   const qty = (x, u) => x == null ? "–" : `${+Number(x).toFixed(DEC[u] ?? 2)} ${u}`;
   const money = x => x == null ? "–" : `${fx(x, 2)} ${esc(D.currency)}`;
+  const pu = u => ({ g: "kg", ml: "L" })[u] || u;                 // price unit (sake/costs.py price_unit)
+  const PER = u => u === "g" || u === "ml" ? 1000 : 1;
   const dstr = s => s ? s.split("-").reverse().join(".") : "–";
   const pad = n => String(n).padStart(2, "0");
   const dayOf = ts => { const d = new Date(ts * 1000); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
@@ -112,7 +116,7 @@
     vi.innerHTML = `
       <section class="card">
         <div class="card-head"><div class="htitle"><h2>Inventory</h2><span class="help" data-tip="${esc(HELP)}">?</span></div>
-          <div class="headbtns"><button data-go="#inventory/partners">Partners</button>
+          <div class="headbtns"><button data-go="#inventory/prices">Prices</button><button data-go="#inventory/partners">Partners</button>
             <button data-go="#inventory/fields">Fields &amp; categories</button>
             <button class="go" data-go="#inventory/new${filter.cat ? "/" + filter.cat : ""}">+ Item</button></div></div>
         ${items.length ? `<div class="stats">
@@ -184,7 +188,7 @@
             <label>Name<input class="txt" id="iName" maxlength="80" value="${esc(v(it.name))}"></label>
             <label>Stock kept in<select id="iUnit">${D.units.map(u => `<option${u === (it.unit || c.unit) ? " selected" : ""}>${u}</option>`).join("")}</select></label>
             <label>Minimum stock<input type="number" step="any" min="0" id="iMin" value="${v(it.min_stock)}" placeholder="none"></label>
-            <label>Default price [${esc(D.currency)} per unit]<input type="number" step="any" min="0" id="iPrice" value="${v(it.price)}"></label>
+            <label><span id="iPriceL">Default price [${esc(D.currency)} per ${pu(it.unit || c.unit)}]</span><input type="number" step="any" min="0" id="iPrice" value="${v(it.price)}"></label>
           </div>
           <div class="mgroup"><h3>Partners</h3>
             <label>Manufacturer${partnerSelect("iMfr", it.manufacturer_id, "manufacturer")}</label>
@@ -206,6 +210,7 @@
         render(); setDirty(true);
       };
       wirePartner("iMfr"); wirePartner("iSup");
+      $("iUnit").onchange = () => { $("iPriceL").textContent = `Default price [${D.currency} per ${pu($("iUnit").value)}]`; };
       box.querySelectorAll("input, select, textarea").forEach(el => el.addEventListener("input", () => setDirty(true)));
       $("iCancel").onclick = () => { setDirty(false); onDone(null); };
       $("iSave").onclick = async () => {
@@ -242,7 +247,7 @@
     function render() {
       const st = it.state, lots = [...it.lots].reverse();
       const info = [["Category", esc(c.label)], ["Manufacturer", pname(it.manufacturer_id)], ["Usual supplier", pname(it.supplier_id)],
-                    ["Minimum stock", it.min_stock ? qty(it.min_stock, u) : "–"], ["Default price", it.price != null ? `${money(it.price)} / ${u}` : "–"],
+                    ["Minimum stock", it.min_stock ? qty(it.min_stock, u) : "–"], ["Default price", it.price != null ? `${money(it.price)} / ${pu(u)}` : "–"],
                     ...details(c, "item", it.data).map(([f, t]) => [esc(f.label), esc(t)])];
       vi.innerHTML = `
         <section class="card" id="ivHead">
@@ -255,7 +260,7 @@
             ${tile("Stock", qty(st.stock, u), st.lots_open ? `${st.lots_open} lot${st.lots_open > 1 ? "s" : ""}` : "nothing in stock")}
             ${tile("Value", st.lots_open ? money(st.value) : "–", st.value_complete ? "at lot prices" : "some lots without a price")}
             ${c.perishable ? tile("Next best-before", dstr(st.next_best_before), "") : ""}
-            ${tile("Last price", st.last_price != null ? `${money(st.last_price)}` : "–", `per ${u}`)}
+            ${tile("Last price", st.last_price != null ? `${money(st.last_price)}` : "–", `per ${pu(u)}`)}
           </div>
         </section>
         <section class="card">
@@ -264,7 +269,7 @@
             <div class="headbtns"><button id="ivRec" class="go">+ Receipt</button></div></div>
           <div id="ivLotForm"></div>
           <div class="tablewrap"><table class="list">
-            <thead><tr><th>Lot</th><th>Supplier</th><th>Received</th>${c.perishable ? "<th>Best-before</th>" : ""}<th>Price / ${u}</th>
+            <thead><tr><th>Lot</th><th>Supplier</th><th>Received</th>${c.perishable ? "<th>Best-before</th>" : ""}<th>Price / ${pu(u)}</th>
               <th>Received qty</th><th>Stock</th><th>Status</th>${c.fields.filter(f => f.level === "lot").map(f => `<th>${fieldLabel(f)}</th>`).join("")}</tr></thead>
             <tbody>${lots.map(l => `<tr data-lot="${l.id}"${l.status === "empty" ? ' class="ivempty"' : ""}>
               <td class="nm"><b>${esc(l.code || "–")}</b></td><td class="nm">${pname(l.supplier_id)}</td><td>${dstr(dayOf(l.received))}</td>
@@ -317,7 +322,7 @@
           </div>
           <div class="mgroup"><h3>Quantity &amp; price</h3>
             <label>Quantity received [${u}]<input type="number" step="any" min="0" id="lQty" value="${isNew ? "" : v(l.received_qty)}"></label>
-            <label>Price [${esc(D.currency)} per ${u}]<input type="number" step="any" min="0" id="lPrice" value="${l.price != null ? +l.price.toFixed(4) : ""}"></label>
+            <label>Price [${esc(D.currency)} per ${pu(u)}]<input type="number" step="any" min="0" id="lPrice" value="${l.price != null ? +l.price.toFixed(4) : ""}"></label>
             <label>or total price [${esc(D.currency)}]<input type="number" step="any" min="0" id="lTotal"></label>
           </div>
           ${lotFields.length ? `<div class="mgroup" id="lFields"><h3>${esc(c.label)}</h3>${fieldsHtml(c, "lot", l.data)}</div>` : ""}
@@ -333,7 +338,7 @@
           ${isNew ? "" : `<button id="lBlock">${l.blocked ? "Unblock" : "Block"}</button><button id="lDel" class="stop">Delete</button>`}</div></div>`;
       wirePartner("lSup");
       box.querySelectorAll("input, select, textarea").forEach(el => el.addEventListener("input", () => setDirty(true)));
-      $("lTotal").oninput = () => { const t = num($("lTotal").value), q = num($("lQty").value); if (t != null && q) $("lPrice").value = +(t / q).toFixed(4); };
+      $("lTotal").oninput = () => { const t = num($("lTotal").value), q = num($("lQty").value); if (t != null && q) $("lPrice").value = +(t / q * PER(u)).toFixed(4); };
       $("lPrice").addEventListener("input", () => { $("lTotal").value = ""; });
       const close = () => { lotOpen = null; setDirty(false); render(); };
       $("lCancel").onclick = close;
@@ -489,10 +494,67 @@
     render();
   }
 
+  // ───────── prices (the price list; an item of the same name takes precedence)
+  async function pricesView() {
+    let P;
+    try { [P] = await Promise.all([api("GET", "/api/inventory/prices"), load()]); }
+    catch (e) { fail(e); return; }
+    const prices = P.prices;
+    const HELPP = "Where the costs of a batch take a price from: an inventory item of the same name, kept in a matching unit "
+      + "(g / kg for additions in g, ml / L for ml): the last lot received up to the start of the batch, else the item's default "
+      + "price. Else this price list. Each batch keeps its own copy of the list, made when it is created; its costs card can change "
+      + "the copy or take this list again. Rice and water: from here (the water of a planned blend from the water sources), "
+      + "until rice and water are booked from the inventory.";
+    const guess = name => /\byeast\b/i.test(name) && !/nutrient/i.test(name) ? "micro" : "chem";
+    const render = () => {
+      const free = prices.items.filter(x => x.name && !P.items[x.name]);
+      const linked = prices.items.filter(x => x.name && P.items[x.name]);
+      vi.innerHTML = `<section class="card">
+          <div class="card-head"><div class="htitle">${back}<h2>Prices</h2><span class="help" data-tip="${esc(HELPP)}">?</span></div>
+            <span class="dirtyhint" hidden>unsaved changes</span></div>
+          <div id="ppEd"></div>
+          <div class="btns"><button id="ppSave" class="go">Save prices</button></div>
+          ${linked.length ? `<p class="hint">Taken from the inventory instead (an item of the same name):
+            ${linked.map(x => `<a href="#inventory/${P.items[x.name].id}">${esc(x.name)}</a>`).join(", ")}.</p>` : ""}
+        </section>
+        ${free.length ? `<section class="card">
+          <div class="card-head"><div class="htitle"><h2>Items from the price list</h2>
+            <span class="help" data-tip="Creates an inventory item (without stock) for each ticked addition of the price list, with its price as the default price. Its costs then come from the inventory: the default price until lots with a price are received.">?</span></div></div>
+          <div class="tablewrap"><table class="ptable"><thead><tr><th></th><th>Addition</th><th>Category</th><th>Stock kept in</th><th>Default price</th></tr></thead>
+            <tbody>${free.map((x, i) => {
+              const u = (P.units[x.name] || "g") === "ml" ? "ml" : "g";
+              return `<tr><td><input type="checkbox" data-mk="${i}" checked style="width:auto"></td><td class="nm">${esc(x.name)}</td>
+                <td><select data-mkcat="${i}">${D.categories.filter(c => c.key !== "water").map(c => `<option value="${c.key}"${c.key === guess(x.name) ? " selected" : ""}>${esc(c.label)}</option>`).join("")}</select></td>
+                <td><select data-mkunit="${i}">${D.units.map(x2 => `<option${x2 === u ? " selected" : ""}>${x2}</option>`).join("")}</select></td>
+                <td>${x.price == null ? "–" : `${money(x.price)} / ${pu(u)}`}</td></tr>`; }).join("")}</tbody></table></div>
+          <div class="btns"><button id="ppMake">Create the ticked items</button></div>
+        </section>` : ""}`;
+      pricesEditor($("ppEd"), prices, () => setDirty(true), Object.keys(P.units));
+      $("ppSave").onclick = async () => {
+        try { P = await api("PUT", "/api/brewing/prices", prices).then(() => api("GET", "/api/inventory/prices")); }
+        catch (e) { fail(e); return; }
+        Object.assign(prices, P.prices); P.prices = prices; setDirty(false); render(); flash($("ppSave"));
+      };
+      if ($("ppMake")) $("ppMake").onclick = async () => {
+        const rows = free.map((x, i) => ({ x, on: vi.querySelector(`[data-mk="${i}"]`).checked,
+          category: vi.querySelector(`[data-mkcat="${i}"]`).value, unit: vi.querySelector(`[data-mkunit="${i}"]`).value })).filter(r => r.on);
+        if (!rows.length) return;
+        for (const r of rows) {                        // list price per kg / L = item price per kg / L
+          try { await api("POST", "/api/inventory/items", { category: r.category, name: r.x.name, unit: r.unit, price: r.x.price }); }
+          catch (e) { fail(e); break; }
+        }
+        try { P = await api("GET", "/api/inventory/prices"); Object.assign(prices, P.prices); P.prices = prices; } catch (e) { fail(e); }
+        await load(); render();
+      };
+    };
+    render();
+  }
+
   document.addEventListener("viewshown", e => {
     if (e.detail.view !== "inventory") return;
     const s = e.detail.sub;
-    (s[0] === "partners" ? partnersView() : s[0] === "fields" ? fieldsView() : s[0] === "new" ? newItem(s[1])
+    (s[0] === "partners" ? partnersView() : s[0] === "fields" ? fieldsView() : s[0] === "prices" ? pricesView()
+      : s[0] === "new" ? newItem(s[1])
       : s[0] ? itemView(+s[0]) : listView()).catch(fail);
   });
 })();

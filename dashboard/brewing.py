@@ -567,6 +567,11 @@ def _prices(c) -> dict:
     return C.clean(json.loads(row["value"]) if row else None)
 
 
+def _inv(c, batch) -> dict:
+    """Inventory prices by item name for a batch (as of its start)."""
+    return inventory_api.price_index(c, batch.get("started"))
+
+
 @bp.route("/api/brewing/prices", methods=["GET", "PUT"])
 def prices():
     with _conn() as c:
@@ -1024,7 +1029,9 @@ def analysis(bid):
         if err:
             return err
         evs, prices, ref, snap = _events(c, bid), _prices(c), _ref_for(c, batch["plan"]), _snapshots(c, bid)
-    return jsonify(B.analyze(batch, evs, _tracker_temps(batch, snap), now=time.time(), prices=prices, reference=ref))
+        inv = _inv(c, batch)
+    return jsonify(B.analyze(batch, evs, _tracker_temps(batch, snap), now=time.time(), prices=prices, reference=ref,
+                             inv=inv))
 
 
 @bp.route("/api/batches/<int:bid>/yield")
@@ -1034,11 +1041,12 @@ def batch_yield(bid):
         if not row:
             return _err("no such batch", 404)
         batch, evs, prices = _batch(row), _events(c, bid), _prices(c)
-        ref, snap = _ref_for(c, batch["plan"]), _snapshots(c, bid)
+        ref, snap, inv = _ref_for(c, batch["plan"]), _snapshots(c, bid), _inv(c, batch)
     if batch["started"]:                 # with the forecast's ABV
-        an = B.analyze(batch, evs, _tracker_temps(batch, snap), now=time.time(), prices=prices, reference=ref)
+        an = B.analyze(batch, evs, _tracker_temps(batch, snap), now=time.time(), prices=prices, reference=ref,
+                       inv=inv)
         return jsonify({"yield": an["yield"], "costs": an["costs"]})
-    return jsonify(B._finite(B.production(batch, evs, prices)))
+    return jsonify(B._finite(B.production(batch, evs, prices, inv=inv)))
 
 
 @bp.route("/api/batches/<int:bid>/preview", methods=["POST"])
@@ -1248,9 +1256,10 @@ def _export_parts(bid):
             return None
         batch, evs, prices, snap = _batch(row), _events(c, bid), _prices(c), _snapshots(c, bid)
         koji, ref = _koji(c, batch, evs, snap)["lots"], _ref_for(c, batch["plan"])
-    an = (B.analyze(batch, evs, _tracker_temps(batch, snap), now=time.time(), prices=prices, reference=ref)
+        inv = _inv(c, batch)
+    an = (B.analyze(batch, evs, _tracker_temps(batch, snap), now=time.time(), prices=prices, reference=ref, inv=inv)
           if batch["started"] else None)
-    prod = an if an else B._finite(B.production(batch, evs, prices))
+    prod = an if an else B._finite(B.production(batch, evs, prices, inv=inv))
     return batch, an, B.lots(batch, evs), B.schedule(batch, evs), koji, prod
 
 
@@ -1673,10 +1682,24 @@ def _water_settings(c) -> dict:
             "profile": prof if isinstance(prof, (int, str)) and not isinstance(prof, bool) else "okuda2022"}
 
 
+def _salt_items(c) -> dict:
+    """salt key -> the inventory item linked to it (chemicals: "Salt of the
+    water calculator"), kept in g or kg, with its price."""
+    out = {}
+    for x in inventory_api.price_index(c, None).values():
+        k = x["data"].get("water_salt")
+        if k in W.SALTS and x["price_unit"] == "kg" and k not in out:
+            out[k] = {"id": x["id"], "name": x["name"], "price": x["price"]}
+    return out
+
+
 def _salt_prices(c) -> dict:
-    """salt key -> price per kg from the price list (matched by the addition name)."""
+    """salt key -> price per kg: the inventory item linked to the salt (its
+    last lot price, else its default price), else the price list (by the
+    addition name)."""
     items = {i["name"]: i["price"] for i in _prices(c)["items"]}
-    return {k: items.get(s.addition) for k, s in W.SALTS.items()}
+    inv = _salt_items(c)
+    return {k: inv[k]["price"] if k in inv else items.get(s.addition) for k, s in W.SALTS.items()}
 
 
 def _wsource(row) -> dict:
@@ -1698,14 +1721,14 @@ def _builtin_profiles() -> list[dict]:
 def water():
     """Everything the water page needs: values, sources, profiles, salts, settings."""
     with _conn() as c:
-        st, prices = _water_settings(c), _salt_prices(c)
+        st, prices, inv = _water_settings(c), _salt_prices(c), _salt_items(c)
         sources = [_wsource(r) for r in c.execute(
             f"SELECT * FROM water_sources WHERE {LIVE} ORDER BY name COLLATE NOCASE")]
         profiles = _builtin_profiles() + [_wprofile(r) for r in c.execute(
             f"SELECT * FROM water_profiles WHERE {LIVE} ORDER BY name COLLATE NOCASE")]
         currency = _prices(c)["currency"]
     salts = [{"key": k, "name": s.name, "formula": s.formula, "addition": s.addition, "note": s.note,
-              "fractions": s.fractions, "max_g_l": s.max_g_l, "price_kg": prices[k],
+              "fractions": s.fractions, "max_g_l": s.max_g_l, "price_kg": prices[k], "item": inv.get(k),
               "available": k in st["salts"]} for k, s in W.SALTS.items()]
     return jsonify({"params": [{"key": k, "label": lbl, "unit": u} for k, lbl, u in W.PARAMS],
                     "sources": sources, "profiles": profiles, "salts": salts, "settings": st,

@@ -2781,6 +2781,11 @@
     render();
   }
 
+  // where a cost line's price comes from (sake/costs.py source)
+  const priceSrc = (l, c) => `<span class="psrc">${l.source === "item"
+    ? `📦 <a href="#inventory/${l.item_id}">${l.price_from === "lot" ? "lot " + esc(l.lot || "–") : "item price"}</a>`
+    : l.source === "blend" ? "water blend" : l.price == null ? "" : c.prices_own ? "batch prices" : "price list"}</span>`;
+
   // getData(): {yield, costs} (analysis or /yield); reload(): fetch again and re-render
   function costsCard(box, b, getData, reload) {
     let edit = null;                                   // working copy of the batch's prices
@@ -2795,7 +2800,7 @@
       const rice = c.rice_lots.length ? `rice: dry input of the ${c.rice_lots.join(" and ")} lots` : "";
       box.innerHTML = `<section class="card">
         <div class="card-head"><div class="htitle"><h2>Costs</h2>
-          <span class="help" data-tip="Ingredients × prices, plus the per-batch items. Per litre: the genshu, and the sake diluted to the bottling ABV (its water counted too) — expected until pressing is logged. Each batch keeps its own prices, copied from the price list under Instruments when the batch is created.">?</span></div></div>
+          <span class="help" data-tip="Ingredients × prices, plus the per-batch items. Per litre: the genshu, and the sake diluted to the bottling ABV (its water counted too) — expected until pressing is logged. Prices: an inventory item of the same name (its last lot received up to the start of the batch, else its default price), else the price list — each batch keeps its own copy of it, made when the batch is created (📦 Inventory → Prices).">?</span></div></div>
         <div class="stats">
           ${tile("Total", money(c.total), c.missing.length ? `<span class="warnc">${c.missing.length} without a price</span>` : `${c.lines.length} items`)}
           ${tile("Per litre genshu", money(c.per_l_genshu), `${LTR(c.genshu_l)} ${basis}`)}
@@ -2804,13 +2809,13 @@
         <div class="tablewrap"><table class="list mtable costs">
           <thead><tr><th>Item</th><th>Amount</th><th>Price</th><th>Cost [${cur}]</th><th>Share [%]</th></tr></thead>
           <tbody>${c.lines.map(l => `<tr><td class="nm">${esc(l.name)}</td><td>${amountText(l.amount, l.unit)}</td>
-            <td>${l.price == null ? '<span class="warnc">no price</span>' : `${fx(l.price, 2)} ${cur}/${esc(l.price_unit)}`}</td>
+            <td>${l.price == null ? '<span class="warnc">no price</span>' : `${fx(l.price, 2)} ${cur}/${esc(l.price_unit)}`}${priceSrc(l, c)}</td>
             <td>${fx(l.cost, 2)}</td><td>${fx(l.share_pct, 0)}</td></tr>`).join("")}
             ${c.dilution_l ? `<tr class="dimrow"><td class="nm">Water for the dilution</td><td>${amountText(c.dilution_l * 1000, "ml")}</td>
               <td></td><td>${fx(c.dilution_cost, 2)}</td><td></td></tr>` : ""}</tbody>
           <tfoot><tr><th class="nm">Total</th><th></th><th></th><th>${fx(c.total, 2)}</th><th></th></tr></tfoot>
         </table></div>
-        <p class="hint">Amounts ${src}${rice ? "; " + rice : ""}. Prices: ${c.prices_own ? "this batch's own" : "the current price list"}.
+        <p class="hint">Amounts ${src}${rice ? "; " + rice : ""}. Prices: ${c.lines.some(l => l.source === "item") ? "📦 inventory items of the same name, else " : ""}${c.prices_own ? "this batch's own" : "the current price list"}.
           The water for the dilution only counts for the price per litre at ${fx(bott, 1)} %.</p>
         <details class="bset" id="cpDet"${edit ? " open" : ""}><summary>Prices of this batch</summary>
           <div id="cpEd"></div>
@@ -2843,10 +2848,7 @@
   // ───────────────────────────────────────── instruments
   async function instrumentsView() {
     const vi = $("view-instruments");
-    const [ins, prices, tpls] = await Promise.all([api("GET", "/api/brewing/instruments"), api("GET", "/api/brewing/prices"),
-      templatesCache.length ? templatesCache : loadTemplates()]);
-    const full = await Promise.all(tpls.map(t => api("GET", "/api/templates/" + t.id).catch(() => null)));
-    const addNames = [...new Set(full.filter(Boolean).flatMap(t => t.plan.additions.map(a => a.name)).concat(["Dry yeast"]))];
+    const ins = await api("GET", "/api/brewing/instruments");
     const render = () => {
       vi.innerHTML = `
         <section class="card">
@@ -2886,18 +2888,7 @@
               || '<tr><td colspan="3" class="hint">No tares yet: cloth, bowl, baskets, steamer insert, …</td></tr>'}</tbody>
           </table></div>
           <div class="btns"><button id="iTAdd">+ Tare</button><button id="iSave" class="go">Save</button></div>
-        </section>
-        <section class="card">
-          <div class="card-head"><div class="htitle"><h2>Prices</h2>
-            <span class="help" data-tip="Copied into each new batch, where the costs card can change its copy or take this list again. Additions are matched by name: the additions of the plan and the dry yeast.">?</span></div></div>
-          <div id="iPrices"></div>
-          <div class="btns"><button id="iPSave" class="go">Save prices</button></div>
         </section>`;
-      pricesEditor($("iPrices"), prices, () => setDirty(true), addNames);
-      $("iPSave").onclick = async () => {
-        try { Object.assign(prices, await api("PUT", "/api/brewing/prices", prices)); setDirty(false); render(); flash($("iPSave")); }
-        catch (e) { fail(e); }
-      };
       vi.querySelectorAll("[data-k]").forEach(el => el.oninput = () => { ins[el.dataset.k] = el.value; setDirty(true); });
       vi.querySelectorAll("[data-tt]").forEach(el => el.oninput = () => { ins.titration[el.dataset.tt] = el.value; setDirty(true); });
       vi.querySelectorAll("[data-f]").forEach(el => el.oninput = () => {
@@ -3381,7 +3372,7 @@
   }
 
   // helpers shared with water.js (loaded after this file)
-  window.brewingKit = { $, esc, fx, api, fail, fmtDate, setDirty };
+  window.brewingKit = { $, esc, fx, api, fail, fmtDate, setDirty, pricesEditor, flash };
 
   // ───────────────────────────────────────── routing
   document.addEventListener("viewshown", e => {

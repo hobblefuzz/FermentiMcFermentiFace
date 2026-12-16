@@ -72,6 +72,32 @@ class Logic(unittest.TestCase):
         self.assertEqual(I.shopping([it])[0]["cost"], 18.0)
 
 
+    def test_prices(self):
+        from sake import costs as C
+        it = {"id": 1, "name": "Lactic acid 88 %", "unit": "g", "price": 30.0, "category": "chem", "data": {}}
+        lots = [{"id": 1, "received": 100, "price": 40.0, "code": "A"}, {"id": 2, "received": 300, "price": None, "code": "B"},
+                {"id": 3, "received": 500, "price": 50.0, "code": "C"}]
+        self.assertEqual(I.price_at(it, lots, 400)["lot"], "A")            # last priced lot up to the start
+        self.assertEqual(I.price_at(it, lots, None)["lot"], "C")
+        self.assertEqual(I.price_at(it, lots, 50)["source"], "item")       # none before: the default price
+        self.assertEqual(I.price_at({**it, "price": None}, lots, 50)["lot"], "A")
+        self.assertIsNone(I.price_at({**it, "price": None}, [], None))
+        it["lots"] = lots
+        idx = I.price_index([it], 400)
+        self.assertEqual(I.lookup(idx, " lactic ACID 88 % ", "g")["price"], 40.0)
+        self.assertIsNone(I.lookup(idx, "Lactic acid 88 %", "ml"))        # unit does not match
+        st = I.item_state({"unit": "g"}, [{"id": 1, "received": 1, "supplier_id": None, "blocked": 0, "stock": 500,
+                                           "price": 40.0, "status": "ok"}])
+        self.assertEqual(st["value"], 20.0)                                 # 500 g at 40 per kg
+        cost = C.summary(C.clean(None), 1000, 2000, [{"name": "Lactic acid 88 %", "amount": 10, "unit": "g"},
+                                                     {"name": "Yeast nutrient", "amount": 2, "unit": "g"}], inv=idx)
+        ln = {x["name"]: x for x in cost["lines"]}
+        self.assertEqual((ln["Lactic acid 88 %"]["source"], ln["Lactic acid 88 %"]["price_from"],
+                          ln["Lactic acid 88 %"]["cost"]), ("item", "lot", 0.4))
+        self.assertEqual((ln["Yeast nutrient"]["source"], ln["Rice (dry)"]["source"], ln["Water"]["source"]),
+                         ("list", "list", "list"))
+
+
 @unittest.skipIf(flask is None, "Flask not installed")
 class Api(unittest.TestCase):
     def setUp(self):
@@ -149,6 +175,28 @@ class Api(unittest.TestCase):
         self.assertIn(("inv_lots", "delete"), acts)
         self.assertIn(("inv_items", "delete"), acts)
         self.assertEqual(sum(1 for t, a in acts if t == "inv_moves" and a == "insert"), 3)
+
+    def test_prices_from_the_inventory(self):
+        c = self.c
+        b = c.post("/api/batches", json={"name": "261216"}).get_json()
+        lines = lambda: {x["name"]: x for x in c.get(f"/api/batches/{b['id']}/yield").get_json()["costs"]["lines"]}
+        self.assertEqual(lines()["Lactic acid 88 %"]["source"], "list")
+        P = c.get("/api/inventory/prices").get_json()
+        self.assertEqual((P["units"]["Lactic acid 88 %"], P["units"]["Dry yeast"], P["items"]["Lactic acid 88 %"]),
+                         ("g", "g", None))
+        it = c.post("/api/inventory/items", json={"category": "chem", "name": "Lactic acid 88 %", "unit": "g",
+                                                  "price": 20.0}).get_json()
+        ln = lines()["Lactic acid 88 %"]
+        self.assertEqual((ln["source"], ln["price_from"], ln["price"], ln["item_id"]), ("item", "item", 20.0, it["id"]))
+        lot = c.post(f"/api/inventory/items/{it['id']}/lots", json={"qty": 500, "price_total": 15}).get_json()["lots"][0]
+        self.assertAlmostEqual(lot["price"], 30.0)                          # 15 for 500 g: 30 per kg
+        ln = lines()["Lactic acid 88 %"]                                     # not started: the last lot
+        self.assertEqual((ln["price_from"], ln["price"]), ("lot", 30.0))
+        self.assertEqual(c.get("/api/inventory/prices").get_json()["items"]["Lactic acid 88 %"]["id"], it["id"])
+        epsom = c.post("/api/inventory/items", json={"category": "chem", "name": "Bitter salt", "unit": "kg",
+                                                     "price": 9.5, "data": {"water_salt": "epsom"}}).get_json()
+        salt = next(s for s in c.get("/api/water").get_json()["salts"] if s["key"] == "epsom")
+        self.assertEqual((salt["price_kg"], salt["item"]["id"]), (9.5, epsom["id"]))
 
     def test_settings(self):
         c = self.c

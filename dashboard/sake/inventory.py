@@ -1,11 +1,11 @@
 """Inventory: items, lots and movements.
 
   item      what is bought (later also made): category, name, the unit its
-            stock is kept in, minimum stock, default price per unit, the
+            stock is kept in, minimum stock, default price, the
             manufacturer and the usual supplier (partners), the item fields
             of its category
   lot       one delivery of an item: lot code, supplier, received,
-            best-before, price per unit, the lot fields of its category;
+            best-before, price, the lot fields of its category;
             blocked = not to be used (e.g. a recall). origin 'purchase' now;
             'production' (with the batch and event it came from) is kept
             free for made goods such as koji or bottled sake.
@@ -19,6 +19,11 @@ carry the fields the dashboard computes with (polish ratio, cfu/g, pitch
 factor, pure substance, bottle size, water source); each category can get
 extra fields and own categories can be added (settings: meta 'inventory').
 Field values are stored as JSON (data), so new fields need no migration.
+
+Prices are per price unit: per kg for an item kept in g, per L for one in
+ml, else per unit of stock (as the price list, sake/costs.py). The price of
+an item for a batch (price_index): the last lot with a price received up to
+the batch's start, else the item's default price, else its first lot after.
 """
 
 from __future__ import annotations
@@ -28,6 +33,7 @@ import re
 import time
 import uuid
 
+from . import costs as C
 from . import water as W
 
 UNITS = ("g", "kg", "ml", "L", "pcs")
@@ -280,11 +286,21 @@ def lot_state(lot: dict, moves: list[dict], today: str, warn_days: int) -> dict:
             "days_left": days, "status": status}
 
 
+def per(unit: str) -> float:
+    """Units of stock per price unit: g per kg, ml per L, else 1."""
+    return C._per(unit)
+
+
+def price_unit(unit: str) -> str:
+    return C.price_unit(unit)
+
+
 def item_state(item: dict, lots: list[dict]) -> dict:
     """Stock, value and warnings of an item over its lots (each with lot_state)."""
     usable = [l for l in lots if not l["blocked"]]
     stock = round(sum(l["stock"] for l in usable), 6)
-    value = sum(l["stock"] * l["price"] for l in usable if l["price"] is not None and l["stock"] > 0)
+    pu = per(item.get("unit"))
+    value = sum(l["stock"] / pu * l["price"] for l in usable if l["price"] is not None and l["stock"] > 0)
     priced = all(l["price"] is not None for l in usable if l["stock"] > 0)
     open_ = [l for l in usable if l["stock"] > 1e-9]
     bbs = sorted(l["best_before"] for l in open_ if l.get("best_before"))
@@ -315,8 +331,47 @@ def shopping(items: list[dict]) -> list[dict]:
             out.append({"item_id": it["id"], "name": it["name"], "category": it["category"], "unit": it["unit"],
                         "stock": st["stock"], "min_stock": it["min_stock"], "need": round(need, 6),
                         "supplier_id": st["last_supplier_id"] or it.get("supplier_id"),
-                        "price": price, "cost": round(need * price, 2) if price is not None else None})
+                        "price": price, "price_unit": price_unit(it["unit"]),
+                        "cost": round(need / per(it["unit"]) * price, 2) if price is not None else None})
     return out
+
+
+def price_at(item: dict, lots: list[dict], at: float | None) -> dict | None:
+    """The price of an item for a batch started at `at` (None: now), per
+    price unit, and where it comes from (lot or item)."""
+    priced = sorted((l for l in lots if l.get("price") is not None), key=lambda l: (l["received"], l["id"]))
+    before = [l for l in priced if at is None or l["received"] <= at]
+    if before:
+        l = before[-1]
+        return {"price": l["price"], "source": "lot", "lot": l.get("code") or "", "received": l["received"]}
+    if item.get("price") is not None:
+        return {"price": item["price"], "source": "item"}
+    if priced:
+        l = priced[0]
+        return {"price": l["price"], "source": "lot", "lot": l.get("code") or "", "received": l["received"]}
+    return None
+
+
+def price_index(items: list[dict], at: float | None) -> dict:
+    """name (lower case) -> the item's price for a batch started at `at`:
+    {id, name, unit, price_unit, price, source, lot?}; items with lots."""
+    out = {}
+    for it in items:
+        p = price_at(it, it.get("lots") or [], at)
+        key = it["name"].strip().lower()
+        if p and key not in out:
+            out[key] = {"id": it["id"], "name": it["name"], "unit": it["unit"], "price_unit": price_unit(it["unit"]),
+                        "category": it.get("category"), "data": it.get("data") or {}, **p}
+    return out
+
+
+def lookup(index: dict | None, name: str, unit: str) -> dict | None:
+    """The inventory price of an addition (name, unit g | ml | ...) if an item
+    of that name is kept in a matching unit (g / kg for g, ml / L for ml)."""
+    hit = (index or {}).get((name or "").strip().lower())
+    if hit and hit["price_unit"] == price_unit(unit):
+        return hit
+    return None
 
 
 def warnings(items: list[dict]) -> list[dict]:
