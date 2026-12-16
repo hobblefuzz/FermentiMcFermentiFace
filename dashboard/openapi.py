@@ -67,7 +67,7 @@ S = SUMMARY = {
     "brewing.batch_item": {"GET": "A batch: plan, amounts, settings", "PUT": "Change name, settings, plan (planned)",
                            "DELETE": "Delete a batch"},
     "brewing.batch_action": "start {ts} | finish | reopen | template {name}",
-    "brewing.events": {"GET": "Events of a batch (measurements, notes, additions, rice lots, tasks, pressing)",
+    "brewing.events": {"GET": "Events of a batch (measurements, notes, additions, rice lots, tasks, pressing, dilution, steps after pressing, sake analyses)",
                        "POST": "Log an event {kind, ts, data, note}"},
     "brewing.event_item": {"PUT": "Change an event", "DELETE": "Delete an event"},
     "brewing.analysis": "Evaluated measurements, forecast, reference, temperatures, plan vs. actual, warnings",

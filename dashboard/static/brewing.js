@@ -681,7 +681,7 @@
   // The batch page is split into tabs; every card carries data-tab and CSS
   // shows the cards of the active tab (#view-batches[data-tab]). The tab is
   // part of the address: #batches/<id>/<tab>.
-  const BTABS = [["rice", "Rice & Koji"], ["stages", "Stages"], ["moromi", "Moromi"], ["costs", "Costs"]];
+  const BTABS = [["rice", "Rice & Koji"], ["stages", "Stages"], ["moromi", "Moromi"], ["sake", "Sake"], ["costs", "Costs"]];
   const batchTabs = {};                               // batch id → last tab shown
   async function batchDetail(id, want) {
     let b;
@@ -702,7 +702,8 @@
     }
     if (b.finished) meta += ` · finished ${fmtDate(b.finished)}`;
     const tabOk = t => BTABS.some(x => x[0] === t);
-    let tab = tabOk(want) ? want : tabOk(batchTabs[id]) ? batchTabs[id] : planned ? "stages" : "moromi";
+    let tab = tabOk(want) ? want : tabOk(batchTabs[id]) ? batchTabs[id]
+      : planned ? "stages" : b.status === "finished" ? "sake" : "moromi";
     vb.innerHTML = `
       <section class="card">
         <div class="card-head">
@@ -756,6 +757,8 @@
       : `<div id="bEditor"></div>
         <section class="card" data-tab="moromi"><p class="hint">Measurements, course, forecast, analysis and ${esc(endName(b.plan).toLowerCase())}
           follow once the batch is started (▶ Start …).</p></section>
+        <section class="card" data-tab="sake"><p class="hint">${esc(endName(b.plan))}, the steps after it (ori-biki, filtration, hiire, storage, bottling)
+          and analyses of the sake follow once the batch is started (▶ Start …).</p></section>
         <div id="bLots" data-tab="rice"></div><div id="bKoji" data-tab="rice"></div>
         <div id="bSched" data-tab="stages"></div><div id="bCosts" data-tab="costs"></div>`}`;
     const setTab = t => {
@@ -1118,10 +1121,14 @@
             `<div><div class="ctitle">${t}</div><div class="chart-wrap"><canvas id="${id}"></canvas><div class="tip" id="${id}T" hidden></div></div></div>`).join("")}
           </div>${A.reference ? `<p class="hint">Dotted: the reference course "${esc(A.reference.name)}"; BMD with ±1 / ±2 SD.
             Dissolution and molality of the reference are computed from its Baumé and ABV, with this batch's rice and water.</p>` : ""}</section>` : ""}
-        <div id="yieldBox" data-tab="moromi"></div>
+        <div id="yieldBox" data-tab="sake"></div>
+        <div id="finBox" data-tab="sake"></div>
+        <div id="anaBox" data-tab="sake"></div>
         <div id="costBox" data-tab="costs"></div>`;
       ac = additionsCard($("addBox"), b, A, load);
       yieldCard($("yieldBox"), b, A, load);
+      finishCard($("finBox"), b, A, load);
+      sakeAnalysesCard($("anaBox"), b, A, ins, load);
       costsCard($("costBox"), b, () => A, load);
       scheduleCard($("schedBox"), b, () => ({ ...A.forecast.press, follows: A.forecast.end.follows })).load().catch(fail);
       lotsCard($("lotBox"), b, ins, () => A.lots, load).render();
@@ -2274,6 +2281,277 @@
       };
       if ($("yDel")) $("yDel").onclick = async () => {
         if (!confirm(`Delete this ${press ? endLow : "dilution"}?`)) return;
+        try { await api("DELETE", `/api/batches/${b.id}/events/${ev.id}`); close(); await reload(); } catch (e) { fail(e); }
+      };
+      if (!keep) fb.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    render();
+  }
+
+  // ───────────────────────────────────────── after pressing (sake/finishing.py)
+  const STEP_LBL = { oribiki: "Ori-biki", filtration: "Filtration", hiire: "Hiire", storage: "Storage",
+                     bottling: "Bottling", other: "Other step" };
+  const STEP_HINT = { oribiki: "racking the clear sake off the sediment (ori)", filtration: "e.g. charcoal (sumi) or paper",
+                      hiire: "pasteurisation", storage: "maturing until bottling", bottling: "into bottles", other: "" };
+  const METHODS = { filtration: ["charcoal (sumi)", "paper", "cloth", "membrane"],
+                    hiire: ["in the bottle", "heat exchanger", "pot / water bath"],
+                    oribiki: ["siphon", "tap above the sediment"], storage: [], bottling: [], other: [] };
+  const SAMPLE_LBL = { genshu: "Genshu", diluted: "Diluted", stored: "Stored", bottled: "Bottled" };
+  const FIN_HELP = "What happens to the sake after the pressing, in time order: ori-biki (racking off the sediment), "
+    + "filtration, hiire (pasteurisation: temperature and how long it is held), storage, bottling. With each step you can enter "
+    + "the volume left in the tank afterwards; the table shows it along the way, with the pressing and the dilution "
+    + "(entered above). Bottling takes the bottles (size × count) and an optional lot code; what is bottled leaves the tank.";
+  const ANA_HELP = "Analyses of the finished sake (genshu, diluted, stored or bottled), apart from the moromi measurements: "
+    + "they do not enter the course or the forecast. ABV and SMV (nihonshu-do) as measured; without them they are computed "
+    + "from Brix and SG as for the moromi (with this batch's calibration). Acidity (san-do) and amino acidity (amino-san-do) "
+    + "in ml of 0.1 N NaOH per 10 ml. The map places each analysis by SMV (left sweeter, right drier) and acidity "
+    + "(higher = richer, lower = lighter); the cross marks SMV 0 and acidity 1.4 as an orientation only.";
+
+  const bottlesText = bs => (bs || []).map(x => `${x.count} × ${x.size_ml >= 1000 ? fx(x.size_ml / 1000, 2) + " L" : fx(x.size_ml, 0) + " ml"}`).join(", ");
+
+  function stepDetails(d) {
+    const t = [];
+    if (d.step === "bottling") { if (d.bottles) t.push(bottlesText(d.bottles)); if (d.lot) t.push(`lot ${esc(d.lot)}`); }
+    if (d.temp_c != null) t.push(`${fx(d.temp_c, 1)} °C`);
+    if (d.hold_min != null) t.push(`${fx(d.hold_min, d.hold_min < 10 && d.hold_min % 1 ? 1 : 0)} min held`);
+    if (d.method) t.push(esc(d.method));
+    if (d.vessel) t.push(esc(d.vessel));
+    return t.join(" · ");
+  }
+
+  function finishCard(box, b, A, reload) {
+    let form = null;
+    const F = A.finishing, endN = endName(b.plan);
+    const tile = (lbl, val, sub) => `<div class="stat"><div class="lbl">${lbl}</div><div class="val">${val}</div><div class="sub">${sub}</div></div>`;
+
+    function tiles() {
+      if (!F.steps.length) return "";
+      const last = [...F.steps].reverse().find(x => x.kind === "step");
+      const t = [tile("In the tank", LTR(F.tank_l), F.tank_l == null ? `enter the ${esc(endN.toLowerCase())} first` : "after the last entry")];
+      if (F.bottled_l > 0) t.push(tile("Bottled", LTR(F.bottled_l), bottlesText(F.bottles)));
+      if (last) t.push(tile("Last step", esc(last.label), `${fmtDate(last.ts)}${stepDetails(last.data) ? " · " + stepDetails(last.data) : ""}`));
+      return `<div class="stats">${t.join("")}</div>`;
+    }
+
+    function table() {
+      if (!F.steps.length) return `<p class="hint">After the ${esc(endN.toLowerCase())}: ori-biki, filtration, hiire, storage and bottling, each with the volume left.</p>`;
+      return `<div class="tablewrap"><table class="list mtable ytable">
+        <thead><tr><th>Time</th><th>Step</th><th>Details</th><th>In the tank [L]</th><th>Change [L]</th><th>Note</th></tr></thead>
+        <tbody>${F.steps.map(x => {
+          const d = x.data, lbl = x.kind === "press" ? esc(endN) : x.kind === "dilution" ? "Dilution" : esc(x.label);
+          const det = x.kind === "press" ? `${LTR(d.volume_l)} pressed` : x.kind === "dilution" ? `${fx(d.water_ml, 0)} ml water` : stepDetails(d);
+          const ch = x.change_l == null || Math.abs(x.change_l) < 0.005 ? "" : signed(x.change_l, 2);
+          return `<tr${x.kind === "step" ? ` data-st="${x.id}"` : ' class="dimrow" title="Entered in the card above"'}>
+            <td>${fmtDate(x.ts)}</td><td class="nm">${lbl}</td><td class="nm">${det}</td>
+            <td>${x.tank_l == null ? "–" : fx(x.tank_l, 2)}</td><td>${ch}</td><td class="nm">${esc(x.note)}</td></tr>`; }).join("")}</tbody></table></div>`;
+    }
+
+    function render() {
+      box.innerHTML = `<section class="card">
+        <div class="card-head"><div class="htitle"><h2>After the ${esc(endN.toLowerCase())}</h2><span class="help" data-tip="${esc(FIN_HELP)}">?</span></div>
+          <div class="headbtns"><button id="fsAdd">+ Step</button></div></div>
+        <div id="fsForm"></div>
+        ${tiles()}
+        ${table()}
+      </section>`;
+      $("fsAdd").onclick = () => open({ kind: "step", data: { step: F.steps.some(x => x.data.step === "oribiki") ? "hiire" : "oribiki" } });
+      box.querySelectorAll("tr[data-st]").forEach(tr => tr.onclick = () => {
+        const x = F.steps.find(s => s.id === +tr.dataset.st);
+        open({ id: x.id, ts: x.ts, kind: "step", data: x.data, note: x.note });
+      });
+      if (form) open(form.ev, true);
+    }
+
+    function open(ev, keep) {
+      form = { ev };
+      const fb = $("fsForm"), isNew = ev.id == null, d0 = ev.data || {};
+      const v = x => x == null ? "" : x;
+      let bottles = (d0.bottles || []).map(x => ({ ...x }));
+      if (!bottles.length) bottles = [{ size_ml: 720, count: null }];
+      const fields = st => {
+        const m = METHODS[st] || [];
+        return `
+          ${st === "other" ? `<label>Name<input class="txt" id="fsName" maxlength="60" value="${esc(v(d0.name))}" placeholder="e.g. Fining"></label>` : ""}
+          ${st === "bottling" ? `<div class="bottles">${bottles.map((x, i) => `<div class="tdline">
+              <label>Bottle [ml]<input type="number" step="1" data-bs="${i}" list="fsSizes" value="${v(x.size_ml)}"></label>
+              <label>Count<input type="number" step="1" min="0" data-bc="${i}" value="${v(x.count)}"></label></div>`).join("")}
+              <datalist id="fsSizes"><option value="180"><option value="300"><option value="500"><option value="720"><option value="1800"></datalist>
+              <button id="fsMore" type="button">+ Bottle size</button></div>
+            <label>Lot code<input class="txt" id="fsLot" maxlength="60" value="${esc(v(d0.lot))}" placeholder="optional"></label>
+            <label>Or the volume bottled [L]<input type="number" step="0.01" id="fsVol" value="${v(d0.bottles ? null : d0.volume_l)}"></label>`
+          : `<label>In the tank afterwards [L]<input type="number" step="0.01" id="fsVol" value="${v(d0.volume_l)}" placeholder="optional"></label>`}
+          ${st === "hiire" || st === "storage" ? `<label>Temperature [°C]<input type="number" step="0.1" id="fsTemp" value="${v(d0.temp_c)}"></label>` : ""}
+          ${st === "hiire" ? `<label>Held for [min]<input type="number" step="0.5" id="fsHold" value="${v(d0.hold_min)}"></label>` : ""}
+          ${st === "storage" ? `<label>Vessel<input class="txt" id="fsVessel" maxlength="60" value="${esc(v(d0.vessel))}" placeholder="e.g. glass carboy, 5 °C fridge"></label>` : ""}
+          ${st !== "bottling" && st !== "storage" ? `<label>Method<input class="txt" id="fsMethod" maxlength="60" list="fsMeth" value="${esc(v(d0.method))}" placeholder="optional">
+            <datalist id="fsMeth">${m.map(x => `<option value="${esc(x)}">`).join("")}</datalist></label>` : ""}`;
+      };
+      const draw = st => {
+        fb.innerHTML = `<div class="mform"><div class="mgroups"><div class="mgroup">
+            <h3>${isNew ? "New step" : "Step"}</h3>
+            <label>Step<select id="fsStep">${Object.entries(STEP_LBL).map(([k, l]) => `<option value="${k}"${k === st ? " selected" : ""}>${l}</option>`).join("")}</select></label>
+            <div class="sub">${esc(STEP_HINT[st] || "")}</div>
+            <label>Date &amp; time<input type="datetime-local" id="fsTs" value="${localInput(ev.ts || Date.now() / 1000)}"></label>
+          </div><div class="mgroup"><h3>${STEP_LBL[st]}</h3>${fields(st)}</div></div>
+          <label class="notes">Note<textarea id="fsNote" rows="2">${esc(ev.note || "")}</textarea></label>
+          <div class="btns"><button id="fsSave" class="go">Save</button><button id="fsCancel">Cancel</button>
+            ${isNew ? "" : '<button id="fsDel" class="stop">Delete</button>'}</div></div>`;
+        const keepBottles = () => fb.querySelectorAll("[data-bs]").forEach(el => {
+          const i = +el.dataset.bs;
+          bottles[i] = { size_ml: el.value === "" ? null : +el.value, count: fb.querySelector(`[data-bc="${i}"]`).value === "" ? null : +fb.querySelector(`[data-bc="${i}"]`).value };
+        });
+        $("fsStep").onchange = () => { keepBottles(); ev.ts = new Date($("fsTs").value).getTime() / 1000 || ev.ts; ev.note = $("fsNote").value; draw($("fsStep").value); };
+        if ($("fsMore")) $("fsMore").onclick = () => { keepBottles(); bottles.push({ size_ml: null, count: null }); ev.note = $("fsNote").value; draw(st); };
+        fb.querySelectorAll("input, textarea, select").forEach(el => el.addEventListener("input", () => setDirty(true)));
+        const close = () => { form = null; fb.innerHTML = ""; setDirty(false); };
+        $("fsCancel").onclick = close;
+        const val = id => $(id) ? $(id).value : null;
+        $("fsSave").onclick = async () => {
+          const ts = new Date($("fsTs").value).getTime() / 1000;
+          if (isNaN(ts)) { alert("Pick a date and time."); return; }
+          keepBottles();
+          const data = { step: st, volume_l: val("fsVol"), temp_c: val("fsTemp"), hold_min: val("fsHold"), method: val("fsMethod"),
+                         vessel: val("fsVessel"), name: val("fsName"), lot: val("fsLot"),
+                         bottles: st === "bottling" ? bottles.filter(x => x.size_ml && x.count) : undefined };
+          const body = { ts, kind: "step", data, note: $("fsNote").value };
+          try {
+            if (isNew) await api("POST", `/api/batches/${b.id}/events`, body);
+            else await api("PUT", `/api/batches/${b.id}/events/${ev.id}`, body);
+            close(); await reload();
+          } catch (e) { fail(e); }
+        };
+        if ($("fsDel")) $("fsDel").onclick = async () => {
+          if (!confirm(`Delete this step (${STEP_LBL[st]})?`)) return;
+          try { await api("DELETE", `/api/batches/${b.id}/events/${ev.id}`); close(); await reload(); } catch (e) { fail(e); }
+        };
+      };
+      draw(d0.step || "oribiki");
+      if (!keep) fb.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    render();
+  }
+
+  // SMV / acidity map of the analyses (svg)
+  function smvMap(rows) {
+    const pts = rows.filter(r => r.smv != null && r.acidity != null);
+    if (!pts.length) return "";
+    const W = 420, H = 260, pad = 34;
+    const xs = pts.map(p => p.smv), ys = pts.map(p => p.acidity);
+    const x0 = Math.min(-8, ...xs) - 1, x1 = Math.max(12, ...xs) + 1, y0 = Math.min(0.6, ...ys) - 0.1, y1 = Math.max(2.4, ...ys) + 0.1;
+    const X = v => pad + (v - x0) / (x1 - x0) * (W - 2 * pad), Y = v => H - pad - (v - y0) / (y1 - y0) * (H - 2 * pad);
+    const ticks = (a, b, st) => { const t = []; for (let v = Math.ceil(a / st) * st; v <= b; v += st) t.push(+v.toFixed(2)); return t; };
+    const corner = (x, y, anchor, txt) => `<text x="${x}" y="${y}" text-anchor="${anchor}" class="q">${txt}</text>`;
+    return `<svg class="smvmap" viewBox="0 0 ${W} ${H}" role="img" aria-label="SMV and acidity of the analyses">
+      ${ticks(x0, x1, 5).map(v => `<line x1="${X(v)}" x2="${X(v)}" y1="${pad}" y2="${H - pad}" class="grid"/><text x="${X(v)}" y="${H - pad + 14}" text-anchor="middle">${v > 0 ? "+" + v : v}</text>`).join("")}
+      ${ticks(y0, y1, 0.5).map(v => `<line x1="${pad}" x2="${W - pad}" y1="${Y(v)}" y2="${Y(v)}" class="grid"/><text x="${pad - 5}" y="${Y(v) + 4}" text-anchor="end">${v.toFixed(1)}</text>`).join("")}
+      <line x1="${X(0)}" x2="${X(0)}" y1="${pad}" y2="${H - pad}" class="mid"/><line x1="${pad}" x2="${W - pad}" y1="${Y(1.4)}" y2="${Y(1.4)}" class="mid"/>
+      ${corner(pad + 4, pad + 12, "start", "sweet · rich")}${corner(W - pad - 4, pad + 12, "end", "dry · rich")}
+      ${corner(pad + 4, H - pad - 6, "start", "sweet · light")}${corner(W - pad - 4, H - pad - 6, "end", "dry · light")}
+      <text x="${W / 2}" y="${H - 4}" text-anchor="middle" class="ax">SMV (nihonshu-do)</text>
+      <text x="10" y="${H / 2}" text-anchor="middle" class="ax" transform="rotate(-90 10 ${H / 2})">Acidity</text>
+      ${pts.map((p, i) => `<circle cx="${X(p.smv)}" cy="${Y(p.acidity)}" r="${i === pts.length - 1 ? 6 : 4}" class="${i === pts.length - 1 ? "last" : "pt"}">
+        <title>${fmtDate(p.ts)}${p.sample ? " · " + SAMPLE_LBL[p.sample] : ""}: SMV ${signed(p.smv, 1)}, acidity ${fx(p.acidity, 2)}</title></circle>`).join("")}
+    </svg>`;
+  }
+
+  function sakeAnalysesCard(box, b, A, ins, reload) {
+    let form = null;
+    const F = A.finishing, R = F.analyses, L = F.latest;
+    const tile = (lbl, k, d, sub = "") => L[k] ? `<div class="stat"><div class="lbl">${lbl}</div><div class="val">${k === "smv" ? signed(L[k].value, d) : fx(L[k].value, d)}${k === "abv" ? " %" : ""}</div><div class="sub">${fmtDate(L[k].ts)}${sub}</div></div>` : "";
+    const src = (r, k) => r[k + "_source"] === "calculated" ? ' title="computed from Brix and SG"' : "";
+
+    function render() {
+      box.innerHTML = `<section class="card">
+        <div class="card-head"><div class="htitle"><h2>Sake analyses</h2><span class="help" data-tip="${esc(ANA_HELP)}">?</span></div>
+          <div class="headbtns"><button id="saAdd" class="go">+ Analysis</button></div></div>
+        <div id="saForm"></div>
+        ${R.length ? `<div class="stats">${tile("ABV", "abv", 1)}${tile("SMV", "smv", 1)}${tile("Acidity", "acidity", 2)}${tile("Amino acidity", "amino", 2)}${tile("pH", "ph", 2)}${tile("Glucose", "glucose", 2, " · %")}</div>
+          <div class="sakegrid">
+          <div class="tablewrap"><table class="list mtable">
+          <thead><tr><th>Time</th><th>Sample</th><th>ABV [%]</th><th>SMV</th><th>Baumé</th><th>Acidity</th><th>Amino</th><th>pH</th><th>Note</th></tr></thead>
+          <tbody>${R.map(r => `<tr data-an="${r.id}"><td>${fmtDate(r.ts)}</td><td>${r.sample ? SAMPLE_LBL[r.sample] : "–"}</td>
+            <td${src(r, "abv")}>${fx(r.abv, 1)}${r.abv_source === "calculated" ? "*" : ""}</td>
+            <td${src(r, "smv")}>${r.smv == null ? "–" : signed(r.smv, 1)}${r.smv_source === "calculated" ? "*" : ""}</td>
+            <td>${fx(r.baume, 2)}</td><td>${fx(r.acidity, 2)}</td><td>${fx(r.amino, 2)}</td><td>${fx(r.ph, 2)}</td>
+            <td class="nm">${esc(r.note)}</td></tr>`).join("")}</tbody></table></div>${smvMap(R)}</div>
+          ${R.some(r => r.abv_source === "calculated" || r.smv_source === "calculated") ? '<p class="hint">* computed from Brix and SG</p>' : ""}`
+        : '<p class="hint">ABV, SMV, acidity, amino acidity and pH of the pressed, diluted or bottled sake: apart from the moromi measurements.</p>'}
+      </section>`;
+      $("saAdd").onclick = () => open({ kind: "analysis", data: { sample: F.steps.some(x => x.kind === "dilution") ? "diluted" : "genshu" } });
+      box.querySelectorAll("tr[data-an]").forEach(tr => tr.onclick = () => {
+        const r = R.find(x => x.id === +tr.dataset.an);
+        open({ id: r.id, ts: r.ts, kind: "analysis", data: r.data, note: r.note });
+      });
+      if (form) open(form.ev, true);
+    }
+
+    function open(ev, keep) {
+      form = { ev };
+      const fb = $("saForm"), isNew = ev.id == null, d = ev.data || {};
+      const v = x => x == null ? "" : x;
+      const flasks = (ins && ins.flasks) || [];
+      const direct = d.flask_sample_g == null;
+      fb.innerHTML = `<div class="mform"><div class="mgroups">
+          <div class="mgroup"><h3>${isNew ? "New analysis" : "Analysis"}</h3>
+            <label>Date &amp; time<input type="datetime-local" id="saTs" value="${localInput(ev.ts || Date.now() / 1000)}"></label>
+            <label>Sample<select id="saSample"><option value="">–</option>${Object.entries(SAMPLE_LBL).map(([k, l]) => `<option value="${k}"${k === d.sample ? " selected" : ""}>${l}</option>`).join("")}</select></label>
+            <label>Temperature [°C]<input type="number" step="0.1" id="saTemp" value="${v(d.temp_c)}"></label>
+          </div>
+          <div class="mgroup"><h3>Alcohol &amp; SMV</h3>
+            <label>ABV measured [%]<input type="number" step="0.1" id="saAbv" value="${v(d.abv)}"></label>
+            <label>SMV measured (nihonshu-do)<input type="number" step="0.5" id="saSmv" value="${v(d.smv)}"></label>
+            <div class="sub">Or from Brix and SG:</div>
+            <label>Brix [°Bx]<input type="number" step="0.1" id="saBrix" value="${v(d.brix)}"></label>
+            <label class="chk"><input type="radio" name="saMode" value="sg"${direct ? " checked" : ""}> SG measured directly</label>
+            <label class="chk"><input type="radio" name="saMode" value="flask"${direct ? "" : " checked"}> Pycnometer</label>
+            <div id="saSgBox"${direct ? "" : " hidden"}><label>SG<input type="number" step="0.0001" id="saSg" value="${v(d.sg)}"></label></div>
+            <div id="saFlaskBox"${direct ? " hidden" : ""}>
+              <label>Flask<select id="saFlask"><option value="">— weights below —</option>
+                ${flasks.map(x => `<option${x.name === d.flask ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
+              <label>Empty [g]<input type="number" step="0.001" id="saEmpty" value="${g3(d.flask_empty_g)}"></label>
+              <label>With water [g]<input type="number" step="0.001" id="saWater" value="${g3(d.flask_water_g)}"></label>
+              <label>With sample [g]<input type="number" step="0.001" id="saSample_g" value="${g3(d.flask_sample_g)}"></label>
+            </div>
+          </div>
+          <div class="mgroup"><h3>Acids &amp; more</h3>
+            <label>Acidity (san-do) [ml]<input type="number" step="0.05" id="saAcid" value="${v(d.acidity)}"></label>
+            <label>Amino acidity [ml]<input type="number" step="0.05" id="saAmino" value="${v(d.amino)}"></label>
+            <label>pH<input type="number" step="0.01" id="saPh" value="${v(d.ph)}"></label>
+            <label>Glucose [%]<input type="number" step="0.01" id="saGlc" value="${v(d.glucose)}"></label>
+          </div></div>
+        <label class="notes">Note<textarea id="saNote" rows="2">${esc(ev.note || "")}</textarea></label>
+        <div class="btns"><button id="saSave" class="go">Save</button><button id="saCancel">Cancel</button>
+          ${isNew ? "" : '<button id="saDel" class="stop">Delete</button>'}</div></div>`;
+      const mode = () => (fb.querySelector('input[name="saMode"]:checked') || {}).value;
+      fb.querySelectorAll('input[name="saMode"]').forEach(r => r.onchange = () => {
+        $("saSgBox").hidden = mode() !== "sg"; $("saFlaskBox").hidden = mode() !== "flask";
+      });
+      $("saFlask").onchange = () => {
+        const f = flasks.find(x => x.name === $("saFlask").value);
+        if (f) { $("saEmpty").value = g3(f.empty_g); $("saWater").value = g3(f.water_g); }
+      };
+      fb.querySelectorAll("input, textarea, select").forEach(el => el.addEventListener("input", () => setDirty(true)));
+      const close = () => { form = null; fb.innerHTML = ""; setDirty(false); };
+      $("saCancel").onclick = close;
+      const num = id => { const x = $(id).value.trim().replace(",", "."); return x === "" || isNaN(+x) ? null : +x; };
+      $("saSave").onclick = async () => {
+        const ts = new Date($("saTs").value).getTime() / 1000;
+        if (isNaN(ts)) { alert("Pick a date and time."); return; }
+        const data = { sample: $("saSample").value, temp_c: num("saTemp"), abv: num("saAbv"), smv: num("saSmv"), brix: num("saBrix"),
+                       acidity: num("saAcid"), amino: num("saAmino"), ph: num("saPh"), glucose: num("saGlc") };
+        if (mode() === "sg") data.sg = num("saSg");
+        else Object.assign(data, { flask: $("saFlask").value, flask_empty_g: num("saEmpty"), flask_water_g: num("saWater"), flask_sample_g: num("saSample_g") });
+        const body = { ts, kind: "analysis", data, note: $("saNote").value };
+        try {
+          if (isNew) await api("POST", `/api/batches/${b.id}/events`, body);
+          else await api("PUT", `/api/batches/${b.id}/events/${ev.id}`, body);
+          close(); await reload();
+        } catch (e) { fail(e); }
+      };
+      if ($("saDel")) $("saDel").onclick = async () => {
+        if (!confirm("Delete this analysis?")) return;
         try { await api("DELETE", `/api/batches/${b.id}/events/${ev.id}`); close(); await reload(); } catch (e) { fail(e); }
       };
       if (!keep) fb.scrollIntoView({ behavior: "smooth", block: "start" });

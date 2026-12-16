@@ -526,3 +526,18 @@ table.wlim td input:disabled, table.wlim td select:disabled { opacity:.45; }
 #notifyCard .nlog td.nowrap { white-space:nowrap; color:var(--dim); }
 #notifyCard .nlog .sub { font-size:.78rem; color:var(--dim); }
 #notifyCard .nlog .sub.pre { white-space:pre-line; margin-top:.15rem; }
+
+/* sake tab: steps after pressing, analyses (brewing.js finishCard, sakeAnalysesCard) */
+.sakegrid { display:flex; flex-direction:column; gap:.8rem; margin-top:.6rem; }
+svg.smvmap { width:100%; max-width:460px; height:auto; background:#11161b; border:1px solid var(--line); border-radius:10px; }
+svg.smvmap text { fill:var(--dim); font-size:10px; }
+svg.smvmap text.q { fill:#6d7886; font-size:11px; font-style:italic; }
+svg.smvmap text.ax { fill:var(--fg); font-size:11px; }
+svg.smvmap line.grid { stroke:#1f262e; stroke-width:1; }
+svg.smvmap line.mid { stroke:#3a4552; stroke-width:1; stroke-dasharray:4 3; }
+svg.smvmap circle.pt { fill:var(--accent); fill-opacity:.55; }
+svg.smvmap circle.last { fill:var(--heat); stroke:#fff; stroke-width:1.2; }
+.bottles { display:flex; flex-direction:column; gap:.3rem; }
+.bottles .tdline { display:flex; gap:.5rem; }
+.bottles .tdline label { flex:1; }
+.bottles button { align-self:flex-start; background:#222a33; color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:.25rem .6rem; cursor:pointer; font-size:.8rem; }

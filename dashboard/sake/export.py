@@ -169,9 +169,33 @@ def sheets(batch: dict, an: dict | None, lots: list[dict], sched: dict, koji: li
                        s["core_mean"], s["chamber_mean"], s["rh_mean"], s["heater_pct"]])
     if len(kr) > 1:
         out.append(("Koji runs", kr))
+    if an and (an["finishing"]["steps"] or an["finishing"]["analyses"]):
+        out.append(("After pressing", finishing_rows(an["finishing"], plan["process"]["end_name"])))
     if prod:
         out.append(("Yield & costs", yield_rows(prod, plan["process"]["end_name"])))
     return out
+
+
+def finishing_rows(f: dict, end_name: str = "Pressing") -> list[list]:
+    """Sheet "After pressing": the steps with the volume along the way, then
+    the analyses of the sake (sake/finishing.py)."""
+    rows = [["Time", "Step", "In the tank [L]", "Change [L]", "Temp [°C]", "Held [min]", "Method / vessel",
+             "Bottles", "Lot", "Note"]]
+    for x in f["steps"]:
+        d = x["data"]
+        label = end_name if x["kind"] == "press" else "Dilution" if x["kind"] == "dilution" else x["label"]
+        bottles = ", ".join(f"{b['count']} × {b['size_ml']:g} ml" for b in d.get("bottles") or [])
+        rows.append([_dt(x["ts"]), label, _r(x["tank_l"], 2), _r(x["change_l"], 2), d.get("temp_c"),
+                     d.get("hold_min"), " · ".join(v for v in (d.get("method"), d.get("vessel")) if v),
+                     bottles, d.get("lot") or "", x["note"]])
+    rows += [["Bottled [L]", None, _r(f["bottled_l"], 2)], [],
+             ["Analysis", "Sample", "ABV [%]", "ABV from", "SMV", "SMV from", "Baumé [°Bé]", "SG", "Brix [°Bx]",
+              "Acidity [ml]", "Amino [ml]", "pH", "Glucose [%]", "Temp [°C]", "Note"]]
+    for r in f["analyses"]:
+        rows.append([_dt(r["ts"]), r["sample"] or "", r["abv"], r["abv_source"] or "", r["smv"], r["smv_source"] or "",
+                     r["baume"], _r(r["sg"], 4), r["brix"], r["acidity"], r["amino"], r["ph"], r["glucose"],
+                     r["temp_c"], r["note"]])
+    return rows
 
 
 def workbook(batch, an, lots, sched, koji, prod=None) -> bytes:

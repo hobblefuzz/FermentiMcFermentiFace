@@ -14,6 +14,10 @@ web server.
          kind "task": a task of the schedule done (data.task = its id)
          kind "press": sake pressed {volume_l, abv?, kasu_g?} (sake/pressing.py)
          kind "dilution": water added after pressing {water_ml, target_abv?, abv?}
+         kind "step": a step after pressing (ori-biki, filtration, hiire,
+                  storage, bottling …) (sake/finishing.py)
+         kind "analysis": an analysis of the finished sake, not part of the
+                  moromi course (sake/finishing.py)
 
 Moromi day 1 is the logged addition of the Tomezoe stage, else its planned
 day. Once additions are logged, dissolution uses the water and dry rice
@@ -31,6 +35,7 @@ from dataclasses import asdict
 
 from . import analysis as A
 from . import costs as C
+from . import finishing as FN
 from . import forecast as F
 from . import koji as K
 from . import plan as P
@@ -41,7 +46,7 @@ from . import recipe as R
 from . import rice as RICE
 from .analysis import DAY
 
-EVENT_KINDS = ("measurement", "note", "rice", "addition", "task", "press", "dilution")
+EVENT_KINDS = ("measurement", "note", "rice", "addition", "task", "press", "dilution", "step", "analysis")
 EVENT_KINDS_BEFORE_START = ("rice", "task")   # koji is made before day 0
 
 RICE_KINDS = ("kakemai", "koji")
@@ -122,6 +127,10 @@ def clean_data(kind: str, data) -> dict:
         return out
     if kind == "task":
         return {"task": _text(data.get("task"), 20)}
+    if kind == "step":
+        return FN.clean_step(data)
+    if kind == "analysis":
+        return FN.clean_analysis(data)
     if kind in ("press", "dilution"):
         keys = ("volume_l", "abv", "kasu_g") if kind == "press" else ("water_ml", "target_abv", "abv")
         out = {k: max(0.0, num(data.get(k))) for k in keys if num(data.get(k)) is not None}
@@ -163,6 +172,10 @@ def check_event(kind: str, data: dict, note: str) -> str | None:
         return "enter the volume pressed"
     if kind == "dilution" and not data.get("water_ml"):
         return "enter the water added"
+    if kind == "step":
+        return FN.check_step(data)
+    if kind == "analysis":
+        return FN.check_analysis(data)
     if kind == "addition" and not (data.get("water_ml") or data.get("kakemai_g")
                                    or data.get("koji_g") or data.get("extras")):
         return "enter at least one amount"
@@ -720,6 +733,7 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
         "reference": ref,
         "notes": [{"id": e.get("id"), "ts": e["ts"], "note": e.get("note") or ""}
                   for e in events if e.get("kind") == "note"],
+        "finishing": FN.summary(events, s.brix_offset, s.abv_offset),
         "forecast": {
             "target_be": target_be,
             "target_abv": plan["targets"]["abv"],
