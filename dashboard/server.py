@@ -47,6 +47,7 @@ import notify
 import timers
 import openapi
 import brewing
+import prefs
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "data")
@@ -73,6 +74,8 @@ app.register_blueprint(brewing.bp)
 app.register_blueprint(backup.bp)
 app.register_blueprint(openapi.bp)
 app.register_blueprint(mcp_server.bp)
+prefs.init(DATA)               # dashboard-wide view settings (Devices on / off)
+app.register_blueprint(prefs.bp)
 integrations.init(app, DATA)   # MQTT / Home Assistant, InfluxDB, Prometheus, Grafana
 notify.init(app, DATA)         # push notifications: ntfy, Home Assistant
 timers.init(app, DATA)         # soaking / steaming timers
@@ -680,7 +683,7 @@ def index():
     static = os.path.join(HERE, "static")
     v = int(max(os.path.getmtime(os.path.join(static, f))
                 for f in os.listdir(static) if f.endswith((".js", ".css"))))
-    return render_template("index.html", v=v)
+    return render_template("index.html", v=v, prefs=prefs.load())
 
 
 if __name__ == "__main__":

@@ -61,7 +61,11 @@ function tile(lbl, val, cls, sub) {
   return `<div class="stat ${cls || ""}"><div class="lbl">${lbl}</div><div class="val">${val}</div>` +
     (sub ? `<div class="sub">${sub}</div>` : "") + `</div>`;
 }
+const DEVICES = !(window.PREFS && window.PREFS.devices === false);   // System → Settings
+const DEVICE_VIEWS = ["fermenter", "tracker"];
+
 async function pollStatus() {
+  if (!DEVICES) return;
   try {
     const d = await (await fetch("/api/status")).json();
     const t = d.telemetry || {}, p = d.profile || {};
@@ -559,7 +563,7 @@ const NAV_KEY = "fmcff_nav";
 
 function routeView() {
   const v = location.hash.slice(1).split("/")[0];
-  return VIEWS.includes(v) ? v : null;
+  return VIEWS.includes(v) && (DEVICES || !DEVICE_VIEWS.includes(v)) ? v : null;
 }
 
 function showView(name) {
@@ -588,7 +592,8 @@ function route() {
   const v = routeView();
   if (!v) {                          // no / unknown hash: last view used, else the fermenter
     const last = localStorage.getItem("fmcff_view");
-    location.replace("#" + (VIEWS.includes(last) ? last : "fermenter"));
+    const ok = VIEWS.includes(last) && (DEVICES || !DEVICE_VIEWS.includes(last));
+    location.replace("#" + (ok ? last : DEVICES ? "fermenter" : "batches"));
     return;                          // replace() fires hashchange → route() again
   }
   window.scrollTo(0, 0);
@@ -857,7 +862,7 @@ $("mPlotReset").onclick = async () => {
 // ─────────────────────────────────────── tracker device picker
 async function loadTrackerDevices() {
   const sel = $("mDevice");
-  if (!sel) return;
+  if (!sel || !DEVICES) return;
   let devs = [];
   try { devs = await (await fetch("/api/track/devices")).json(); } catch (e) { /* keep last */ }
   if (!devs.length) devs = [mDevice];
@@ -1021,7 +1026,16 @@ decorate(document.body);
 new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(decorate)))
   .observe(document.querySelector("main"), { childList: true, subtree: true });
 
-loadProfile(); loadManual(); loadProfiles(); loadTrackerDevices();
+if (DEVICES) { loadProfile(); loadManual(); loadProfiles(); loadTrackerDevices(); }
+$("prefDevices").checked = DEVICES;
+$("prefDevices").onchange = async () => {
+  try {
+    const r = await fetch("/api/prefs", { method: "PUT", headers: { "Content-Type": "application/json" },
+                                          body: JSON.stringify({ devices: $("prefDevices").checked }) });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    location.reload();
+  } catch (e) { $("prefDevices").checked = DEVICES; alert("Could not save: " + e.message); }
+};
 pollStatus();
 setInterval(pollStatus, 2000);
 setInterval(pollLog, 8000);

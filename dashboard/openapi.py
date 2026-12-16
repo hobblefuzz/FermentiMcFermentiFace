@@ -84,6 +84,7 @@ S = SUMMARY = {
     "brewing.templates_export": "All templates (?ids=1,2: these) as an exchange file",
     "brewing.template_export": "A template as an exchange file",
     "brewing.import_file": "Import an exchange file: new templates / batches (?dry=1: only report)",
+    "prefs.prefs": {"GET": "Dashboard settings: {devices}", "PUT": "Change the dashboard settings (devices on / off)"},
     "brewing.inventory": "Inventory: categories, items with lots and stock, warnings, shopping list, partners",
     "brewing.inv_settings": {"GET": "Inventory settings: extra fields, own categories, best-before warning days",
                              "PUT": "Change the inventory settings"},
@@ -149,6 +150,7 @@ S = SUMMARY = {
     "timers.stop": "Stop a timer; {record: true} writes its time into the rice lot",
 }
 TAGS = [("Fermenter", ""), ("Tracker", "track"), ("Batches", "batches"), ("Recipes", ""), ("Water", "water"), ("Inventory", "inventory"),
+        ("System", "prefs"),
         ("Backup", "backup"), ("Access", "auth"), ("Integrations", "integrations"), ("API", "")]
 
 
@@ -167,6 +169,8 @@ def _tag(path: str) -> str:
         return "Water"
     if first in ("inventory", "partners"):
         return "Inventory"
+    if first in ("prefs", "power"):
+        return "System"
     if first == "backup":
         return "Backup"
     if first == "auth":

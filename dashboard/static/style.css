@@ -611,3 +611,6 @@ table.ivfields input.txt.short { width:80px; }
 .ivown .ivrow input.txt { font-weight:600; }
 table.ivtable td { white-space:nowrap; }
 table.ivtable td:nth-child(3) { white-space:normal; min-width:160px; }
+
+/* Devices switched off (System → Settings, prefs.py) */
+body.nodevices .navgroup[data-group="devices"] { display:none; }
