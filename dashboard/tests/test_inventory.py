@@ -90,12 +90,34 @@ class Logic(unittest.TestCase):
                                            "price": 40.0, "status": "ok"}])
         self.assertEqual(st["value"], 20.0)                                 # 500 g at 40 per kg
         cost = C.summary(C.clean(None), 1000, 2000, [{"name": "Lactic acid 88 %", "amount": 10, "unit": "g"},
-                                                     {"name": "Yeast nutrient", "amount": 2, "unit": "g"}], inv=idx)
+                                                     {"name": "Yeast nutrient", "amount": 2, "unit": "g"}], inv={"items": idx})
         ln = {x["name"]: x for x in cost["lines"]}
         self.assertEqual((ln["Lactic acid 88 %"]["source"], ln["Lactic acid 88 %"]["price_from"],
                           ln["Lactic acid 88 %"]["cost"]), ("item", "lot", 0.4))
         self.assertEqual((ln["Yeast nutrient"]["source"], ln["Rice (dry)"]["source"], ln["Water"]["source"]),
                          ("list", "list", "list"))
+
+
+    def test_bookings(self):
+        self.assertEqual(I.convert(1500, "g", "kg"), 1.5)
+        self.assertEqual(I.convert(2, "L", "ml"), 2000)
+        self.assertIsNone(I.convert(12, "g", "ml"))
+        self.assertAlmostEqual(I.convert(12, "g", "ml", 1.2), 10)
+        self.assertAlmostEqual(I.convert(500, "ml", "kg", 1.2), 0.6)
+        self.assertIsNone(I.convert(1, "pcs", "g", 1.0))
+        rice = {"kind": "koji", "input_g": 500, "inv_lot": 3, "kin_lot": 4, "kin_g": 0.5}
+        add = {"extras": [{"name": "Lactic acid", "amount": 2.2, "unit": "g", "inv_lot": 5},
+                          {"name": "Epsom", "amount": 0.3, "unit": "g", "lot_ref": "ERP-1"}],
+               "water_from": [{"inv_lot": 6, "ml": 900}, {"lot_ref": "B-7", "ml": 100}]}
+        self.assertEqual([(b["lot_id"], b["amount"], b["unit"]) for b in I.bookings("rice", rice)],
+                         [(3, 500, "g"), (4, 0.5, "g")])
+        self.assertEqual([(b["lot_id"], b["amount"], b["what"]) for b in I.bookings("addition", add)],
+                         [(5, 2.2, "Lactic acid"), (6, 900, "water")])
+        evs = [{"kind": "rice", "data": rice}, {"kind": "addition", "data": add},
+               {"kind": "dilution", "data": {"water_from": [{"inv_lot": 6, "ml": 300}]}}]
+        self.assertEqual(I.booked_amounts(evs), {"rice_g": 500, "water_ml": 900, "dilution_ml": 300})
+        self.assertEqual(I.water_rows([{"ml": 5}, {"inv_lot": "2", "ml": "7"}, {"lot_ref": " x ", "ml": 0}]),
+                         [{"inv_lot": 2, "ml": 7.0}])
 
 
 @unittest.skipIf(flask is None, "Flask not installed")
@@ -197,6 +219,57 @@ class Api(unittest.TestCase):
                                                      "price": 9.5, "data": {"water_salt": "epsom"}}).get_json()
         salt = next(s for s in c.get("/api/water").get_json()["salts"] if s["key"] == "epsom")
         self.assertEqual((salt["price_kg"], salt["item"]["id"]), (9.5, epsom["id"]))
+
+    def test_batch_bookings(self):
+        c = self.c
+        rice = c.post("/api/inventory/items", json={"category": "rice", "name": "Yamada 60", "unit": "kg"}).get_json()
+        rl = c.post(f"/api/inventory/items/{rice['id']}/lots", json={"code": "R1", "qty": 10, "price": 6}).get_json()["lots"][0]
+        acid = c.post("/api/inventory/items", json={"category": "chem", "name": "Lactic acid 80 %", "unit": "ml",
+                                                    "price": 40}).get_json()
+        al = c.post(f"/api/inventory/items/{acid['id']}/lots", json={"code": "A1", "qty": 50, "price": 50}).get_json()["lots"][0]
+        b = c.post("/api/batches", json={"name": "261216"}).get_json()
+        bid = b["id"]
+        ev = lambda body: c.post(f"/api/batches/{bid}/events", json=body)
+        r = ev({"kind": "rice", "ts": 1000, "data": {"kind": "koji", "name": "Koji 1", "input_g": 2000, "inv_lot": rl["id"]}})
+        self.assertEqual(r.status_code, 200)
+        stock = lambda iid, lid: next(l["stock"] for l in c.get(f"/api/inventory/items/{iid}").get_json()["lots"]
+                                      if l["id"] == lid)
+        self.assertEqual(stock(rice["id"], rl["id"]), 8)
+        self.assertEqual(c.post(f"/api/batches/{bid}/start").status_code, 200)
+        add = {"kind": "addition", "ts": 2000, "data": {"stage": "Moto", "water_ml": 1000, "extras": [
+            {"name": "Lactic acid 88 %", "amount": 12, "unit": "g", "inv_lot": al["id"]}]}}
+        r = ev(add)
+        self.assertEqual(r.status_code, 400)                                # g from ml: no density
+        self.assertIn("density", r.get_json()["error"])
+        self.assertEqual(len(c.get(f"/api/batches/{bid}/events").get_json()), 1)       # rolled back
+        c.put(f"/api/inventory/items/{acid['id']}", json={"data": {"density": 1.2}})
+        r = ev(add).get_json()
+        self.assertEqual(stock(acid["id"], al["id"]), 40)                    # 12 g = 10 ml
+        self.assertEqual(r["inventory_low"], [])
+        costs = c.get(f"/api/batches/{bid}/yield").get_json()["costs"]
+        ln = {x["name"]: x for x in costs["lines"]}
+        self.assertEqual((ln["Yamada 60 · lot R1"]["cost"], ln["Lactic acid 80 % · lot A1"]["cost"]), (12.0, 0.5))
+        self.assertNotIn("Lactic acid 88 %", ln)
+        moto = b["amounts"]["stages"][0]["kakemai_g"]                        # logged without kakemai
+        self.assertAlmostEqual(ln["Rice (dry)"]["amount"], b["amounts"]["kakemai_g"] - moto)   # koji rice: the lot
+        # edit: more acid, then delete the event: the stock follows
+        add["data"]["extras"][0]["amount"] = 72
+        r = c.put(f"/api/batches/{bid}/events/{r['id']}", json=add).get_json()
+        self.assertEqual((stock(acid["id"], al["id"]), r["inventory_low"][0]["stock"]), (-10, -10))
+        inv = c.get("/api/inventory").get_json()
+        self.assertIn("negative", [w["code"] for w in inv["warnings"]])
+        self.assertEqual(c.delete(f"/api/inventory/items/{acid['id']}").status_code, 409)
+        c.put(f"/api/inventory/lots/{al['id']}", json={"blocked": True})
+        add["data"]["extras"][0]["amount"] = 6
+        self.assertEqual(c.put(f"/api/batches/{bid}/events/{r['id']}", json=add).status_code, 409)   # blocked
+        self.assertEqual(c.delete(f"/api/batches/{bid}/events/{r['id']}").status_code, 200)
+        self.assertEqual(stock(acid["id"], al["id"]), 50)
+        # export: the lot as an external number
+        x = c.get(f"/api/batches/{bid}/export.json").get_json()
+        d = x["batches"][0]["events"][0]["data"]
+        self.assertEqual((d.get("inv_lot"), d["lot_ref"]), (None, "Yamada 60 · R1"))
+        c.delete(f"/api/batches/{bid}")
+        self.assertEqual(stock(rice["id"], rl["id"]), 10)
 
     def test_settings(self):
         c = self.c

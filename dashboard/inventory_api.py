@@ -21,6 +21,14 @@ Every change is in the audit log; deleting hides a record.
 
 price_index(c, at): item prices by name for the costs of a batch and the
 salts of the water calculator (sake/inventory.py price_index).
+
+Bookings of a batch (brewing.py calls these when events are saved or
+deleted): sync_event books what an event takes from inventory lots as "use"
+movements (sake/inventory.py bookings), converted into the item's unit;
+used(c, bid) lists them with the lot prices for the costs; lot_label gives
+"item · lot" for an export (another dashboard sees an external lot number).
+A blocked lot takes no new booking; a lot may go below zero (a warning: count
+it).
 """
 
 from __future__ import annotations
@@ -92,6 +100,82 @@ def price_index(c, at) -> dict:
     for it in items:
         it["lots"] = by_item.get(it["id"], [])
     return I.price_index(items, at)
+
+
+class BookingError(Exception):
+    def __init__(self, msg, code=400):
+        super().__init__(msg)
+        self.code = code
+
+
+def _lot_item(c, lid):
+    return c.execute(f"SELECT l.id, l.code, l.blocked, l.price, i.id AS item_id, i.name, i.unit, i.data, i.price AS "
+                     f"item_price FROM inv_lots l JOIN inv_items i ON i.id=l.item_id WHERE l.id=? "
+                     f"AND l.deleted IS NULL AND i.deleted IS NULL", (lid,)).fetchone()
+
+
+def sync_event(c, bid: int, eid: int, ts: float, kind: str, data: dict | None) -> list[dict]:
+    """Book what the event takes from inventory lots (data None: deleted, its
+    bookings go). Unchanged bookings stay; returns lots now below zero."""
+    want = {}
+    for b in I.bookings(kind, data) if data is not None else []:
+        row = _lot_item(c, b["lot_id"])
+        if not row:
+            raise BookingError(f"{b['what'] or 'inventory'}: no such lot", 404)
+        dens = I.num(json.loads(row["data"] or "{}").get("density"), 0)
+        q = I.convert(b["amount"], b["unit"], row["unit"], dens)
+        if q is None:
+            raise BookingError(f"{row['name']} is kept in {row['unit']}, the amount is in {b['unit']}: give the item "
+                               f"a density (g/ml) to convert")
+        want[row["id"]] = want.get(row["id"], 0.0) + q
+    have = {r["lot_id"]: r for r in c.execute(
+        f"SELECT * FROM inv_moves WHERE event_id=? AND kind='use' AND {LIVE}", (eid,))}
+    for lid, r in have.items():
+        if lid not in want or abs(-r["qty"] - want[lid]) > 1e-9 or r["ts"] != ts:
+            BR._delete(c, "inv_moves", r["id"])
+    for lid, q in want.items():
+        r = have.get(lid)
+        if r and abs(-r["qty"] - q) <= 1e-9 and r["ts"] == ts:
+            continue
+        row = _lot_item(c, lid)
+        if row["blocked"] and not (r and abs(-r["qty"] - q) <= 1e-9):
+            raise BookingError(f"{row['name']}, lot {row['code'] or '–'} is blocked", 409)
+        BR._insert(c, "inv_moves", lot_id=lid, ts=ts, kind="use", qty=-round(q, 6), batch_id=bid, event_id=eid)
+    low = []
+    for lid in want:
+        stock = c.execute(f"SELECT COALESCE(SUM(qty), 0) FROM inv_moves WHERE lot_id=? AND {LIVE}", (lid,)).fetchone()[0]
+        if stock < -1e-9:
+            row = _lot_item(c, lid)
+            low.append({"item_id": row["item_id"], "name": row["name"], "lot": row["code"], "stock": round(stock, 6),
+                        "unit": row["unit"]})
+    return low
+
+
+def drop_batch(c, bid: int):
+    """A batch deleted: its bookings go (the stock comes back)."""
+    for r in c.execute(f"SELECT id FROM inv_moves WHERE batch_id=? AND kind='use' AND {LIVE}", (bid,)).fetchall():
+        BR._delete(c, "inv_moves", r["id"])
+
+
+def used(c, bid: int) -> list[dict]:
+    """What a batch booked from inventory lots, in the items' units, with the
+    lot price (else the item's default price) per price unit."""
+    out = []
+    for r in c.execute(f"SELECT m.lot_id, m.qty, m.event_id, e.kind AS event_kind, l.code, l.price, i.id AS item_id, "
+                       f"i.name, i.unit, i.price AS item_price FROM inv_moves m JOIN inv_lots l ON l.id=m.lot_id "
+                       f"JOIN inv_items i ON i.id=l.item_id LEFT JOIN batch_events e ON e.id=m.event_id "
+                       f"WHERE m.batch_id=? AND m.kind='use' AND m.deleted IS NULL ORDER BY m.ts, m.id", (bid,)):
+        price, src = (r["price"], "lot") if r["price"] is not None else (r["item_price"], "item")
+        out.append({"lot_id": r["lot_id"], "code": r["code"] or "", "item_id": r["item_id"], "name": r["name"],
+                    "unit": r["unit"], "qty": -r["qty"], "price": price, "price_from": src,
+                    "event_id": r["event_id"], "event_kind": r["event_kind"] or ""})
+    return out
+
+
+def lot_label(c, lid) -> str | None:
+    row = c.execute("SELECT l.code, i.name FROM inv_lots l JOIN inv_items i ON i.id=l.item_id WHERE l.id=?",
+                    (lid,)).fetchone()
+    return f"{row['name']} · {row['code'] or 'no lot code'}"[:60] if row else None
 
 
 def _partners(c) -> list[dict]:
@@ -222,6 +306,9 @@ def inv_item(iid):
         if not row:
             return BR._err("no such item", 404)
         if request.method == "DELETE":
+            if c.execute(f"SELECT 1 FROM inv_moves m JOIN inv_lots l ON l.id=m.lot_id WHERE l.item_id=? AND "
+                         f"m.kind='use' AND m.deleted IS NULL AND l.deleted IS NULL", (iid,)).fetchone():
+                return BR._err("batches used this item: it stays for their costs and the trace", 409)
             BR._delete(c, "inv_items", iid)
             return jsonify({"ok": True})
         if request.method == "PUT":

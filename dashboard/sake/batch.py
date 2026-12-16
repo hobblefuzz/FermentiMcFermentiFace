@@ -38,6 +38,7 @@ from . import analysis as A
 from . import costs as C
 from . import finishing as FN
 from . import forecast as F
+from . import inventory as INV
 from . import koji as K
 from . import plan as P
 from . import pressing as PR
@@ -129,6 +130,11 @@ def clean_data(kind: str, data) -> dict:
                 out[t] = max(0.0, num(data[t]))
         if k == "koji" and K.link(data.get("run")):         # its stretch of the fermenter log
             out["run"] = K.link(data["run"])
+        out.update(INV.lot_link(data))                         # the rice from an inventory lot
+        if k == "koji":                                       # the koji-kin used
+            out.update(INV.lot_link(data, "kin_lot", "kin_ref"))
+            if num(data.get("kin_g")) is not None:
+                out["kin_g"] = max(0.0, num(data["kin_g"]))
         return out
     if kind == "task":
         return {"task": _text(data.get("task"), 20)}
@@ -141,7 +147,10 @@ def clean_data(kind: str, data) -> dict:
     if kind in ("press", "dilution"):
         keys = ("volume_l", "abv", "kasu_g") if kind == "press" else ("water_ml", "target_abv", "abv")
         out = {k: max(0.0, num(data.get(k))) for k in keys if num(data.get(k)) is not None}
-        return {k: v for k, v in out.items() if k not in ("abv", "target_abv") or 0 < v < 100}
+        out = {k: v for k, v in out.items() if k not in ("abv", "target_abv") or 0 < v < 100}
+        if kind == "dilution" and INV.water_rows(data.get("water_from")):
+            out["water_from"] = INV.water_rows(data.get("water_from"))
+        return out
     if kind == "addition":
         out = {"stage": _text(data.get("stage"))}
         for k in ("water_ml", "kakemai_g", "koji_g"):
@@ -156,8 +165,10 @@ def clean_data(kind: str, data) -> dict:
         for x in data.get("extras") or []:
             if isinstance(x, dict) and _text(x.get("name")) and num(x.get("amount")) is not None:
                 extras.append({"name": _text(x.get("name")), "amount": num(x.get("amount")),
-                               "unit": _text(x.get("unit"), 10) or "g"})
+                               "unit": _text(x.get("unit"), 10) or "g", **INV.lot_link(x)})
         out["extras"] = extras
+        if INV.water_rows(data.get("water_from")):            # water from inventory lots (not tap water)
+            out["water_from"] = INV.water_rows(data.get("water_from"))
         return out
     return {}
 
@@ -245,6 +256,8 @@ def lot(ev: dict, targets: dict | None = None) -> dict:
         "latest_stage": latest, "latest_g": latest_g,
         # dry rice per gram of the lot as last weighed (rice.dry_equivalent)
         "dry_per_g": RICE.dry_equivalent(1.0, inp, nets) if inp else 1.0,
+        # from the inventory: the rice lot, the koji-kin (lot or an external lot number)
+        **{k: d[k] for k in ("inv_lot", "lot_ref", "kin_lot", "kin_ref", "kin_g") if k in d},
     }
 
 
@@ -403,7 +416,10 @@ def production(batch: dict, events: list[dict], prices=None, lots_=None, adds=No
         vol, dil, basis = y["expected"]["volume_l"], y["expected"]["water_l"] or 0.0, "expected"
     prices_ = batch_prices(batch, prices)
     blend = (batch["plan"].get("water") or {}).get("price_l")
-    costs = C.summary(prices_, t["rice_bought_g"], t["water_ml"], t["extras"], dil, vol, vol + dil, blend, inv)
+    bk = INV.booked_amounts(events)                       # from inventory lots: costed at the lot prices
+    costs = C.summary(prices_, max(0.0, t["rice_bought_g"] - bk["rice_g"]), max(0.0, t["water_ml"] - bk["water_ml"]),
+                      [x for x in t["extras"] if not x.get("inv_lot")], max(0.0, dil - bk["dilution_ml"] / 1000),
+                      vol, vol + dil, blend, inv)
     costs.update(volume_basis=basis, genshu_l=vol, final_l=vol + dil, dilution_l=dil,
                  rice_lots=t["rice_lots"], amounts_source=t["source"], prices=prices_,
                  prices_own=bool(clean_settings(batch.get("settings"))["prices"]))

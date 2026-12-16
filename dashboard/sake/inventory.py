@@ -84,6 +84,8 @@ CATEGORIES = [
         _f("formula", "Formula", hint="e.g. MgSO4·7H2O"),
         _f("water_salt", "Salt of the water calculator", "water_salt",
            hint="the water calculator then counts it as a salt on hand"),
+        _f("density", "Density", "number", "g/ml",
+           hint="to book an amount weighed in g from stock kept in ml or L (and the other way round)"),
     ]},
     {"key": "pack", "label": "Packaging", "unit": "pcs", "perishable": False, "fields": [
         _f("kind", "Type", "select", options=[("bottle", "Bottle"), ("jar", "Jar"), ("closure", "Closure"),
@@ -279,7 +281,7 @@ def lot_state(lot: dict, moves: list[dict], today: str, warn_days: int) -> dict:
     days = None
     if bb:
         days = round((time.mktime(time.strptime(bb, "%Y-%m-%d")) - time.mktime(time.strptime(today, "%Y-%m-%d"))) / 86400)
-    status = ("blocked" if lot.get("blocked") else "empty" if stock <= 1e-9
+    status = ("blocked" if lot.get("blocked") else "negative" if stock < -1e-9 else "empty" if stock <= 1e-9
               else "expired" if days is not None and days < 0
               else "soon" if days is not None and days <= warn_days else "ok")
     return {"received_qty": round(received, 6), "stock": 0.0 if abs(stock) < 1e-9 else stock,
@@ -313,6 +315,8 @@ def item_state(item: dict, lots: list[dict]) -> dict:
         flags.append("soon")
     if any(l["blocked"] and l["stock"] > 1e-9 for l in lots):
         flags.append("blocked")
+    if any(l["stock"] < -1e-9 for l in lots):
+        flags.append("negative")
     last = max(lots, key=lambda l: (l["received"], l["id"])) if lots else None
     return {"stock": stock, "value": round(value, 2) if open_ else 0.0, "value_complete": priced,
             "lots_open": len(open_), "next_best_before": bbs[0] if bbs else None, "flags": flags,
@@ -333,6 +337,91 @@ def shopping(items: list[dict]) -> list[dict]:
                         "supplier_id": st["last_supplier_id"] or it.get("supplier_id"),
                         "price": price, "price_unit": price_unit(it["unit"]),
                         "cost": round(need / per(it["unit"]) * price, 2) if price is not None else None})
+    return out
+
+
+# ---------------------------------------------------------------- bookings
+MASS, VOLUME = {"g": 1.0, "kg": 1000.0}, {"ml": 1.0, "L": 1000.0}
+MAX_WATER_ROWS = 6
+
+
+def convert(amount: float, unit: str, to: str, density: float | None = None) -> float | None:
+    """amount in `unit` as an amount in `to` (g, kg, ml, L, pcs); between mass
+    and volume only with a density (g/ml); None if not possible."""
+    if unit == to:
+        return amount
+    if unit in MASS and to in MASS:
+        return amount * MASS[unit] / MASS[to]
+    if unit in VOLUME and to in VOLUME:
+        return amount * VOLUME[unit] / VOLUME[to]
+    if density and density > 0:
+        if unit in MASS and to in VOLUME:
+            return amount * MASS[unit] / density / VOLUME[to]
+        if unit in VOLUME and to in MASS:
+            return amount * VOLUME[unit] * density / MASS[to]
+    return None
+
+
+def lot_link(d: dict, lot_key: str = "inv_lot", ref_key: str = "lot_ref") -> dict:
+    """The inventory lot (id) or an external lot number (text, no booking) of
+    an entry; empty if neither."""
+    out = {}
+    lot = ref(d.get(lot_key)) if isinstance(d, dict) else None
+    if lot:
+        out[lot_key] = lot
+    r = text(d.get(ref_key), 60) if isinstance(d, dict) else ""
+    if r:
+        out[ref_key] = r
+    return out
+
+
+def water_rows(rows) -> list[dict]:
+    """Water taken from the inventory: [{inv_lot | lot_ref, ml}]."""
+    out = []
+    for r in rows if isinstance(rows, list) else []:
+        if not isinstance(r, dict):
+            continue
+        ml = num(r.get("ml"), 0)
+        link = lot_link(r)
+        if ml and link:
+            out.append({**link, "ml": ml})
+    return out[:MAX_WATER_ROWS]
+
+
+def bookings(kind: str, data: dict) -> list[dict]:
+    """What an event of a batch takes from inventory lots:
+    [{lot_id, amount, unit, what}] (entries with an external lot number book nothing)."""
+    out = []
+    d = data or {}
+    if kind == "rice":
+        if d.get("inv_lot") and d.get("input_g"):
+            out.append({"lot_id": d["inv_lot"], "amount": d["input_g"], "unit": "g", "what": "rice"})
+        if d.get("kin_lot") and d.get("kin_g"):
+            out.append({"lot_id": d["kin_lot"], "amount": d["kin_g"], "unit": "g", "what": "koji-kin"})
+    if kind == "addition":
+        for x in d.get("extras") or []:
+            if x.get("inv_lot") and x.get("amount"):
+                out.append({"lot_id": x["inv_lot"], "amount": x["amount"], "unit": x.get("unit") or "g",
+                            "what": x.get("name") or ""})
+    if kind in ("addition", "dilution"):
+        for r in d.get("water_from") or []:
+            if r.get("inv_lot") and r.get("ml"):
+                out.append({"lot_id": r["inv_lot"], "amount": r["ml"], "unit": "ml", "what": "water"})
+    return out
+
+
+def booked_amounts(events: list[dict]) -> dict:
+    """Amounts of a batch's events taken from inventory lots (their costs come
+    from the lots): rice_g (dry input of rice lots), water_ml (moromi),
+    dilution_ml."""
+    out = {"rice_g": 0.0, "water_ml": 0.0, "dilution_ml": 0.0}
+    for e in events:
+        d = e.get("data") or {}
+        if e.get("kind") == "rice" and d.get("inv_lot"):
+            out["rice_g"] += d.get("input_g") or 0
+        for r in d.get("water_from") or [] if e.get("kind") in ("addition", "dilution") else []:
+            if r.get("inv_lot"):
+                out["dilution_ml" if e["kind"] == "dilution" else "water_ml"] += r.get("ml") or 0
     return out
 
 
@@ -380,6 +469,10 @@ def warnings(items: list[dict]) -> list[dict]:
     out = []
     for it in items:
         for l in it["lots"]:
+            if l["stock"] < -1e-9:
+                out.append({"code": "negative", "item_id": it["id"], "lot_id": l["id"], "name": it["name"],
+                            "lot": l["code"], "stock": l["stock"], "unit": it["unit"]})
+                continue
             if l["stock"] <= 1e-9:
                 continue
             if l["blocked"]:
@@ -390,5 +483,5 @@ def warnings(items: list[dict]) -> list[dict]:
         if "low" in it["state"]["flags"]:
             out.append({"code": "low", "item_id": it["id"], "name": it["name"], "stock": it["state"]["stock"],
                         "min_stock": it["min_stock"], "unit": it["unit"]})
-    order = {"expired": 0, "blocked": 1, "soon": 2, "low": 3}
+    order = {"expired": 0, "blocked": 1, "negative": 2, "soon": 3, "low": 4}
     return sorted(out, key=lambda w: (order[w["code"]], w.get("days_left") or 0, w["name"]))

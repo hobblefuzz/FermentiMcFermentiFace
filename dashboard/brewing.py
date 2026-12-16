@@ -568,8 +568,10 @@ def _prices(c) -> dict:
 
 
 def _inv(c, batch) -> dict:
-    """Inventory prices by item name for a batch (as of its start)."""
-    return inventory_api.price_index(c, batch.get("started"))
+    """For the costs of a batch: inventory prices by item name (as of its
+    start) and what it booked from inventory lots."""
+    return {"items": inventory_api.price_index(c, batch.get("started")),
+            "used": inventory_api.used(c, batch["id"]) if batch.get("id") else []}
 
 
 @bp.route("/api/brewing/prices", methods=["GET", "PUT"])
@@ -820,6 +822,7 @@ def batch_item(bid):
             return _err("no such batch", 404)
         if request.method == "DELETE":
             _delete(c, "batches", bid)
+            inventory_api.drop_batch(c, bid)              # its bookings go, the stock comes back
             return jsonify({"ok": True})
         if request.method == "PUT":
             b = _body()
@@ -935,7 +938,13 @@ def events(bid):
             return _err("start the batch first", 409)
         eid = _insert(c, "batch_events", batch_id=bid, ts=ts, kind=kind, data=json.dumps(data), note=note,
                       excluded=int(excluded))
-        return jsonify(_event(c.execute("SELECT * FROM batch_events WHERE id=?", (eid,)).fetchone()))
+        try:
+            low = inventory_api.sync_event(c, bid, eid, ts, kind, data)
+        except inventory_api.BookingError as x:
+            c.rollback()
+            return _err(str(x), x.code)
+        return jsonify({**_event(c.execute("SELECT * FROM batch_events WHERE id=?", (eid,)).fetchone()),
+                        "inventory_low": low})
 
 
 @bp.route("/api/batches/<int:bid>/events/<int:eid>", methods=["PUT", "DELETE"])
@@ -946,13 +955,20 @@ def event_item(bid, eid):
             return _err("no such event", 404)
         if request.method == "DELETE":
             _delete(c, "batch_events", eid)
+            inventory_api.sync_event(c, bid, eid, row["ts"], row["kind"], None)
             return jsonify({"ok": True})
         e = _event_in(_body(), _event(row))
         if isinstance(e, str):
             return _err(e)
         ts, kind, data, note, excluded = e
         _update(c, "batch_events", eid, ts=ts, kind=kind, data=json.dumps(data), note=note, excluded=int(excluded))
-        return jsonify(_event(c.execute("SELECT * FROM batch_events WHERE id=?", (eid,)).fetchone()))
+        try:
+            low = inventory_api.sync_event(c, bid, eid, ts, kind, data)
+        except inventory_api.BookingError as x:
+            c.rollback()
+            return _err(str(x), x.code)
+        return jsonify({**_event(c.execute("SELECT * FROM batch_events WHERE id=?", (eid,)).fetchone()),
+                        "inventory_low": low})
 
 
 def batch_name(bid: int) -> str | None:
@@ -1344,13 +1360,32 @@ def _x_reference(c, plan, refs: dict) -> str | None:
     return row["uid"]
 
 
+def _x_lots(c, data: dict) -> dict:
+    """Event data for an exchange file: inventory lots as external lot numbers
+    ("item · lot"); the receiving dashboard books nothing."""
+    def ref(d, lot_key="inv_lot", ref_key="lot_ref"):
+        d = dict(d)
+        lid = d.pop(lot_key, None)
+        if lid and not d.get(ref_key):
+            label = inventory_api.lot_label(c, lid)
+            if label:
+                d[ref_key] = label
+        return d
+    d = ref(ref(data), "kin_lot", "kin_ref")
+    if isinstance(d.get("extras"), list):
+        d["extras"] = [ref(x) if isinstance(x, dict) else x for x in d["extras"]]
+    if isinstance(d.get("water_from"), list):
+        d["water_from"] = [ref(x) for x in d["water_from"] if isinstance(x, dict)]
+    return d
+
+
 def _x_batch(c, row, refs: dict) -> dict:
     b = _batch(row)
     evs, snap = _events(c, row["id"]), _snapshots(c, row["id"])
     uid_of = {e["id"]: e["uid"] for e in evs}
     events = []
     for e in evs:
-        d = dict(e["data"])
+        d = _x_lots(c, e["data"])
         if e["kind"] == "addition":
             for k in ("kakemai_lot", "koji_lot"):
                 if k in d:
@@ -1590,6 +1625,12 @@ def _x_batch_in(c, b: dict, i: int, plan_in, tmap: dict, notes: list) -> dict:
     for j in sorted(range(len(evs)), key=lambda j: evs[j].get("kind") != "rice"):   # lots first: additions name them
         e = evs[j]
         data = dict(e["data"]) if isinstance(e.get("data"), dict) else {}
+        for k in ("inv_lot", "kin_lot"):                 # lots of another inventory: not here
+            data.pop(k, None)
+        for k in ("extras", "water_from"):
+            if isinstance(data.get(k), list):
+                data[k] = [{x: v for x, v in r.items() if x != "inv_lot"} if isinstance(r, dict) else r
+                           for r in data[k]]
         if e.get("kind") == "addition":
             for k in ("kakemai_lot", "koji_lot"):
                 if k in data:

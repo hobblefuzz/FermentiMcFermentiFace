@@ -266,6 +266,8 @@ def _inv_line(w) -> str:
         return f"{w['name']}: {_f(w['stock'], 2)} {w['unit']}, minimum {_f(w['min_stock'], 2)} {w['unit']}"
     if w["code"] == "blocked":
         return f"{w['name']}{lot}: blocked, still in stock"
+    if w["code"] == "negative":
+        return f"{w['name']}{lot}: stock {_f(w['stock'], 2)} {w['unit']}, below zero: count it"
     if w["code"] == "expired":
         return f"{w['name']}{lot}: best-before {day(w.get('best_before'))} has passed"
     return f"{w['name']}{lot}: best-before {day(w.get('best_before'))} (in {w.get('days_left')} days)"

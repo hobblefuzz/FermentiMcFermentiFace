@@ -11,15 +11,15 @@
 
   const HELP = "Items are what you keep in stock (rice, microorganisms, chemicals & additives, packaging, water, own categories); "
     + "each delivery is a lot with its lot code, supplier, best-before and price. The stock of a lot is the sum of its movements: "
-    + "receipt, corrections after a count, discards (later also what batches use). Nothing is overwritten: every change is in the "
+    + "receipt, what batches use (booked when a rice lot, an addition or a dilution names the lot), corrections after a count, discards. Nothing is overwritten: every change is in the "
     + "change log. A blocked lot (e.g. a recall) does not count as stock. Warnings: best-before passed or within the days set "
     + "under Fields & categories, and items below their minimum stock (the shopping list). Prices are per kg for items kept in g "
     + "and per L for items kept in ml; the costs of a batch take the price of an item of the same name (Prices).";
   const DEC = { g: 1, kg: 3, ml: 0, L: 2, pcs: 0 };
   const STATUS = { ok: ["", "in stock"], soon: ["warnc", "best-before soon"], expired: ["bad", "expired"],
-                   blocked: ["bad", "blocked"], empty: ["dim", "used up"] };
+                   blocked: ["bad", "blocked"], empty: ["dim", "used up"], negative: ["bad", "below zero: count it"] };
   const FLAG = { low: ["warnc", "below minimum"], expired: ["bad", "expired lot"], soon: ["warnc", "best-before soon"],
-                 blocked: ["bad", "blocked lot"] };
+                 blocked: ["bad", "blocked lot"], negative: ["bad", "stock below zero"] };
   const MOVE = { receipt: "Receipt", use: "Used", produce: "Produced", out: "Out", correct: "Correction", discard: "Discarded" };
   const ROLE = { manufacturer: "Manufacturer", supplier: "Supplier", buyer: "Buyer" };
   const CONTACT = { person: "Contact person", street: "Street", zip: "Postcode", city: "City", country: "Country",
@@ -110,6 +110,7 @@
     const tile = (lbl, val, sub) => `<div class="stat"><div class="lbl">${lbl}</div><div class="val">${val}</div><div class="sub">${sub}</div></div>`;
     const wtext = w => w.code === "low" ? `stock ${qty(w.stock, w.unit)}, minimum ${qty(w.min_stock, w.unit)}`
       : w.code === "blocked" ? `lot ${esc(w.lot || "–")} is blocked and still in stock`
+      : w.code === "negative" ? `lot ${esc(w.lot || "–")}: stock ${qty(w.stock, w.unit)}, more was booked than received — count it`
       : `lot ${esc(w.lot || "–")}: best-before ${dstr(w.best_before)} `
         + (w.days_left < 0 ? `(${-w.days_left} day${w.days_left === -1 ? "" : "s"} ago)` : `(in ${w.days_left} day${w.days_left === 1 ? "" : "s"})`);
     const shopTotal = D.shopping.reduce((s, x) => s + (x.cost || 0), 0);
@@ -122,10 +123,10 @@
         ${items.length ? `<div class="stats">
           ${tile("Items", items.length, `${items.filter(i => i.state.lots_open).length} in stock`)}
           ${tile("Stock value", money(value), partial ? "some lots without a price" : "at lot prices")}
-          ${tile("Warnings", W.length ? `<span class="${W.some(w => w.code === "expired" || w.code === "blocked") ? "bad" : "warnc"}">${W.length}</span>` : "0", "best-before, blocked, minimum")}
+          ${tile("Warnings", W.length ? `<span class="${W.some(w => ["expired", "blocked", "negative"].includes(w.code)) ? "bad" : "warnc"}">${W.length}</span>` : "0", "best-before, blocked, minimum")}
           ${tile("To buy", D.shopping.length, D.shopping.length ? `about ${money(shopTotal)}` : "all above the minimum")}
         </div>` : ""}
-        ${W.length ? `<ul class="ivwarn">${W.map(w => `<li><span class="ivflag ${w.code === "expired" || w.code === "blocked" ? "bad" : "warnc"}">${{ expired: "expired", soon: "best-before", blocked: "blocked", low: "minimum" }[w.code]}</span>
+        ${W.length ? `<ul class="ivwarn">${W.map(w => `<li><span class="ivflag ${["expired", "blocked", "negative"].includes(w.code) ? "bad" : "warnc"}">${{ expired: "expired", soon: "best-before", blocked: "blocked", negative: "count", low: "minimum" }[w.code]}</span>
           <a href="#inventory/${w.item_id}">${esc(w.name)}</a> ${wtext(w)}</li>`).join("")}</ul>` : ""}
         <div class="ivfilter">
           <button class="chip${filter.cat ? "" : " on"}" data-cat="">All <span class="dim">${items.length}</span></button>
