@@ -208,7 +208,7 @@
           </div>
         </div>
         <label class="notes">Note<textarea id="iNote" rows="2">${esc(v(it.note))}</textarea></label>
-        <div class="btns"><button id="iSave" class="go">Save</button><button id="iCancel">Cancel</button></div></div>`;
+        <div class="btns"><button id="itemSave" class="go">Save</button><button id="iCancel">Cancel</button></div></div>`;
       $("iCat").onchange = () => {
         const old = c;
         c = cat($("iCat").value);
@@ -221,7 +221,7 @@
       $("iUnit").onchange = () => { $("iPriceL").textContent = `Default price [${D.currency} per ${pu($("iUnit").value)}]`; };
       box.querySelectorAll("input, select, textarea").forEach(el => el.addEventListener("input", () => setDirty(true)));
       $("iCancel").onclick = () => { setDirty(false); onDone(null); };
-      $("iSave").onclick = async () => {
+      $("itemSave").onclick = async () => {
         const body = { category: c.key, name: $("iName").value, unit: $("iUnit").value, min_stock: num($("iMin").value),
                        price: num($("iPrice").value), manufacturer_id: pid("iMfr"), supplier_id: pid("iSup"),
                        data: readFields($("iFields")), note: $("iNote").value };
@@ -352,9 +352,9 @@
             <div class="sub">A count books the difference as a correction.</div>
           </div>`}
         </div>
-        <label class="notes">Note<textarea id="lNote" rows="2">${esc(v(l.note))}</textarea></label>
-        <div class="btns"><button id="lSave" class="go">Save</button><button id="lCancel">Cancel</button>
-          ${isNew ? "" : `<button class="proonly" data-go="#inventory/trace/${l.id}">🔎 Trace</button><button id="lBlock">${l.blocked ? "Unblock" : "Block"}</button>${made ? "" : '<button id="lDel" class="stop">Delete</button>'}`}</div></div>`;
+        <label class="notes">Note<textarea id="lotNote" rows="2">${esc(v(l.note))}</textarea></label>
+        <div class="btns"><button id="lotSave" class="go">Save</button><button id="lotCancel">Cancel</button>
+          ${isNew ? "" : `<button class="proonly" data-go="#inventory/trace/${l.id}">🔎 Trace</button><button id="lBlock">${l.blocked ? "Unblock" : "Block"}</button>${made ? "" : '<button id="lotDel" class="stop">Delete</button>'}`}</div></div>`;
       box.querySelectorAll("[data-go]").forEach(bt => bt.onclick = () => { location.hash = bt.dataset.go; });
       if ($("lSup")) wirePartner("lSup");
       if ($("lBuyer")) wirePartner("lBuyer");
@@ -362,12 +362,12 @@
       $("lTotal").oninput = () => { const t = num($("lTotal").value), q = num($("lQty").value); if (t != null && q) $("lPrice").value = +(t / q * PER(u)).toFixed(4); };
       $("lPrice").addEventListener("input", () => { $("lTotal").value = ""; });
       const close = () => { lotOpen = null; setDirty(false); render(); };
-      $("lCancel").onclick = close;
-      $("lSave").onclick = async () => {
+      $("lotCancel").onclick = close;
+      $("lotSave").onclick = async () => {
         const rec = $("lRec").value;                   // the same day keeps the time (order of the movements)
         const body = { code: $("lCode").value, supplier_id: made ? null : pid("lSup"), received: rec === dayOf(l.received) ? l.received : tsOf(rec),
                        best_before: $("lBb") ? $("lBb").value : null, price: num($("lPrice").value),
-                       data: $("lFields") ? readFields($("lFields")) : {}, note: $("lNote").value };
+                       data: $("lFields") ? readFields($("lFields")) : {}, note: $("lotNote").value };
         if (!made) body.qty = num($("lQty").value);
         try {
           it = isNew ? await api("POST", `/api/inventory/items/${it.id}/lots`, body) : await api("PUT", `/api/inventory/lots/${l.id}`, body);
@@ -393,7 +393,7 @@
           if (!l.blocked && !confirm("Block this lot? It no longer counts as stock (e.g. a recall or a quality problem).")) return;
           try { it = await api("PUT", `/api/inventory/lots/${l.id}`, { blocked: !l.blocked }); close(); } catch (e) { fail(e); }
         };
-        if ($("lDel")) $("lDel").onclick = async () => {
+        if ($("lotDel")) $("lotDel").onclick = async () => {
           if (!confirm("Delete this lot with its movements? The change log keeps it.")) return;
           try { it = await api("DELETE", `/api/inventory/lots/${l.id}`); close(); } catch (e) { fail(e); }
         };
@@ -432,15 +432,15 @@
       if (!isNew) { try { dl = (await api("GET", `/api/partners/${p.id}`)).deliveries || []; } catch (e) { /* the form still works */ } }
       $("pForm").innerHTML = `<div class="mform"><div class="mgroups">
           <div class="mgroup"><h3>${isNew ? "New partner" : "Partner"}</h3>
-            <label>Name<input class="txt" id="pName" maxlength="80" value="${esc(v(p.name))}"></label>
+            <label>Name<input class="txt" id="ptName" maxlength="80" value="${esc(v(p.name))}"></label>
             ${Object.entries(ROLE).map(([k, l]) => `<label class="chk"><input type="checkbox" data-role="${k}"${(p.roles || []).includes(k) ? " checked" : ""}> ${l}</label>`).join("")}
           </div>
           <div class="mgroup"><h3>Contact</h3>
             ${Object.entries(CONTACT).map(([k, l]) => `<label>${l}<input class="txt" data-ct="${k}" maxlength="120" value="${esc(v(ct[k]))}"></label>`).join("")}
           </div></div>
-        <label class="notes">Note<textarea id="pNote" rows="2">${esc(v(p.note))}</textarea></label>
-        <div class="btns"><button id="pSave" class="go">Save</button><button id="pCancel">Cancel</button>
-          ${isNew ? "" : '<button id="pDel" class="stop">Delete</button>'}</div>
+        <label class="notes">Note<textarea id="ptNote" rows="2">${esc(v(p.note))}</textarea></label>
+        <div class="btns"><button id="ptSave" class="go">Save</button><button id="pCancel">Cancel</button>
+          ${isNew ? "" : '<button id="ptDel" class="stop">Delete</button>'}</div>
         ${dl.length ? `<h3 class="subhead">Went out to ${esc(p.name)}</h3><div class="tablewrap"><table class="list">
           <thead><tr><th>Date</th><th>Item</th><th>Lot</th><th>Quantity</th><th>Batch</th><th>Note</th></tr></thead>
           <tbody>${dl.map(x => `<tr><td>${dstr(dayOf(x.ts))}</td><td class="nm"><a href="#inventory/${x.item_id}">${esc(x.item)}</a></td>
@@ -450,8 +450,8 @@
       const box = $("pForm");
       box.querySelectorAll("input, textarea").forEach(el => el.addEventListener("input", () => setDirty(true)));
       $("pCancel").onclick = () => { setDirty(false); open = null; render(); };
-      $("pSave").onclick = async () => {
-        const body = { name: $("pName").value, note: $("pNote").value,
+      $("ptSave").onclick = async () => {
+        const body = { name: $("ptName").value, note: $("ptNote").value,
                        roles: [...box.querySelectorAll("[data-role]:checked")].map(x => x.dataset.role),
                        contact: Object.fromEntries([...box.querySelectorAll("[data-ct]")].map(x => [x.dataset.ct, x.value])) };
         try {
@@ -459,11 +459,11 @@
           setDirty(false); open = null; await load(); render();
         } catch (e) { fail(e); }
       };
-      if ($("pDel")) $("pDel").onclick = async () => {
+      if ($("ptDel")) $("ptDel").onclick = async () => {
         if (!confirm(`Delete ${p.name}?`)) return;
         try { await api("DELETE", `/api/partners/${p.id}`); setDirty(false); open = null; await load(); render(); } catch (e) { fail(e); }
       };
-      $("pName").focus();
+      $("ptName").focus();
     };
     render();
   }
@@ -614,7 +614,7 @@
               <label class="chk"><input type="checkbox" data-c="${i}.perishable"${c.perishable ? " checked" : ""}> best-before</label>
               <button class="x" data-cdel="${i}" title="Remove the category">✕</button></div>
             ${table(c.fields, "own:" + i)}</div>`).join("") || '<p class="hint">None yet.</p>'}
-          <div class="btns"><button id="sAddCat">+ Category</button><button id="sSave" class="go">Save</button></div>
+          <div class="btns"><button id="sAddCat">+ Category</button><button id="catSave" class="go">Save</button></div>
         </section>`;
       const field = path => { const [w, i, k] = path.split("."); return [listOf(w)[+i], k]; };
       vi.querySelectorAll("[data-f]").forEach(el => el.oninput = el.onchange = () => {
@@ -633,7 +633,7 @@
       $("sAddCat").onclick = () => { S.own.push({ label: "New category", unit: "pcs", perishable: true, fields: [] }); setDirty(true); render(); };
       $("sWarn").oninput = () => { S.warn_days = $("sWarn").value; setDirty(true); };
       $("sPlanNeed").onchange = () => { S.plan_need = $("sPlanNeed").checked; setDirty(true); };
-      $("sSave").onclick = async () => {
+      $("catSave").onclick = async () => {
         try { S = await api("PUT", "/api/inventory/settings", { extra: S.extra, own: S.own, warn_days: S.warn_days, plan_need: S.plan_need }); setDirty(false); await load(); render(); }
         catch (e) { fail(e); }
       };

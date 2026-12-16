@@ -584,7 +584,7 @@
           <div class="headbtns"><button id="sEdit">${editing ? "Close editor" : "Edit tasks"}</button></div></div>
         ${anchorsBar()}
         ${editing ? `<div class="tasksedit"><div id="sTasks"></div>
-          <div class="btns"><button id="sSave" class="go">Save tasks</button><button id="sCancel">Cancel</button></div></div>` : ""}
+          <div class="btns"><button id="taskSave" class="go">Save tasks</button><button id="sCancel">Cancel</button></div></div>` : ""}
         ${S.tasks.length ? `<div class="tablewrap"><table class="list sched">
           <thead><tr><th></th><th>Date</th><th>Task</th><th>Temp</th><th>At</th></tr></thead>
           <tbody>
@@ -601,7 +601,7 @@
       if (editing) {
         const ed = tasksEditor($("sTasks"), structuredClone(b.plan.tasks), () => b.plan, () => setDirty(true), false);
         $("sCancel").onclick = () => { editing = false; setDirty(false); render(); };
-        $("sSave").onclick = async () => {
+        $("taskSave").onclick = async () => {
           try {
             const nb = await api("PUT", `/api/batches/${b.id}/tasks`, { tasks: ed.tasks() });
             b.plan.tasks = nb.plan.tasks; editing = false; setDirty(false); await load();
