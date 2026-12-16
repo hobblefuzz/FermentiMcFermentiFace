@@ -1,14 +1,14 @@
 """Inventory: items, lots and movements.
 
-  item      what is bought (later also made): category, name, the unit its
+  item      what is bought or made: category, name, the unit its
             stock is kept in, minimum stock, default price, the
             manufacturer and the usual supplier (partners), the item fields
             of its category
   lot       one delivery of an item: lot code, supplier, received,
             best-before, price, the lot fields of its category;
-            blocked = not to be used (e.g. a recall). origin 'purchase' now;
-            'production' (with the batch and event it came from) is kept
-            free for made goods such as koji or bottled sake.
+            blocked = not to be used (e.g. a recall). origin 'purchase', or
+            'production' with the batch and event it came from (bottled
+            sake from a bottling step, sake kasu from a pressing).
   movement  a change of a lot's stock: receipt (+), use (-, by a batch),
             produce (+), out (-, sold or given away), correct (+/-, after a
             count), discard (-). The stock of a lot is the sum of its
@@ -39,7 +39,7 @@ from . import water as W
 UNITS = ("g", "kg", "ml", "L", "pcs")
 FIELD_TYPES = ("text", "number", "date", "year", "select")          # for extra fields
 MOVE_KINDS = ("receipt", "use", "produce", "out", "correct", "discard")
-MANUAL_MOVES = ("correct", "discard")
+MANUAL_MOVES = ("out", "correct", "discard")             # booked by hand (out: to a buyer)
 ROLES = ("manufacturer", "supplier", "buyer")
 CONTACT = ("person", "street", "zip", "city", "country", "email", "phone", "web")
 WARN_DAYS = 30
@@ -96,6 +96,12 @@ CATEGORIES = [
     ]},
     {"key": "water", "label": "Water", "unit": "L", "perishable": True, "fields": [
         _f("source_id", "Water source", "water_source", hint="its analysis from the water area"),
+    ]},
+    {"key": "product", "label": "Products", "unit": "pcs", "perishable": True, "fields": [
+        _f("kind", "Type", "select", options=[("sake", "Sake (bottled)"), ("kasu", "Sake kasu"), ("koji", "Koji"),
+                                               ("other", "Other")]),
+        _f("size_ml", "Bottle size", "number", "ml", hint="bottled sake: bottlings of this size offer the item"),
+        _f("abv", "ABV", "number", "%", level="lot"),
     ]},
 ]
 BUILTIN = {c["key"]: c for c in CATEGORIES}
@@ -276,7 +282,7 @@ def clean_partner(d) -> dict:
 # ---------------------------------------------------------------- stock
 def lot_state(lot: dict, moves: list[dict], today: str, warn_days: int) -> dict:
     """Received, used, stock and status of a lot (moves: its live movements)."""
-    received = sum(m["qty"] for m in moves if m["kind"] == "receipt")
+    received = sum(m["qty"] for m in moves if m["kind"] in ("receipt", "produce"))
     stock = round(sum(m["qty"] for m in moves), 6)
     bb = lot.get("best_before")
     days = None
@@ -348,6 +354,7 @@ def shopping(items: list[dict], planned: dict | None = None) -> list[dict]:
 # ---------------------------------------------------------------- bookings
 MASS, VOLUME = {"g": 1.0, "kg": 1000.0}, {"ml": 1.0, "L": 1000.0}
 MAX_WATER_ROWS = 6
+MAX_PACK_ROWS = 10
 
 
 def convert(amount: float, unit: str, to: str, density: float | None = None) -> float | None:
@@ -393,9 +400,59 @@ def water_rows(rows) -> list[dict]:
     return out[:MAX_WATER_ROWS]
 
 
+def pack_rows(rows) -> list[dict]:
+    """Packaging taken at a bottling: [{inv_lot | lot_ref, qty}] (qty in the item's unit)."""
+    out = []
+    for r in rows if isinstance(rows, list) else []:
+        if not isinstance(r, dict):
+            continue
+        q = num(r.get("qty"), 0)
+        link = lot_link(r)
+        if q and link:
+            out.append({**link, "qty": q})
+    return out[:MAX_PACK_ROWS]
+
+
+def product_ref(v):
+    """An inventory item a batch makes something into: its id, "new" (an item
+    of the default name is found or made), else None."""
+    return "new" if v == "new" else ref(v)
+
+
+def size_name(ml: float) -> str:
+    return f"{ml / 1000:g} L" if ml >= 1000 else f"{ml:g} ml"
+
+
+def products(kind: str, data: dict) -> list[dict]:
+    """What an event of a batch makes into inventory lots: [{key, item (id |
+    "new"), amount, unit, new: the item made for "new"}]. key: where the item
+    is named in the event data ("bottles.<i>", "kasu_item")."""
+    d, out = data or {}, []
+    if kind == "step" and d.get("step") == "bottling":
+        for i, b in enumerate(d.get("bottles") or []):
+            if b.get("inv_item") and b.get("count"):
+                out.append({"key": f"bottles.{i}", "item": b["inv_item"], "amount": b["count"] * b["size_ml"],
+                            "unit": "ml", "count": b["count"], "size_ml": b["size_ml"],
+                            "new": {"name": f"Sake {size_name(b['size_ml'])}", "unit": "pcs",
+                                    "data": {"kind": "sake", "size_ml": b["size_ml"]}}})
+    if kind == "press" and d.get("kasu_item") and d.get("kasu_g"):
+        out.append({"key": "kasu_item", "item": d["kasu_item"], "amount": d["kasu_g"], "unit": "g",
+                    "new": {"name": "Sake kasu", "unit": "kg", "data": {"kind": "kasu"}}})
+    return out
+
+
+def made_qty(p: dict, unit: str) -> float | None:
+    """The quantity of a product entry in the unit its item is kept in:
+    bottles as pieces, else converted (ml / L, g / kg)."""
+    if unit == "pcs":
+        return float(p["count"]) if p.get("count") else None
+    return convert(p["amount"], p["unit"], unit)
+
+
 def bookings(kind: str, data: dict) -> list[dict]:
     """What an event of a batch takes from inventory lots:
-    [{lot_id, amount, unit, what}] (entries with an external lot number book nothing)."""
+    [{lot_id, amount, unit, what}] (entries with an external lot number book
+    nothing; unit None: in the item's unit)."""
     out = []
     d = data or {}
     if kind == "rice":
@@ -412,6 +469,10 @@ def bookings(kind: str, data: dict) -> list[dict]:
         for r in d.get("water_from") or []:
             if r.get("inv_lot") and r.get("ml"):
                 out.append({"lot_id": r["inv_lot"], "amount": r["ml"], "unit": "ml", "what": "water"})
+    if kind == "step":
+        for r in d.get("pack") or []:
+            if r.get("inv_lot") and r.get("qty"):
+                out.append({"lot_id": r["inv_lot"], "amount": r["qty"], "unit": None, "what": "packaging"})
     return out
 
 

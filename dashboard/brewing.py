@@ -821,8 +821,12 @@ def batch_item(bid):
         if not row:
             return _err("no such batch", 404)
         if request.method == "DELETE":
+            try:
+                inventory_api.drop_batch(c, bid)          # its bookings go, the stock comes back
+            except inventory_api.BookingError as x:
+                c.rollback()
+                return _err(str(x), x.code)
             _delete(c, "batches", bid)
-            inventory_api.drop_batch(c, bid)              # its bookings go, the stock comes back
             return jsonify({"ok": True})
         if request.method == "PUT":
             b = _body()
@@ -954,8 +958,12 @@ def event_item(bid, eid):
         if not row or not _get_batch(c, bid):
             return _err("no such event", 404)
         if request.method == "DELETE":
+            try:
+                inventory_api.sync_event(c, bid, eid, row["ts"], row["kind"], None)
+            except inventory_api.BookingError as x:
+                c.rollback()
+                return _err(str(x), x.code)
             _delete(c, "batch_events", eid)
-            inventory_api.sync_event(c, bid, eid, row["ts"], row["kind"], None)
             return jsonify({"ok": True})
         e = _event_in(_body(), _event(row))
         if isinstance(e, str):
@@ -1374,8 +1382,13 @@ def _x_lots(c, data: dict) -> dict:
     d = ref(ref(data), "kin_lot", "kin_ref")
     if isinstance(d.get("extras"), list):
         d["extras"] = [ref(x) if isinstance(x, dict) else x for x in d["extras"]]
-    if isinstance(d.get("water_from"), list):
-        d["water_from"] = [ref(x) for x in d["water_from"] if isinstance(x, dict)]
+    for k in ("water_from", "pack"):
+        if isinstance(d.get(k), list):
+            d[k] = [ref(x) for x in d[k] if isinstance(x, dict)]
+    d.pop("kasu_item", None)                          # products of this inventory
+    if isinstance(d.get("bottles"), list):
+        d["bottles"] = [{k: v for k, v in x.items() if k != "inv_item"} if isinstance(x, dict) else x
+                        for x in d["bottles"]]
     return d
 
 
@@ -1625,11 +1638,11 @@ def _x_batch_in(c, b: dict, i: int, plan_in, tmap: dict, notes: list) -> dict:
     for j in sorted(range(len(evs)), key=lambda j: evs[j].get("kind") != "rice"):   # lots first: additions name them
         e = evs[j]
         data = dict(e["data"]) if isinstance(e.get("data"), dict) else {}
-        for k in ("inv_lot", "kin_lot"):                 # lots of another inventory: not here
+        for k in ("inv_lot", "kin_lot", "kasu_item"):    # lots and items of another inventory: not here
             data.pop(k, None)
-        for k in ("extras", "water_from"):
+        for k in ("extras", "water_from", "pack", "bottles"):
             if isinstance(data.get(k), list):
-                data[k] = [{x: v for x, v in r.items() if x != "inv_lot"} if isinstance(r, dict) else r
+                data[k] = [{x: v for x, v in r.items() if x not in ("inv_lot", "inv_item")} if isinstance(r, dict) else r
                            for r in data[k]]
         if e.get("kind") == "addition":
             for k in ("kakemai_lot", "koji_lot"):

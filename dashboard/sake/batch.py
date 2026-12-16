@@ -150,6 +150,8 @@ def clean_data(kind: str, data) -> dict:
         out = {k: v for k, v in out.items() if k not in ("abv", "target_abv") or 0 < v < 100}
         if kind == "dilution" and INV.water_rows(data.get("water_from")):
             out["water_from"] = INV.water_rows(data.get("water_from"))
+        if kind == "press" and INV.product_ref(data.get("kasu_item")) and out.get("kasu_g"):
+            out["kasu_item"] = INV.product_ref(data.get("kasu_item"))      # the kasu as a lot (inventory_api.py)
         return out
     if kind == "addition":
         out = {"stage": _text(data.get("stage"))}

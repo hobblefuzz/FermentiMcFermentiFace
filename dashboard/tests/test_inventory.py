@@ -38,7 +38,7 @@ class Logic(unittest.TestCase):
         again = I.clean_config(cfg)                                     # keys stay
         self.assertEqual(again["extra"]["rice"][0]["key"], origin["key"])
         cats = {c["key"]: c for c in I.categories(cfg)}
-        self.assertEqual(len(cats), 6)
+        self.assertEqual(len(cats), 7)
         x = I.clean_item({"category": "rice", "name": " Yamada 60 ", "data": {
             "variety": "Yamada Nishiki", "polish_pct": "60", "protein_g": "x", "year": 2025, origin["key"]: "Hyogo",
             moist["key"]: 14}}, cats)
@@ -166,7 +166,7 @@ class Api(unittest.TestCase):
         c = self.c
         inv = c.get("/api/inventory").get_json()
         self.assertEqual(([x["key"] for x in inv["categories"]], inv["items"], inv["partners"]),
-                         (["rice", "micro", "chem", "pack", "water"], [], []))
+                         (["rice", "micro", "chem", "pack", "water", "product"], [], []))
         sup = c.post("/api/partners", json={"name": "Sake Supply", "roles": ["supplier", "x"],
                                             "contact": {"city": "Kobe", "bad": 1}}).get_json()
         self.assertEqual((sup["roles"], sup["contact"]), (["supplier"], {"city": "Kobe"}))
@@ -344,6 +344,72 @@ class Api(unittest.TestCase):
         self.assertIn("Tane-koji", sh())
         c.post(f"/api/batches/{b['id']}/start")
         self.assertNotIn("Yamada 60", sh())                                    # started: not planned any more
+
+    def test_products(self):
+        c = self.c
+        item = lambda body: c.post("/api/inventory/items", json=body).get_json()
+        lot = lambda iid, body: c.post(f"/api/inventory/items/{iid}/lots", json=body).get_json()["lots"][-1]
+        bottle = item({"category": "pack", "name": "Bottle 720 ml", "unit": "pcs", "data": {"kind": "bottle", "size_ml": 720}})
+        bl = lot(bottle["id"], {"code": "G1", "qty": 50, "price": 0.8})
+        cap = item({"category": "pack", "name": "Cap", "unit": "pcs", "data": {"kind": "closure"}})
+        cl = lot(cap["id"], {"code": "C1", "qty": 100, "price": 0.1})
+        buyer = c.post("/api/partners", json={"name": "Wine shop", "roles": ["buyer"]}).get_json()
+        b = c.post("/api/batches", json={"name": "261218"}).get_json()
+        bid = b["id"]
+        c.post(f"/api/batches/{bid}/start", json={"ts": 1000})
+        ev = lambda body: c.post(f"/api/batches/{bid}/events", json=body).get_json()
+        stock = lambda iid: c.get(f"/api/inventory/items/{iid}").get_json()["state"]["stock"]
+        # pressing: the kasu into a new product item (kg)
+        pr = ev({"kind": "press", "ts": 2000, "data": {"volume_l": 2, "abv": 17, "kasu_g": 1500, "kasu_item": "new"}})
+        kasu = c.get(f"/api/inventory/items/{pr['data']['kasu_item']}").get_json()
+        self.assertEqual((kasu["name"], kasu["unit"], kasu["category"], kasu["state"]["stock"]), ("Sake kasu", "kg", "product", 1.5))
+        self.assertEqual((kasu["lots"][0]["code"], kasu["lots"][0]["origin"], kasu["lots"][0]["batch"]), ("261218", "production", "261218"))
+        # bottling: 10 bottles into "Sake 720 ml", bottles and caps from their lots
+        step = {"kind": "step", "ts": 3000, "data": {"step": "bottling", "lot": "B-1",
+                "bottles": [{"size_ml": 720, "count": 10, "inv_item": "new"}],
+                "pack": [{"inv_lot": bl["id"], "qty": 10}, {"inv_lot": cl["id"], "qty": 10}, {"lot_ref": "L-9", "qty": 10}]}}
+        st = ev(step)
+        sid = st["data"]["bottles"][0]["inv_item"]
+        sake = c.get(f"/api/inventory/items/{sid}").get_json()
+        self.assertEqual((sake["name"], sake["unit"], sake["data"]["size_ml"], sake["state"]["stock"]), ("Sake 720 ml", "pcs", 720, 10))
+        sl = sake["lots"][0]
+        self.assertEqual((sl["code"], sl["received_qty"]), ("B-1", 10))
+        self.assertEqual((stock(bottle["id"]), stock(cap["id"])), (40, 90))
+        costs = c.get(f"/api/batches/{bid}/yield").get_json()["costs"]
+        self.assertIn("Bottle 720 ml · lot G1", [x["name"] for x in costs["lines"]])
+        self.assertAlmostEqual(sl["price"], costs["per_l_bottled"] * 0.72, 3)     # costs per bottle
+        self.assertEqual(c.delete(f"/api/inventory/lots/{sl['id']}").status_code, 409)
+        x = next(e for e in c.get(f"/api/batches/{bid}/export.json").get_json()["batches"][0]["events"]
+                 if e["kind"] == "step")["data"]
+        self.assertEqual(([r.get("lot_ref") for r in x["pack"]], x["bottles"]),
+                         (["Bottle 720 ml · G1", "Cap · C1", "L-9"], [{"size_ml": 720, "count": 10}]))
+        # out to a buyer
+        r = c.post(f"/api/inventory/lots/{sl['id']}/moves", json={"kind": "out", "qty": 4, "partner_id": buyer["id"],
+                                                               "note": "invoice 17"})
+        self.assertEqual(r.get_json()["state"]["stock"], 6)
+        out = next(m for m in r.get_json()["moves"] if m["kind"] == "out")
+        self.assertEqual((out["qty"], out["partner"]), (-4, "Wine shop"))
+        d = c.get(f"/api/partners/{buyer['id']}").get_json()["deliveries"]
+        self.assertEqual([(x["item"], x["lot"], x["qty"], x["batch"]) for x in d], [("Sake 720 ml", "B-1", 4, "261218")])
+        self.assertEqual(c.delete(f"/api/partners/{buyer['id']}").status_code, 409)
+        # fewer bottles: the lot follows; the same item stays
+        step["data"]["bottles"] = st["data"]["bottles"]
+        step["data"]["bottles"][0]["count"] = 8
+        c.put(f"/api/batches/{bid}/events/{st['id']}", json=step)
+        self.assertEqual(stock(sid), 4)
+        self.assertEqual(len(c.get(f"/api/inventory/items/{sid}").get_json()["lots"]), 1)
+        # deleting the bottling: not while bottles went out
+        r = c.delete(f"/api/batches/{bid}/events/{st['id']}")
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("delete it in the inventory", r.get_json()["error"])
+        self.assertEqual(stock(bottle["id"]), 40)                              # rolled back
+        self.assertEqual(c.delete(f"/api/inventory/moves/{out['id']}").status_code, 200)
+        self.assertEqual(c.delete(f"/api/batches/{bid}/events/{st['id']}").status_code, 200)
+        self.assertEqual((stock(sid), stock(bottle["id"]), stock(cap["id"])), (0, 50, 100))
+        self.assertEqual(c.get(f"/api/inventory/items/{sid}").get_json()["lots"], [])
+        # the batch deleted: its kasu lot goes too
+        self.assertEqual(c.delete(f"/api/batches/{bid}").status_code, 200)
+        self.assertEqual(stock(kasu["id"]), 0)
 
     def test_settings(self):
         c = self.c

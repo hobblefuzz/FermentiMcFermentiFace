@@ -3,9 +3,12 @@ and analyses of the finished sake (not part of the moromi course).
 
 Logged as batch events:
   kind "step":      {step, volume_l?, temp_c?, hold_min?, method?, vessel?,
-                     name? (step "other"), bottles?: [{size_ml, count}], lot?}
+                     name? (step "other"), bottles?: [{size_ml, count,
+                     inv_item?}], lot?, pack?: [{inv_lot | lot_ref, qty}]}
                     volume_l = in the tank after the step; bottling: what
-                    went into bottles (the bottles, else volume_l)
+                    went into bottles (the bottles, else volume_l);
+                    inv_item: the product item the bottles go into as a lot,
+                    pack: packaging taken from inventory lots (inventory_api.py)
   kind "analysis":  {sample?, brix?, sg? | flask_empty_g + flask_water_g +
                      flask_sample_g, abv?, smv?, acidity?, amino? (san-do;
                      titrated: acid_ml / amino_ml + setup, sake/calc.py), ph?,
@@ -21,6 +24,7 @@ import math
 
 from . import analysis as A
 from . import calc as CALC
+from . import inventory as INV
 from .numeric import xround
 
 STEPS = {"oribiki": "Ori-biki", "filtration": "Filtration", "hiire": "Hiire", "storage": "Storage",
@@ -62,9 +66,12 @@ def clean_step(data) -> dict:
         if isinstance(b, dict):
             size, n = _num(b.get("size_ml")), _num(b.get("count"))
             if size and size > 0 and n and n >= 1:
-                bottles.append({"size_ml": size, "count": int(n)})
+                item = INV.product_ref(b.get("inv_item"))
+                bottles.append({"size_ml": size, "count": int(n), **({"inv_item": item} if item else {})})
     if bottles and out["step"] == "bottling":
         out["bottles"] = bottles[:MAX_BOTTLE_ROWS]
+    if out["step"] == "bottling" and INV.pack_rows(d.get("pack")):
+        out["pack"] = INV.pack_rows(d.get("pack"))
     return out
 
 

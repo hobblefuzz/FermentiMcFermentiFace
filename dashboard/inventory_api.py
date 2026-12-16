@@ -128,15 +128,16 @@ def _lot_item(c, lid):
 
 
 def sync_event(c, bid: int, eid: int, ts: float, kind: str, data: dict | None) -> list[dict]:
-    """Book what the event takes from inventory lots (data None: deleted, its
-    bookings go). Unchanged bookings stay; returns lots now below zero."""
+    """Book what the event takes from inventory lots and the lots it makes
+    (data None: deleted, its bookings go). Unchanged bookings stay; returns
+    lots now below zero."""
     want = {}
     for b in I.bookings(kind, data) if data is not None else []:
         row = _lot_item(c, b["lot_id"])
         if not row:
             raise BookingError(f"{b['what'] or 'inventory'}: no such lot", 404)
         dens = I.num(json.loads(row["data"] or "{}").get("density"), 0)
-        q = I.convert(b["amount"], b["unit"], row["unit"], dens)
+        q = b["amount"] if b["unit"] is None else I.convert(b["amount"], b["unit"], row["unit"], dens)
         if q is None:
             raise BookingError(f"{row['name']} is kept in {row['unit']}, the amount is in {b['unit']}: give the item "
                                f"a density (g/ml) to convert")
@@ -154,6 +155,7 @@ def sync_event(c, bid: int, eid: int, ts: float, kind: str, data: dict | None) -
         if row["blocked"] and not (r and abs(-r["qty"] - q) <= 1e-9):
             raise BookingError(f"{row['name']}, lot {row['code'] or '–'} is blocked", 409)
         BR._insert(c, "inv_moves", lot_id=lid, ts=ts, kind="use", qty=-round(q, 6), batch_id=bid, event_id=eid)
+    _sync_made(c, bid, eid, ts, kind, data)               # after the packaging: it is part of the costs
     low = []
     for lid in want:
         stock = c.execute(f"SELECT COALESCE(SUM(qty), 0) FROM inv_moves WHERE lot_id=? AND {LIVE}", (lid,)).fetchone()[0]
@@ -164,8 +166,99 @@ def sync_event(c, bid: int, eid: int, ts: float, kind: str, data: dict | None) -
     return low
 
 
+def _drop_made(c, lot):
+    """A lot a batch made goes with its event, unless it moved on since."""
+    n = c.execute(f"SELECT COUNT(*) FROM inv_moves WHERE lot_id=? AND kind!='produce' AND {LIVE}", (lot["id"],)).fetchone()[0]
+    if n:
+        it = c.execute("SELECT name FROM inv_items WHERE id=?", (lot["item_id"],)).fetchone()
+        raise BookingError(f"{it['name']}, lot {lot['code'] or '–'}: {n} movement{'s' if n > 1 else ''} since it was "
+                           f"made (deliveries, counts); delete {'them' if n > 1 else 'it'} in the inventory first", 409)
+    for (mid,) in c.execute(f"SELECT id FROM inv_moves WHERE lot_id=? AND {LIVE}", (lot["id"],)).fetchall():
+        BR._delete(c, "inv_moves", mid)
+    BR._delete(c, "inv_lots", lot["id"])
+
+
+def _unit_cost(c, bid) -> float | None:
+    """The batch's costs per litre of bottled sake (at the bottling ABV)."""
+    row = BR._get_batch(c, bid)
+    batch = BR._batch(row)
+    try:
+        p = BR.B.production(batch, BR._events(c, bid), BR._prices(c), inv=BR._inv(c, batch))
+    except Exception:                                    # a cost is a nicety: the bottling is still booked
+        return None
+    return p["costs"].get("per_l_bottled")
+
+
+def _new_product(c, spec) -> int:
+    """The product item of the default name (found, else made)."""
+    row = c.execute(f"SELECT id FROM inv_items WHERE category='product' AND name=? AND {LIVE}", (spec["name"],)).fetchone()
+    if row:
+        return row["id"]
+    return BR._insert(c, "inv_items", category="product", name=spec["name"], unit=spec["unit"],
+                      data=json.dumps(spec["data"]))
+
+
+def _sync_made(c, bid, eid, ts, kind, data):
+    """The lots an event makes (bottled sake, sake kasu): one per item, origin
+    'production'; "new" items are made and named in the event data."""
+    made = I.products(kind, data) if data is not None else []
+    if any(p["item"] == "new" for p in made):
+        for p in made:
+            if p["item"] == "new":
+                p["item"] = _new_product(c, p["new"])
+                if p["key"] == "kasu_item":
+                    data["kasu_item"] = p["item"]
+                else:
+                    data["bottles"][int(p["key"].split(".")[1])]["inv_item"] = p["item"]
+        BR._update(c, "batch_events", eid, data=json.dumps(data))
+    want = {}
+    for p in made:
+        it = _get_item(c, p["item"])
+        if not it:
+            raise BookingError("the product item no longer exists", 404)
+        q = I.made_qty(p, it["unit"])
+        if q is None:
+            raise BookingError(f"{it['name']} is kept in {it['unit']}: bottles go into pieces, ml or L; kasu into g or kg")
+        w = want.setdefault(it["id"], {"qty": 0.0, "item": it, "ml": 0.0, "pcs": 0})
+        w["qty"] += q
+        w["ml"] += p["amount"] if p["unit"] == "ml" else 0
+        w["pcs"] += p.get("count") or 0
+    have = {r["item_id"]: r for r in c.execute(
+        f"SELECT * FROM inv_lots WHERE event_id=? AND origin='production' AND {LIVE}", (eid,))}
+    for iid, lot in have.items():
+        if iid not in want:
+            _drop_made(c, lot)
+    if not want:
+        return
+    bname = BR._get_batch(c, bid)["name"]
+    code = I.text((data or {}).get("lot"), 60) or bname
+    cost = None
+    for iid, w in want.items():
+        lot = have.get(iid)
+        if lot:
+            BR._update(c, "inv_lots", lot["id"], code=code, received=ts)
+            mv = c.execute(f"SELECT * FROM inv_moves WHERE lot_id=? AND kind='produce' AND {LIVE}", (lot["id"],)).fetchone()
+            if mv and (abs(mv["qty"] - w["qty"]) > 1e-9 or mv["ts"] != ts):
+                BR._update(c, "inv_moves", mv["id"], qty=round(w["qty"], 6), ts=ts)
+            elif not mv:
+                BR._insert(c, "inv_moves", lot_id=lot["id"], ts=ts, kind="produce", qty=round(w["qty"], 6),
+                           batch_id=bid, event_id=eid)
+            continue
+        price = None                                   # bottled sake: the batch's costs per bottle (per L)
+        if w["ml"] and w["item"]["unit"] in ("pcs", "ml", "L"):
+            cost = _unit_cost(c, bid) if cost is None else cost
+            if cost is not None:
+                price = cost * w["ml"] / 1000 / w["pcs"] if w["item"]["unit"] == "pcs" else cost
+        lid = BR._insert(c, "inv_lots", item_id=iid, code=code, received=ts, origin="production", batch_id=bid,
+                         event_id=eid, price=None if price is None else round(price, 4))
+        BR._insert(c, "inv_moves", lot_id=lid, ts=ts, kind="produce", qty=round(w["qty"], 6), batch_id=bid, event_id=eid)
+
+
 def drop_batch(c, bid: int):
-    """A batch deleted: its bookings go (the stock comes back)."""
+    """A batch deleted: its bookings go (the stock comes back), the lots it
+    made too unless they moved on (BookingError)."""
+    for lot in c.execute(f"SELECT * FROM inv_lots WHERE batch_id=? AND origin='production' AND {LIVE}", (bid,)).fetchall():
+        _drop_made(c, lot)
     for r in c.execute(f"SELECT id FROM inv_moves WHERE batch_id=? AND kind='use' AND {LIVE}", (bid,)).fetchall():
         BR._delete(c, "inv_moves", r["id"])
 
@@ -309,7 +402,10 @@ def _item_out(c, iid):
         return None
     it = items[0]
     names = {r["id"]: r["name"] for r in c.execute("SELECT id, name FROM batches")}
-    it["moves"] = sorted(({**m, "lot": l["code"], "batch": names.get(m["batch_id"])}
+    pnames = {r["id"]: r["name"] for r in c.execute("SELECT id, name FROM partners")}
+    for l in it["lots"]:
+        l["batch"] = names.get(l["batch_id"])
+    it["moves"] = sorted(({**m, "lot": l["code"], "batch": names.get(m["batch_id"]), "partner": pnames.get(m["partner_id"])}
                           for l in it["lots"] for m in moves.get(l["id"], [])),
                          key=lambda m: (m["ts"], m["id"]), reverse=True)
     return it
@@ -333,8 +429,9 @@ def inv_item(iid):
             return BR._err("no such item", 404)
         if request.method == "DELETE":
             if c.execute(f"SELECT 1 FROM inv_moves m JOIN inv_lots l ON l.id=m.lot_id WHERE l.item_id=? AND "
-                         f"m.kind='use' AND m.deleted IS NULL AND l.deleted IS NULL", (iid,)).fetchone():
-                return BR._err("batches used this item: it stays for their costs and the trace", 409)
+                         f"m.kind IN ('use', 'produce', 'out') AND m.deleted IS NULL AND l.deleted IS NULL",
+                         (iid,)).fetchone():
+                return BR._err("batches used or made this item, or it went out: it stays for the costs and the trace", 409)
             BR._delete(c, "inv_items", iid)
             return jsonify({"ok": True})
         if request.method == "PUT":
@@ -386,6 +483,8 @@ def inv_lot(lid):
             return BR._err("no such lot", 404)
         iid = row["item_id"]
         if request.method == "DELETE":
+            if row["origin"] == "production":
+                return BR._err("a batch made this lot: change or delete the batch's bottling or pressing", 409)
             used = c.execute(f"SELECT COUNT(*) FROM inv_moves WHERE lot_id=? AND kind NOT IN "
                              f"('receipt', 'correct', 'discard') AND {LIVE}", (lid,)).fetchone()[0]
             if used:
@@ -437,11 +536,14 @@ def inv_move_new(lid):
             qty = I.num(b.get("qty"))
             if not qty:
                 return BR._err("enter a quantity")
-            if kind == "discard":
+            if kind in ("discard", "out"):
                 qty = -abs(qty)
         else:
-            return BR._err("kind: correct, discard or count")
-        BR._insert(c, "inv_moves", lot_id=lid, ts=ts, kind=kind, qty=qty, note=note)
+            return BR._err("kind: out, correct, discard or count")
+        partner = I.ref(b.get("partner_id")) if kind == "out" else None
+        if not _partner_ok(c, partner):
+            return BR._err("no such partner", 404)
+        BR._insert(c, "inv_moves", lot_id=lid, ts=ts, kind=kind, qty=qty, note=note, partner_id=partner)
         return jsonify(BR.B._finite(_item_out(c, row["item_id"])))
 
 
@@ -453,7 +555,7 @@ def inv_move(mid):
         if not lot:
             return BR._err("no such movement", 404)
         if row["kind"] not in I.MANUAL_MOVES:
-            return BR._err("only corrections and discards can be deleted here", 409)
+            return BR._err("only deliveries, corrections and discards can be deleted here", 409)
         BR._delete(c, "inv_moves", mid)
         return jsonify(BR.B._finite(_item_out(c, lot["item_id"])))
 
@@ -503,4 +605,15 @@ def partner(pid):
             if err:
                 return err
             BR._update(c, "partners", pid, **x)
-        return jsonify(_partner_out(c, pid))
+        return jsonify({**_partner_out(c, pid), "deliveries": deliveries(c, pid)})
+
+
+def deliveries(c, pid) -> list[dict]:
+    """What went out to a partner: per movement the item, lot and the batch that made it."""
+    return [{"id": r["id"], "ts": r["ts"], "qty": -r["qty"], "note": r["note"], "item_id": r["item_id"],
+             "item": r["name"], "unit": r["unit"], "lot_id": r["lot_id"], "lot": r["code"], "batch_id": r["batch_id"],
+             "batch": r["batch"]} for r in c.execute(
+        f"SELECT m.id, m.ts, m.qty, m.note, m.lot_id, l.code, l.batch_id, i.id AS item_id, i.name, i.unit, "
+        f"b.name AS batch FROM inv_moves m JOIN inv_lots l ON l.id=m.lot_id JOIN inv_items i ON i.id=l.item_id "
+        f"LEFT JOIN batches b ON b.id=l.batch_id WHERE m.partner_id=? AND m.kind='out' AND m.deleted IS NULL "
+        f"AND l.deleted IS NULL ORDER BY m.ts DESC, m.id DESC", (pid,))]

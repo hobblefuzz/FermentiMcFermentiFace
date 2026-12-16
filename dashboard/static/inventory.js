@@ -1,6 +1,6 @@
 "use strict";
 // Inventory (sake/inventory.py, inventory_api.py): items, lots, movements, partners, categories.
-// Views: #inventory, #inventory/new[/<category>], #inventory/<item id>, #inventory/partners, #inventory/fields,
+// Views: #inventory, #inventory/new[/<category>], #inventory/<item id>, #inventory/partners[/<id>], #inventory/fields,
 // #inventory/prices (the price list, sake/costs.py). Prices are per kg for items kept in g, per L for ml.
 (() => {
   const { $, esc, fx, api, fail, fmtDate, setDirty, pricesEditor, flash } = window.brewingKit;
@@ -9,9 +9,10 @@
   const load = async () => (D = await api("GET", "/api/inventory"));
   let filter = { cat: "", q: "" };
 
-  const HELP = "Items are what you keep in stock (rice, microorganisms, chemicals & additives, packaging, water, own categories); "
+  const HELP = "Items are what you keep in stock (rice, microorganisms, chemicals & additives, packaging, water, products, own categories); "
     + "each delivery is a lot with its lot code, supplier, best-before and price. The stock of a lot is the sum of its movements: "
-    + "receipt, what batches use (booked when a rice lot, an addition or a dilution names the lot), corrections after a count, discards. Nothing is overwritten: every change is in the "
+    + "receipt, what batches use (booked when a rice lot, an addition, a dilution or a bottling names the lot), what batches make "
+    + "(bottled sake from a bottling, sake kasu from a pressing: a lot of a product item), deliveries to buyers, corrections after a count, discards. Nothing is overwritten: every change is in the "
     + "change log. A blocked lot (e.g. a recall) does not count as stock. Warnings: best-before passed or within the days set "
     + "under Fields & categories, and items below their minimum stock (the shopping list). Prices are per kg for items kept in g "
     + "and per L for items kept in ml; the costs of a batch take the price of an item of the same name (Prices).";
@@ -20,7 +21,7 @@
                    blocked: ["bad", "blocked"], empty: ["dim", "used up"], negative: ["bad", "below zero: count it"] };
   const FLAG = { low: ["warnc", "below minimum"], expired: ["bad", "expired lot"], soon: ["warnc", "best-before soon"],
                  blocked: ["bad", "blocked lot"], negative: ["bad", "stock below zero"] };
-  const MOVE = { receipt: "Receipt", use: "Used", produce: "Produced", out: "Out", correct: "Correction", discard: "Discarded" };
+  const MOVE = { receipt: "Receipt", use: "Used", produce: "Made", out: "Out", correct: "Correction", discard: "Discarded" };
   const ROLE = { manufacturer: "Manufacturer", supplier: "Supplier", buyer: "Buyer" };
   const CONTACT = { person: "Contact person", street: "Street", zip: "Postcode", city: "City", country: "Country",
                     email: "E-mail", phone: "Phone", web: "Website" };
@@ -73,7 +74,8 @@
   // ───────── partner select with "+ New …"
   function partnerSelect(id, val, role) {
     return `<select id="${id}" data-role="${role}"><option value="">–</option>
-      ${D.partners.map(p => `<option value="${p.id}"${p.id === val ? " selected" : ""}>${esc(p.name)}</option>`).join("")}
+      ${[...D.partners].sort((a, b) => b.roles.includes(role) - a.roles.includes(role)).map(p =>
+        `<option value="${p.id}"${p.id === val ? " selected" : ""}>${esc(p.name)}</option>`).join("")}
       <option value="new">+ New …</option></select>`;
   }
   function wirePartner(id) {
@@ -267,14 +269,14 @@
         </section>
         <section class="card">
           <div class="card-head"><div class="htitle"><h2>Lots</h2>
-            <span class="help" data-tip="One lot per delivery. Click a lot to change it, count it, discard from it or block it. A blocked lot does not count as stock.">?</span></div>
+            <span class="help" data-tip="One lot per delivery, or per bottling / pressing of a batch (made). Click a lot to change it, deliver from it to a buyer, count it, discard from it or block it. A blocked lot does not count as stock.">?</span></div>
             <div class="headbtns"><button id="ivRec" class="go">+ Receipt</button></div></div>
           <div id="ivLotForm"></div>
           <div class="tablewrap"><table class="list">
-            <thead><tr><th>Lot</th><th>Supplier</th><th>Received</th>${c.perishable ? "<th>Best-before</th>" : ""}<th>Price / ${pu(u)}</th>
-              <th>Received qty</th><th>Stock</th><th>Status</th>${c.fields.filter(f => f.level === "lot").map(f => `<th>${fieldLabel(f)}</th>`).join("")}</tr></thead>
+            <thead><tr><th>Lot</th><th>Supplier / batch</th><th>Received</th>${c.perishable ? "<th>Best-before</th>" : ""}<th>Price / ${pu(u)}</th>
+              <th>Received / made</th><th>Stock</th><th>Status</th>${c.fields.filter(f => f.level === "lot").map(f => `<th>${fieldLabel(f)}</th>`).join("")}</tr></thead>
             <tbody>${lots.map(l => `<tr data-lot="${l.id}"${l.status === "empty" ? ' class="ivempty"' : ""}>
-              <td class="nm"><b>${esc(l.code || "–")}</b></td><td class="nm">${pname(l.supplier_id)}</td><td>${dstr(dayOf(l.received))}</td>
+              <td class="nm"><b>${esc(l.code || "–")}</b></td><td class="nm">${l.origin === "production" ? `🍶 <a href="#batches/${l.batch_id}">${esc(l.batch || "batch")}</a>` : pname(l.supplier_id)}</td><td>${dstr(dayOf(l.received))}</td>
               ${c.perishable ? `<td>${dstr(l.best_before)}</td>` : ""}<td>${money(l.price)}</td><td>${qty(l.received_qty, u)}</td>
               <td><b>${qty(l.stock, u)}</b></td><td class="${STATUS[l.status][0]}">${STATUS[l.status][1]}</td>
               ${c.fields.filter(f => f.level === "lot").map(f => `<td>${esc(fieldText(f, l.data[f.key]) ?? "–")}</td>`).join("")}</tr>`).join("")
@@ -284,10 +286,11 @@
         <section class="card">
           <div class="card-head"><div class="htitle"><h2>Movements</h2></div></div>
           <div class="tablewrap"><table class="ptable">
-            <thead><tr><th>Time</th><th>Lot</th><th>Movement</th><th>Quantity</th><th>Batch</th><th>Note</th><th></th></tr></thead>
+            <thead><tr><th>Time</th><th>Lot</th><th>Movement</th><th>Quantity</th><th>Batch / buyer</th><th>Note</th><th></th></tr></thead>
             <tbody>${it.moves.map(m => `<tr><td>${fmtDate(m.ts)}</td><td>${esc(m.lot || "–")}</td><td>${MOVE[m.kind] || m.kind}</td>
-              <td class="out">${m.qty > 0 ? "+" : ""}${qty(m.qty, u)}</td><td>${m.batch ? `<a href="#batches/${m.batch_id}">${esc(m.batch)}</a>` : ""}</td>
-              <td class="nm">${esc(m.note)}</td><td>${["correct", "discard"].includes(m.kind) ? `<button class="x" data-undo="${m.id}" title="Delete this movement">✕</button>` : ""}</td></tr>`).join("")
+              <td class="out">${m.qty > 0 ? "+" : ""}${qty(m.qty, u)}</td><td>${m.batch ? `<a href="#batches/${m.batch_id}">${esc(m.batch)}</a>`
+                : m.partner ? `<a href="#inventory/partners/${m.partner_id}">${esc(m.partner)}</a>` : ""}</td>
+              <td class="nm">${esc(m.note)}</td><td>${["out", "correct", "discard"].includes(m.kind) ? `<button class="x" data-undo="${m.id}" title="Delete this movement">✕</button>` : ""}</td></tr>`).join("")
               || '<tr><td colspan="7" class="hint">No movements yet.</td></tr>'}</tbody>
           </table></div>
         </section>`;
@@ -314,21 +317,31 @@
       const l = isNew ? { supplier_id: it.supplier_id, received: Date.now() / 1000, price: it.price, data: {} }
         : it.lots.find(x => x.id === lotOpen);
       if (!l) { lotOpen = null; box.innerHTML = ""; return; }
-      const lotFields = c.fields.filter(f => f.level === "lot");
+      const lotFields = c.fields.filter(f => f.level === "lot"), made = l.origin === "production";
       box.innerHTML = `<div class="mform"><div class="mgroups">
           <div class="mgroup"><h3>${isNew ? "Receipt" : "Lot " + esc(l.code || "")}</h3>
+            ${made ? `<div class="sub">Made by batch <a href="#batches/${l.batch_id}">${esc(l.batch || "")}</a>: the quantity follows its bottling or pressing.</div>` : ""}
             <label>Lot code<input class="txt" id="lCode" maxlength="60" value="${esc(v(l.code))}" placeholder="as on the pack"></label>
-            <label>Supplier${partnerSelect("lSup", l.supplier_id, "supplier")}</label>
-            <label>Received<input type="date" id="lRec" value="${dayOf(l.received)}"></label>
+            ${made ? "" : `<label>Supplier${partnerSelect("lSup", l.supplier_id, "supplier")}</label>`}
+            <label>${made ? "Made" : "Received"}<input type="date" id="lRec" value="${dayOf(l.received)}"${made ? " disabled" : ""}></label>
             ${c.perishable ? `<label>Best-before<input type="date" id="lBb" value="${v(l.best_before)}"></label>` : ""}
           </div>
           <div class="mgroup"><h3>Quantity &amp; price</h3>
-            <label>Quantity received [${u}]<input type="number" step="any" min="0" id="lQty" value="${isNew ? "" : v(l.received_qty)}"></label>
-            <label>Price [${esc(D.currency)} per ${pu(u)}]<input type="number" step="any" min="0" id="lPrice" value="${l.price != null ? +l.price.toFixed(4) : ""}"></label>
-            <label>or total price [${esc(D.currency)}]<input type="number" step="any" min="0" id="lTotal"></label>
+            <label>Quantity ${made ? "made" : "received"} [${u}]<input type="number" step="any" min="0" id="lQty" value="${isNew ? "" : v(l.received_qty)}"${made ? " disabled" : ""}></label>
+            <label>${made ? "Cost" : "Price"} [${esc(D.currency)} per ${pu(u)}]<input type="number" step="any" min="0" id="lPrice" value="${l.price != null ? +l.price.toFixed(4) : ""}"></label>
+            <label>or total ${made ? "cost" : "price"} [${esc(D.currency)}]<input type="number" step="any" min="0" id="lTotal"></label>
+            ${made ? '<div class="sub">Bottled sake: the batch\'s costs per bottle at the bottling.</div>' : ""}
           </div>
           ${lotFields.length ? `<div class="mgroup" id="lFields"><h3>${esc(c.label)}</h3>${fieldsHtml(c, "lot", l.data)}</div>` : ""}
-          ${isNew ? "" : `<div class="mgroup"><h3>Stock: ${qty(l.stock, u)}</h3>
+          ${isNew ? "" : `<div class="mgroup"><h3>Out to a buyer</h3>
+            <label>Buyer${partnerSelect("lBuyer", null, "buyer")}</label>
+            <label>Quantity [${u}]<input type="number" step="any" min="0" id="lOutQty"></label>
+            <label>Date<input type="date" id="lOutDay" value="${dayOf(Date.now() / 1000)}"></label>
+            <label>Delivery note / invoice (optional)<input class="txt" id="lOutNote" maxlength="200"></label>
+            <button id="lOutGo">Book delivery</button>
+            <div class="sub">Sold or given away; the buyer's page lists what went to them (for a recall).</div>
+          </div>
+          <div class="mgroup"><h3>Stock: ${qty(l.stock, u)}</h3>
             <label>Counted [${u}]<span class="ivrow"><input type="number" step="any" min="0" id="lCount"><button id="lCountGo">Book</button></span></label>
             <label>Discard [${u}]<span class="ivrow"><input type="number" step="any" min="0" id="lDisc"><button id="lDiscGo">Book</button></span></label>
             <label>Reason (optional)<input class="txt" id="lWhy" maxlength="200"></label>
@@ -337,8 +350,9 @@
         </div>
         <label class="notes">Note<textarea id="lNote" rows="2">${esc(v(l.note))}</textarea></label>
         <div class="btns"><button id="lSave" class="go">Save</button><button id="lCancel">Cancel</button>
-          ${isNew ? "" : `<button id="lBlock">${l.blocked ? "Unblock" : "Block"}</button><button id="lDel" class="stop">Delete</button>`}</div></div>`;
-      wirePartner("lSup");
+          ${isNew ? "" : `<button id="lBlock">${l.blocked ? "Unblock" : "Block"}</button>${made ? "" : '<button id="lDel" class="stop">Delete</button>'}`}</div></div>`;
+      if ($("lSup")) wirePartner("lSup");
+      if ($("lBuyer")) wirePartner("lBuyer");
       box.querySelectorAll("input, select, textarea").forEach(el => el.addEventListener("input", () => setDirty(true)));
       $("lTotal").oninput = () => { const t = num($("lTotal").value), q = num($("lQty").value); if (t != null && q) $("lPrice").value = +(t / q * PER(u)).toFixed(4); };
       $("lPrice").addEventListener("input", () => { $("lTotal").value = ""; });
@@ -346,9 +360,10 @@
       $("lCancel").onclick = close;
       $("lSave").onclick = async () => {
         const rec = $("lRec").value;                   // the same day keeps the time (order of the movements)
-        const body = { code: $("lCode").value, supplier_id: pid("lSup"), received: rec === dayOf(l.received) ? l.received : tsOf(rec),
-                       best_before: $("lBb") ? $("lBb").value : null, qty: num($("lQty").value), price: num($("lPrice").value),
+        const body = { code: $("lCode").value, supplier_id: made ? null : pid("lSup"), received: rec === dayOf(l.received) ? l.received : tsOf(rec),
+                       best_before: $("lBb") ? $("lBb").value : null, price: num($("lPrice").value),
                        data: $("lFields") ? readFields($("lFields")) : {}, note: $("lNote").value };
+        if (!made) body.qty = num($("lQty").value);
         try {
           it = isNew ? await api("POST", `/api/inventory/items/${it.id}/lots`, body) : await api("PUT", `/api/inventory/lots/${l.id}`, body);
           close();
@@ -361,11 +376,19 @@
         };
         $("lCountGo").onclick = () => book({ kind: "count", counted: num($("lCount").value) });
         $("lDiscGo").onclick = () => book({ kind: "discard", qty: num($("lDisc").value) });
+        $("lOutGo").onclick = async () => {
+          const day = $("lOutDay").value;
+          try {
+            it = await api("POST", `/api/inventory/lots/${l.id}/moves`, { kind: "out", qty: num($("lOutQty").value), partner_id: pid("lBuyer"),
+              ts: day === dayOf(Date.now() / 1000) ? Date.now() / 1000 : tsOf(day), note: $("lOutNote").value });
+            setDirty(false); render();
+          } catch (e) { fail(e); }
+        };
         $("lBlock").onclick = async () => {
           if (!l.blocked && !confirm("Block this lot? It no longer counts as stock (e.g. a recall or a quality problem).")) return;
           try { it = await api("PUT", `/api/inventory/lots/${l.id}`, { blocked: !l.blocked }); close(); } catch (e) { fail(e); }
         };
-        $("lDel").onclick = async () => {
+        if ($("lDel")) $("lDel").onclick = async () => {
           if (!confirm("Delete this lot with its movements? The change log keeps it.")) return;
           try { it = await api("DELETE", `/api/inventory/lots/${l.id}`); close(); } catch (e) { fail(e); }
         };
@@ -377,13 +400,13 @@
   }
 
   // ───────── partners
-  async function partnersView() {
+  async function partnersView(sel) {
     await load();
-    let open = null;
+    let open = sel ? D.partners.find(p => p.id === sel) || null : null;
     const render = () => {
       vi.innerHTML = `<section class="card">
           <div class="card-head"><div class="htitle">${back}<h2>Partners</h2>
-            <span class="help" data-tip="Manufacturers, suppliers and buyers, chosen from this list in items and lots so the names stay the same (needed for tracing). They stay on this dashboard.">?</span></div>
+            <span class="help" data-tip="Manufacturers, suppliers and buyers, chosen from this list in items and lots so the names stay the same (needed for tracing). A partner shows what went out to them (deliveries from a lot). They stay on this dashboard.">?</span></div>
             <div class="headbtns"><button id="pAdd" class="go">+ Partner</button></div></div>
           <div id="pForm"></div>
           <div class="tablewrap"><table class="list">
@@ -396,9 +419,12 @@
           </table></div></section>`;
       $("pAdd").onclick = () => { open = {}; form(); };
       vi.querySelectorAll("tr[data-id]").forEach(tr => tr.onclick = () => { open = D.partners.find(p => p.id === +tr.dataset.id); form(); });
+      if (open) form();
     };
-    const form = () => {
+    const form = async () => {
       const p = open, isNew = !p.id, ct = p.contact || {};
+      let dl = [];
+      if (!isNew) { try { dl = (await api("GET", `/api/partners/${p.id}`)).deliveries || []; } catch (e) { /* the form still works */ } }
       $("pForm").innerHTML = `<div class="mform"><div class="mgroups">
           <div class="mgroup"><h3>${isNew ? "New partner" : "Partner"}</h3>
             <label>Name<input class="txt" id="pName" maxlength="80" value="${esc(v(p.name))}"></label>
@@ -409,7 +435,13 @@
           </div></div>
         <label class="notes">Note<textarea id="pNote" rows="2">${esc(v(p.note))}</textarea></label>
         <div class="btns"><button id="pSave" class="go">Save</button><button id="pCancel">Cancel</button>
-          ${isNew ? "" : '<button id="pDel" class="stop">Delete</button>'}</div></div>`;
+          ${isNew ? "" : '<button id="pDel" class="stop">Delete</button>'}</div>
+        ${dl.length ? `<h3 class="subhead">Went out to ${esc(p.name)}</h3><div class="tablewrap"><table class="list">
+          <thead><tr><th>Date</th><th>Item</th><th>Lot</th><th>Quantity</th><th>Batch</th><th>Note</th></tr></thead>
+          <tbody>${dl.map(x => `<tr><td>${dstr(dayOf(x.ts))}</td><td class="nm"><a href="#inventory/${x.item_id}">${esc(x.item)}</a></td>
+            <td>${esc(x.lot || "–")}</td><td>${qty(x.qty, x.unit)}</td>
+            <td>${x.batch_id ? `<a href="#batches/${x.batch_id}">${esc(x.batch || "")}</a>` : "–"}</td><td class="nm">${esc(x.note)}</td></tr>`).join("")}</tbody>
+        </table></div>` : ""}</div>`;
       const box = $("pForm");
       box.querySelectorAll("input, textarea").forEach(el => el.addEventListener("input", () => setDirty(true)));
       $("pCancel").onclick = () => { setDirty(false); open = null; render(); };
@@ -559,7 +591,7 @@
   document.addEventListener("viewshown", e => {
     if (e.detail.view !== "inventory") return;
     const s = e.detail.sub;
-    (s[0] === "partners" ? partnersView() : s[0] === "fields" ? fieldsView() : s[0] === "prices" ? pricesView()
+    (s[0] === "partners" ? partnersView(+s[1] || null) : s[0] === "fields" ? fieldsView() : s[0] === "prices" ? pricesView()
       : s[0] === "new" ? newItem(s[1])
       : /^\d+$/.test(s[0] || "") ? itemView(+s[0]) : listView()).catch(fail);
   });

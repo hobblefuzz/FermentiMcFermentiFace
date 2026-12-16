@@ -1562,6 +1562,49 @@
   const readWater = box => [...box.querySelectorAll(".wfrow")].map(r => ({
     inv_lot: r.querySelector("[data-wlot]").value || null, lot_ref: r.querySelector("[data-wref]").value.trim(),
     ml: r.querySelector("[data-wml]").value })).filter(r => (r.inv_lot || r.lot_ref) && +r.ml > 0);
+  // products a batch makes (inventory category "product"): bottled sake by bottle size, sake kasu
+  const sizeName = ml => ml >= 1000 ? `${+(ml / 1000).toFixed(3)} L` : `${+ml} ml`;
+  const products = kind => (INV ? INV.items : []).filter(it => it.category === "product" && (!kind || (it.data || {}).kind === kind || !(it.data || {}).kind));
+  // the select of the item a bottle size (or the kasu) goes into; "new": the item of newName is made on saving
+  function productSelect(attr, kind, sel, newName, size) {
+    const its = products(kind).sort((a, b) => ((size && +(b.data || {}).size_ml === +size) - (size && +(a.data || {}).size_ml === +size))
+      || a.name.localeCompare(b.name));
+    const known = its.some(it => it.name.toLowerCase() === (newName || "").toLowerCase());
+    return `<select ${attr}><option value="">— not into the inventory —</option>${its.map(it =>
+      `<option value="${it.id}"${it.id === sel ? " selected" : ""}>${esc(it.name)}</option>`).join("")}${newName && !known
+      ? `<option value="new"${sel === "new" ? " selected" : ""}>+ new item: ${esc(newName)}</option>` : ""}</select>`;
+  }
+  const productFor = size => { const it = products("sake").find(x => +(x.data || {}).size_ml === +size); return it ? it.id : ""; };
+  // packaging taken at a bottling: rows [{inv_lot | lot_ref, qty}]
+  const PACK = it => it.category === "pack" ? 1 : 0;
+  function packRows(rows) {
+    const row = r => `<div class="wfrow">${lotSelect(null, invChoices(PACK, r.inv_lot), r.inv_lot, "data-plot")}
+      <input type="number" step="1" min="0" data-pqty value="${r.qty ?? ""}" placeholder="qty">
+      <input class="txt" data-pref maxlength="60" value="${esc(r.lot_ref || "")}" placeholder="or lot no.">
+      <button class="x" type="button" data-pdel title="Remove">✕</button></div>`;
+    return `<div class="wfrows" data-prows>${rows.map(row).join("")}</div>
+      <button class="x" type="button" data-padd>+ packaging</button>
+      <template data-ptpl>${row({})}</template>`;
+  }
+  const readPack = box => [...box.querySelectorAll(".wfrow")].map(r => ({
+    inv_lot: r.querySelector("[data-plot]").value || null, lot_ref: r.querySelector("[data-pref]").value.trim(),
+    qty: r.querySelector("[data-pqty]").value })).filter(r => (r.inv_lot || r.lot_ref) && +r.qty > 0);
+  // proposed packaging for bottles [{size_ml, count}]: bottles / jars of that size, one closure and one label per bottle
+  function proposePack(bottles) {
+    const rows = [], total = bottles.reduce((s, x) => s + (+x.count || 0), 0);
+    const first = want => { const g = invChoices(want, null)[0]; return g ? g.lots[0].id : null; };
+    const kind = (it, ks) => ks.includes((it.data || {}).kind);
+    bottles.filter(x => x.size_ml && x.count).forEach(x => {
+      const lot = first(it => PACK(it) && kind(it, ["bottle", "jar"]) && +(it.data || {}).size_ml === +x.size_ml ? 1 : 0);
+      if (lot) rows.push({ inv_lot: lot, qty: +x.count });
+    });
+    if (total) ["closure", "label"].forEach(k => {
+      const lot = first(it => PACK(it) && kind(it, [k]) ? 1 : 0);
+      if (lot) rows.push({ inv_lot: lot, qty: total });
+    });
+    return rows;
+  }
+
   // planned water of a stage from inventoried sources of the plan's blend (water items linked to a source)
   function plannedWater(plan, ml) {
     const w = plan.water;
@@ -2411,7 +2454,7 @@
     }
 
     function open(ev, keep) {
-      if (!INV && ev.kind === "dilution") { loadInv().then(() => open(ev, keep)); return; }
+      if (!INV) { loadInv().then(() => open(ev, keep)); return; }
       form = { ev };
       const fb = $("yForm"), isNew = ev.id == null, press = ev.kind === "press";
       const v = x => x == null ? "" : x;
@@ -2423,6 +2466,8 @@
           ${press ? `<label>Pressed sake [L]<input type="number" step="0.01" id="yVol" value="${v(x.volume_l)}"></label>
             <label>ABV [%]<input type="number" step="0.1" id="yAbv" value="${v(x.abv)}"></label>
             <label>Sake kasu [g]<input type="number" step="1" id="yKasu" value="${v(x.kasu_g)}"></label>
+            ${products("kasu").length || x.kasu_item || INV.items.length ? `<label>Kasu into the inventory${productSelect('id="yKasuItem"', "kasu",
+              isNew ? ((products("kasu")[0] || {}).id || "") : x.kasu_item, "Sake kasu")}</label>` : ""}
             <div class="sub">${lastAbv != null ? `Last measured ABV ${fx(lastAbv, 1)} %. ` : ""}Several pressings add up.</div>`
           : `<label>Water added [ml]<input type="number" step="1" id="yWater" value="${v(x.water_ml)}"></label>
             <label>Bottling ABV [%]<input type="number" step="0.1" id="yTgt" value="${v(x.target_abv)}"></label>
@@ -2447,7 +2492,8 @@
       $("ySave").onclick = async () => {
         const ts = new Date($("yTs").value).getTime() / 1000;
         if (isNaN(ts)) { alert("Pick a date and time."); return; }
-        const data = press ? { volume_l: $("yVol").value, abv: $("yAbv").value, kasu_g: $("yKasu").value }
+        const kasuItem = $("yKasuItem") ? ($("yKasuItem").value === "new" ? "new" : +$("yKasuItem").value || null) : (x.kasu_item || null);
+        const data = press ? { volume_l: $("yVol").value, abv: $("yAbv").value, kasu_g: $("yKasu").value, kasu_item: kasuItem }
           : { water_ml: $("yWater").value, target_abv: $("yTgt").value, abv: $("yAbv").value, water_from: readWater($("yWF")) };
         const body = { ts, kind: ev.kind, data, note: $("yNote").value };
         try {
@@ -2478,7 +2524,9 @@
   const FIN_HELP = "What happens to the sake after the pressing, in time order: ori-biki (racking off the sediment), "
     + "filtration, hiire (pasteurisation: temperature and how long it is held), storage, bottling. With each step you can enter "
     + "the volume left in the tank afterwards; the table shows it along the way, with the pressing and the dilution "
-    + "(entered above). Bottling takes the bottles (size × count) and an optional lot code; what is bottled leaves the tank.";
+    + "(entered above). Bottling takes the bottles (size × count) and an optional lot code; what is bottled leaves the tank. "
+    + "With the inventory: each bottle size can go into a product item as a lot (code: the lot code, else the batch's name; "
+    + "price: the batch's costs per bottle), and the bottles, closures and labels used are booked from their lots.";
   const ANA_HELP = "Analyses of the finished sake (genshu, diluted, stored or bottled), apart from the moromi measurements: "
     + "they do not enter the course or the forecast. ABV and SMV (nihonshu-do) as measured; without them they are computed "
     + "from Brix and SG as for the moromi (with this batch's calibration). Acidity as san-do and amino acidity as amino-san-do: "
@@ -2489,7 +2537,10 @@
 
   function stepDetails(d) {
     const t = [];
-    if (d.step === "bottling") { if (d.bottles) t.push(bottlesText(d.bottles)); if (d.lot) t.push(`lot ${esc(d.lot)}`); }
+    if (d.step === "bottling") {
+      if (d.bottles) t.push(bottlesText(d.bottles) + (d.bottles.some(x => x.inv_item) ? " 📦" : ""));
+      if (d.lot) t.push(`lot ${esc(d.lot)}`);
+    }
     if (d.temp_c != null) t.push(`${fx(d.temp_c, 1)} °C`);
     if (d.hold_min != null) t.push(`${fx(d.hold_min, d.hold_min < 10 && d.hold_min % 1 ? 1 : 0)} min held`);
     if (d.method) t.push(esc(d.method));
@@ -2541,21 +2592,28 @@
     }
 
     function open(ev, keep) {
+      if (!INV) { loadInv().then(() => open(ev, keep)); return; }
       form = { ev };
       const fb = $("fsForm"), isNew = ev.id == null, d0 = ev.data || {};
       const v = x => x == null ? "" : x;
       let bottles = (d0.bottles || []).map(x => ({ ...x }));
-      if (!bottles.length) bottles = [{ size_ml: 720, count: null }];
+      if (!bottles.length) bottles = [{ size_ml: 720, count: null, inv_item: productFor(720) }];
+      let pack = (d0.pack || []).map(x => ({ ...x })), packAuto = isNew && !pack.length;   // proposed until changed by hand
+      const withInv = INV.items.length > 0;
       const fields = st => {
         const m = METHODS[st] || [];
         return `
           ${st === "other" ? `<label>Name<input class="txt" id="fsName" maxlength="60" value="${esc(v(d0.name))}" placeholder="e.g. Fining"></label>` : ""}
           ${st === "bottling" ? `<div class="bottles">${bottles.map((x, i) => `<div class="tdline">
               <label>Bottle [ml]<input type="number" step="1" data-bs="${i}" list="fsSizes" value="${v(x.size_ml)}"></label>
-              <label>Count<input type="number" step="1" min="0" data-bc="${i}" value="${v(x.count)}"></label></div>`).join("")}
+              <label>Count<input type="number" step="1" min="0" data-bc="${i}" value="${v(x.count)}"></label></div>
+              ${withInv || x.inv_item ? `<label class="fsprod">Into the inventory${productSelect(`data-bi="${i}"`, "sake", x.inv_item,
+                x.size_ml ? `Sake ${sizeName(x.size_ml)}` : "", x.size_ml)}</label>` : ""}`).join("")}
               <datalist id="fsSizes"><option value="180"><option value="300"><option value="500"><option value="720"><option value="1800"></datalist>
               <button id="fsMore" type="button">+ Bottle size</button></div>
             <label>Lot code<input class="txt" id="fsLot" maxlength="60" value="${esc(v(d0.lot))}" placeholder="optional"></label>
+            ${withInv || pack.length ? `<div class="fspack"><div class="sub"><b>Packaging from the inventory</b> (bottles, closures, labels; booked from the lots)</div>
+              <div id="fsPack">${packRows(pack)}</div></div>` : ""}
             <label>Or the volume bottled [L]<input type="number" step="0.01" id="fsVol" value="${v(d0.bottles ? null : d0.volume_l)}"></label>`
           : `<label>In the tank afterwards [L]<input type="number" step="0.01" id="fsVol" value="${v(d0.volume_l)}" placeholder="optional"></label>`}
           ${st === "hiire" || st === "storage" ? `<label>Temperature [°C]<input type="number" step="0.1" id="fsTemp" value="${v(d0.temp_c)}"></label>` : ""}
@@ -2574,12 +2632,44 @@
           <label class="notes">Note<textarea id="fsNote" rows="2">${esc(ev.note || "")}</textarea></label>
           <div class="btns"><button id="fsSave" class="go">Save</button><button id="fsCancel">Cancel</button>
             ${isNew ? "" : '<button id="fsDel" class="stop">Delete</button>'}</div></div>`;
-        const keepBottles = () => fb.querySelectorAll("[data-bs]").forEach(el => {
+        const keepBottles = () => {
+          fb.querySelectorAll("[data-bs]").forEach(el => {
+            const i = +el.dataset.bs, sel = fb.querySelector(`[data-bi="${i}"]`);
+            bottles[i] = { size_ml: el.value === "" ? null : +el.value, count: fb.querySelector(`[data-bc="${i}"]`).value === "" ? null : +fb.querySelector(`[data-bc="${i}"]`).value,
+                           inv_item: sel ? (sel.value === "new" ? "new" : +sel.value || null) : bottles[i].inv_item };
+          });
+          if ($("fsPack")) pack = readPackAll();
+        };
+        const readPackAll = () => [...$("fsPack").querySelectorAll(".wfrow")].map(r => ({
+          inv_lot: +r.querySelector("[data-plot]").value || null, lot_ref: r.querySelector("[data-pref]").value.trim(),
+          qty: r.querySelector("[data-pqty]").value === "" ? null : +r.querySelector("[data-pqty]").value }));
+        const wirePack = () => {
+          const box = $("fsPack");
+          if (!box) return;
+          const touched = () => { packAuto = false; setDirty(true); };
+          box.querySelectorAll("[data-pdel]").forEach(bt => bt.onclick = () => { bt.closest(".wfrow").remove(); touched(); });
+          box.querySelectorAll("input, select").forEach(el => el.addEventListener("input", touched));
+          box.querySelector("[data-padd]").onclick = () => {
+            box.querySelector("[data-prows]").insertAdjacentHTML("beforeend", box.querySelector("[data-ptpl]").innerHTML); touched(); wirePack();
+          };
+        };
+        const repropose = () => {                        // follow the bottles until the packaging is changed by hand
+          if (!packAuto || !$("fsPack")) return;
+          keepBottles();
+          pack = proposePack(bottles);
+          $("fsPack").innerHTML = packRows(pack); wirePack();
+        };
+        wirePack();
+        fb.querySelectorAll("[data-bc]").forEach(el => el.addEventListener("input", repropose));
+        fb.querySelectorAll("[data-bs]").forEach(el => el.addEventListener("change", () => {   // the size picks the item
+          keepBottles();
           const i = +el.dataset.bs;
-          bottles[i] = { size_ml: el.value === "" ? null : +el.value, count: fb.querySelector(`[data-bc="${i}"]`).value === "" ? null : +fb.querySelector(`[data-bc="${i}"]`).value };
-        });
+          if (!bottles[i].inv_item || bottles[i].inv_item === "new" || productFor(bottles[i].size_ml)) bottles[i].inv_item = productFor(bottles[i].size_ml) || (bottles[i].inv_item === "new" ? "new" : null);
+          ev.note = $("fsNote").value; ev.ts = new Date($("fsTs").value).getTime() / 1000 || ev.ts; d0.lot = val("fsLot");
+          draw(st); repropose();
+        }));
         $("fsStep").onchange = () => { keepBottles(); ev.ts = new Date($("fsTs").value).getTime() / 1000 || ev.ts; ev.note = $("fsNote").value; draw($("fsStep").value); };
-        if ($("fsMore")) $("fsMore").onclick = () => { keepBottles(); bottles.push({ size_ml: null, count: null }); ev.note = $("fsNote").value; draw(st); };
+        if ($("fsMore")) $("fsMore").onclick = () => { keepBottles(); bottles.push({ size_ml: null, count: null }); ev.note = $("fsNote").value; d0.lot = val("fsLot"); draw(st); };
         fb.querySelectorAll("input, textarea, select").forEach(el => el.addEventListener("input", () => setDirty(true)));
         const close = () => { form = null; fb.innerHTML = ""; setDirty(false); };
         $("fsCancel").onclick = close;
@@ -2590,17 +2680,18 @@
           keepBottles();
           const data = { step: st, volume_l: val("fsVol"), temp_c: val("fsTemp"), hold_min: val("fsHold"), method: val("fsMethod"),
                          vessel: val("fsVessel"), name: val("fsName"), lot: val("fsLot"),
-                         bottles: st === "bottling" ? bottles.filter(x => x.size_ml && x.count) : undefined };
+                         bottles: st === "bottling" ? bottles.filter(x => x.size_ml && x.count) : undefined,
+                         pack: st === "bottling" && $("fsPack") ? readPack($("fsPack")) : undefined };
           const body = { ts, kind: "step", data, note: $("fsNote").value };
           try {
-            if (isNew) await api("POST", `/api/batches/${b.id}/events`, body);
-            else await api("PUT", `/api/batches/${b.id}/events/${ev.id}`, body);
+            invAfter(isNew ? await api("POST", `/api/batches/${b.id}/events`, body)
+              : await api("PUT", `/api/batches/${b.id}/events/${ev.id}`, body));
             close(); await reload();
           } catch (e) { fail(e); }
         };
         if ($("fsDel")) $("fsDel").onclick = async () => {
           if (!confirm(`Delete this step (${STEP_LBL[st]})?`)) return;
-          try { await api("DELETE", `/api/batches/${b.id}/events/${ev.id}`); close(); await reload(); } catch (e) { fail(e); }
+          try { await api("DELETE", `/api/batches/${b.id}/events/${ev.id}`); INV = null; close(); await reload(); } catch (e) { fail(e); }
         };
       };
       draw(d0.step || "oribiki");
