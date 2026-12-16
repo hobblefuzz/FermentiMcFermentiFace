@@ -1,12 +1,16 @@
 """Dashboard-wide view settings (System page), in data/prefs.json (part of
 backups).
 
-  devices   the Devices part (fermenter, tracker) is shown; off for a
-            dashboard used for brewing only: the navigation hides it, the
-            browser no longer polls the devices, their data stays
+  devices        the Devices part (fermenter, tracker) is shown; off for a
+                 dashboard used for brewing only: the navigation hides it,
+                 the browser no longer polls the devices, their data stays
+  mode           "normal" | "pro": pro shows traceability (trace back and
+                 forward, recall reports, CSV for an ERP)
+  lots_required  pro mode: every input of a batch needs a lot (from the
+                 inventory or its number) before an entry is saved
 
 Endpoints:
-  GET/PUT /api/prefs   {devices: bool}; the page reloads to apply a change
+  GET/PUT /api/prefs   {devices, mode, lots_required}; the page reloads to apply a change
 """
 
 from __future__ import annotations
@@ -18,7 +22,8 @@ from flask import Blueprint, jsonify, request
 
 bp = Blueprint("prefs", __name__)
 FILE = "prefs.json"
-DEFAULTS = {"devices": True}
+DEFAULTS = {"devices": True, "mode": "normal", "lots_required": False}
+MODES = ("normal", "pro")
 DATA = None
 
 
@@ -32,10 +37,23 @@ def load() -> dict:
     try:
         with open(os.path.join(DATA, FILE)) as f:
             saved = json.load(f)
-        out.update({k: bool(saved[k]) for k in DEFAULTS if k in saved})
-    except (OSError, ValueError, TypeError):
+        out.update(_clean(saved))
+    except (OSError, ValueError, TypeError, AttributeError):
         pass
     return out
+
+
+def _clean(d: dict) -> dict:
+    out = {k: bool(d[k]) for k in ("devices", "lots_required") if k in d}
+    if d.get("mode") in MODES:
+        out["mode"] = d["mode"]
+    return out
+
+
+def lots_required() -> bool:
+    """Pro mode with lots required for every input."""
+    p = load()
+    return p["mode"] == "pro" and p["lots_required"]
 
 
 def save(p: dict):
@@ -50,6 +68,6 @@ def prefs():
     p = load()
     if request.method == "PUT":
         body = request.get_json(force=True, silent=True) or {}
-        p.update({k: bool(body[k]) for k in DEFAULTS if k in body})
+        p.update(_clean(body if isinstance(body, dict) else {}))
         save(p)
     return jsonify(p)

@@ -722,7 +722,11 @@
   // The batch page is split into tabs; every card carries data-tab and CSS
   // shows the cards of the active tab (#view-batches[data-tab]). The tab is
   // part of the address: #batches/<id>/<tab>.
-  const BTABS = [["rice", "Rice & Koji"], ["stages", "Stages"], ["moromi", "Moromi"], ["sake", "Sake"], ["costs", "Costs"]];
+  const PRO = (window.PREFS || {}).mode === "pro";               // System → Settings: traceability
+  const LOTS_REQ = PRO && !!(window.PREFS || {}).lots_required;
+  const LOTS_HINT = LOTS_REQ ? '<div class="sub warnc">Pro mode: each input needs a lot (from the inventory or its lot number).</div>' : "";
+  const BTABS = [["rice", "Rice & Koji"], ["stages", "Stages"], ["moromi", "Moromi"], ["sake", "Sake"], ["costs", "Costs"],
+                 ...(PRO ? [["trace", "Trace"]] : [])];
   const batchTabs = {};                               // batch id → last tab shown
   async function batchDetail(id, want) {
     let b;
@@ -794,14 +798,16 @@
       <nav class="btabs" role="tablist">${BTABS.map(([k, l]) =>
         `<button role="tab" data-btab="${k}">${l}</button>`).join("")}</nav>
       ${started ? `<div id="bAnalysis"></div>
-      <details class="plandetails" data-tab="stages"><summary>Plan · frozen at the start</summary><div id="bEditor"></div></details>`
+      <details class="plandetails" data-tab="stages"><summary>Plan · frozen at the start</summary><div id="bEditor"></div></details>
+      <div id="bTrace" data-tab="trace"></div>`
       : `<div id="bEditor"></div>
         <section class="card" data-tab="moromi"><p class="hint">Measurements, course, forecast, analysis and ${esc(endName(b.plan).toLowerCase())}
           follow once the batch is started (▶ Start …).</p></section>
         <section class="card" data-tab="sake"><p class="hint">${esc(endName(b.plan))}, the steps after it (ori-biki, filtration, hiire, storage, bottling)
           and analyses of the sake follow once the batch is started (▶ Start …).</p></section>
         <div id="bLots" data-tab="rice"></div><div id="bKoji" data-tab="rice"></div>
-        <div id="bSched" data-tab="stages"></div><div id="bStock" data-tab="costs"></div><div id="bCosts" data-tab="costs"></div>`}`;
+        <div id="bSched" data-tab="stages"></div><div id="bStock" data-tab="costs"></div><div id="bCosts" data-tab="costs"></div>
+        <div id="bTrace" data-tab="trace"></div>`}`;
     const setTab = t => {
       tab = batchTabs[id] = t;
       vb.dataset.tab = t;
@@ -822,6 +828,7 @@
     const ed = planEditor($("bEditor"), b.plan, b.amounts, { readonly: !planned, batch: true, tabs: planned,
       onChange: () => setDirty(true), water: `batch/${id}`, beforeWater: async () => { if (dirty) await save(); } });
     const av = started ? analysisView($("bAnalysis"), b) : null;
+    if (PRO) traceCard($("bTrace"), b).catch(() => {});
     ["bName", "bTracker", "bBrixOff", "bAbvOff"].forEach(k => $(k) && $(k).addEventListener("input", () => setDirty(true)));
     const save = async () => {
       const body = { name: $("bName").value, settings: { tracker: $("bTracker").value } };
@@ -1908,6 +1915,7 @@
                 <label>Koji-kin [g]<input type="number" step="0.01" min="0" id="lKinG" value="${v(x.kin_g)}"></label>
                 <label>${kinG.length ? "or koji-kin lot no. (external)" : "Koji-kin lot no."}<input class="txt" id="lKinRef" maxlength="60" value="${esc(x.kin_ref || "")}"></label>` : ""}
               <div class="sub">A lot from the inventory is booked with the dry input${x.kind === "koji" ? " (and the koji-kin)" : ""}; an external lot number is only noted.</div>
+              ${LOTS_HINT}
             </div>
           </div>
           <div class="wstages">${LOT_STAGES[x.kind].map(st => `
@@ -2298,7 +2306,7 @@
               <label>Amount [g]<input type="number" step="1" id="aJG" value="${v(d.koji_g)}"></label>
               <div class="sub" id="aJOut"></div>
             </div>
-            <div class="mgroup"><h3>Extras</h3>
+            <div class="mgroup"><h3>Extras</h3>${LOTS_HINT}
               <div id="aEx">${extras.map((e, i) => exRow(e, i, plannedNames.includes(e.name))).join("")}</div>
               <button class="x" id="aExAdd" type="button">+ extra</button>
             </div>
@@ -2611,7 +2619,7 @@
                 x.size_ml ? `Sake ${sizeName(x.size_ml)}` : "", x.size_ml)}</label>` : ""}`).join("")}
               <datalist id="fsSizes"><option value="180"><option value="300"><option value="500"><option value="720"><option value="1800"></datalist>
               <button id="fsMore" type="button">+ Bottle size</button></div>
-            <label>Lot code<input class="txt" id="fsLot" maxlength="60" value="${esc(v(d0.lot))}" placeholder="optional"></label>
+            <label>Lot code<input class="txt" id="fsLot" maxlength="60" value="${esc(v(d0.lot))}" placeholder="${LOTS_REQ ? "needed without product items" : "optional"}"></label>
             ${withInv || pack.length ? `<div class="fspack"><div class="sub"><b>Packaging from the inventory</b> (bottles, closures, labels; booked from the lots)</div>
               <div id="fsPack">${packRows(pack)}</div></div>` : ""}
             <label>Or the volume bottled [L]<input type="number" step="0.01" id="fsVol" value="${v(d0.bottles ? null : d0.volume_l)}"></label>`
@@ -3051,6 +3059,41 @@
     : l.source === "item"
     ? `📦 <a href="#inventory/${l.item_id}">${l.price_from === "lot" ? "lot " + esc(l.lot || "–") : "item price"}</a>`
     : l.source === "blend" ? "water blend" : l.price == null ? "" : c.prices_own ? "batch prices" : "price list"}</span>`;
+
+  // pro mode: the trace of a batch (trace_api.py): inputs with their lots, gaps, product lots and buyers, balance
+  const TKIND = { rice: "Rice", "koji-kin": "Koji-kin", addition: "Addition", water: "Water", dilution: "Dilution water", packaging: "Packaging" };
+  async function traceCard(box, b) {
+    const t = await api("GET", `/api/batches/${b.id}/trace`), B = t.balance;
+    const q = (x, u) => x == null ? "–" : `${+Number(x).toFixed(u === "kg" || u === "L" ? 3 : Math.abs(x) < 10 ? 2 : 1)} ${u || ""}`;
+    const lotTxt = (item, code) => `${esc(item)} · ${esc(code || "no lot code")}`;
+    const L = v => v == null ? "–" : `${fx(v, 2)} L`;
+    box.innerHTML = `<section class="card">
+        <div class="card-head"><div class="htitle"><h2>Trace</h2>
+          <span class="help" data-tip="One step back: every input with its lot (from the inventory, with the supplier) or its external lot number; gaps are inputs a trace cannot follow (tap water is none). One step forward: the lots the batch made (bottlings, kasu) and the buyers they went to. Balance: the sake from pressing to the bottles. 🔎 opens the trace of a lot (recall drill).">?</span></div>
+          <div class="headbtns"><a class="btnlink" href="/api/batches/${b.id}/trace.xlsx">⬇ Trace report</a></div></div>
+        ${t.gaps.length ? `<div class="problems">${t.gaps.map(g => `⚠ ${esc(g.text)}`).join("<br>")}</div>` : '<p class="hint ok">✓ Every input has a lot.</p>'}
+        <h3 class="subhead">One step back: inputs</h3>
+        <div class="tablewrap"><table class="list"><thead><tr><th>Time</th><th>Input</th><th>What</th><th>Amount</th><th>Lot</th><th>Supplier</th></tr></thead>
+          <tbody>${t.inputs.map(x => `<tr><td>${fmtDate(x.ts)}</td><td>${TKIND[x.kind] || x.kind}</td><td class="nm">${esc(x.what)}</td>
+            <td>${q(x.amount, x.unit || (x.lot && x.lot.unit))}</td>
+            <td class="nm">${x.lot ? `<a href="#inventory/trace/${x.lot.id}">🔎 ${lotTxt(x.lot.item, x.lot.code)}</a>${x.lot.blocked ? ' <span class="bad">blocked</span>' : ""}`
+              : x.ref ? `${esc(x.ref)} <span class="dim">(external)</span>` : '<span class="bad">no lot</span>'}</td>
+            <td class="nm">${esc((x.lot && x.lot.supplier) || "")}</td></tr>`).join("") || '<tr><td colspan="6" class="hint">No inputs logged yet.</td></tr>'}</tbody></table></div>
+        <h3 class="subhead">One step forward: products and buyers</h3>
+        ${t.products.length ? `<div class="tablewrap"><table class="list"><thead><tr><th>Product lot</th><th>Made</th><th>Out</th><th>Stock</th><th>Buyers</th></tr></thead>
+          <tbody>${t.products.map(p => `<tr><td class="nm"><a href="#inventory/trace/${p.lot_id}">🔎 ${lotTxt(p.item, p.code)}</a>${p.blocked ? ' <span class="bad">blocked</span>' : ""}</td>
+            <td>${q(p.balance.in, p.unit)}</td><td>${q(p.balance.out, p.unit)}</td><td>${q(p.balance.stock, p.unit)}</td>
+            <td class="nm">${p.out.map(o => `${o.partner_id ? `<a href="#inventory/partners/${o.partner_id}">${esc(o.partner)}</a>` : "–"} ${q(o.qty, p.unit)}`).join(", ") || "–"}</td></tr>`).join("")}</tbody></table></div>`
+          : '<p class="hint">No product lots yet: a bottling (each bottle size into a product item) or a pressing (kasu) makes them.</p>'}
+        <h3 class="subhead">Balance</h3>
+        ${B.pressed_l ? `<div class="stats">
+          ${[["Pressed", L(B.pressed_l), B.kasu_g ? `kasu ${fx(B.kasu_g / 1000, 2)} kg` : ""], ["Dilution water", L(B.dilution_l), ""],
+             ["Bottled", L(B.bottled_l), B.bottles.map(x => `${x.count} × ${x.size_ml >= 1000 ? fx(x.size_ml / 1000, 2) + " L" : fx(x.size_ml, 0) + " ml"}`).join(", ")],
+             ["In the tank", L(B.tank_l), ""], ["Rest", L(B.rest_l), "losses (ori, filtration …) or not logged"]]
+            .map(([l, v, s]) => `<div class="stat"><div class="lbl">${l}</div><div class="val">${v}</div><div class="sub">${s}</div></div>`).join("")}</div>`
+          : '<p class="hint">After the pressing: pressed + dilution water = bottled + in the tank + losses.</p>'}
+      </section>`;
+  }
 
   // a planned batch: what its plan takes against the inventory stock (inventory_api.py batch_stock)
   function stockCard(box, b) {

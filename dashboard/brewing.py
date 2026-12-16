@@ -93,6 +93,8 @@ from contextlib import contextmanager
 
 from flask import Blueprint, Response, g, has_request_context, jsonify, request
 
+import prefs
+
 from sake import batch as B
 from sake import calc as CALC
 from sake import costs as C
@@ -895,6 +897,16 @@ def _event(row) -> dict:
             "excluded": bool(row["excluded"]), "created": row["created"]}
 
 
+def _lot_gap(kind, data):
+    """Pro mode with lots required: an error response naming the inputs without a lot."""
+    if not prefs.lots_required():
+        return None
+    miss = inventory_api.I.lot_gaps(kind, data)
+    if not miss:
+        return None
+    return _err("Pro mode: give the lot of " + ", ".join(miss) + " (from the inventory or its lot number)")
+
+
 def _events(c, bid) -> list[dict]:
     return [_event(r) for r in c.execute(
         f"SELECT * FROM batch_events WHERE batch_id=? AND {LIVE} ORDER BY ts, id", (bid,))]
@@ -940,6 +952,9 @@ def events(bid):
         ts, kind, data, note, excluded = e
         if row["status"] == "planned" and kind not in B.EVENT_KINDS_BEFORE_START:
             return _err("start the batch first", 409)
+        gap = _lot_gap(kind, data)
+        if gap:
+            return gap
         eid = _insert(c, "batch_events", batch_id=bid, ts=ts, kind=kind, data=json.dumps(data), note=note,
                       excluded=int(excluded))
         try:
@@ -969,6 +984,9 @@ def event_item(bid, eid):
         if isinstance(e, str):
             return _err(e)
         ts, kind, data, note, excluded = e
+        gap = _lot_gap(kind, data)
+        if gap:
+            return gap
         _update(c, "batch_events", eid, ts=ts, kind=kind, data=json.dumps(data), note=note, excluded=int(excluded))
         try:
             low = inventory_api.sync_event(c, bid, eid, ts, kind, data)
@@ -1957,3 +1975,4 @@ def water_apply():
 
 
 import inventory_api  # noqa: E402,F401  (inventory routes on bp; imported last, it uses this module)
+import trace_api  # noqa: E402,F401  (traceability routes on bp, pro mode)

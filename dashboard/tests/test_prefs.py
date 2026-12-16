@@ -1,4 +1,4 @@
-"""Tests for prefs.py: dashboard-wide view settings (Devices on / off)."""
+"""Tests for prefs.py: dashboard-wide view settings (Devices on / off, mode)."""
 
 import os
 import sys
@@ -24,12 +24,21 @@ class Prefs(unittest.TestCase):
         app = flask.Flask(__name__)
         app.register_blueprint(prefs.bp)
         c = app.test_client()
-        self.assertEqual(c.get("/api/prefs").get_json(), {"devices": True})
-        self.assertEqual(c.put("/api/prefs", json={"devices": False, "other": 1}).get_json(), {"devices": False})
-        self.assertEqual(prefs.load(), {"devices": False})
+        d = {"devices": True, "mode": "normal", "lots_required": False}
+        self.assertEqual(c.get("/api/prefs").get_json(), d)
+        self.assertEqual(c.put("/api/prefs", json={"devices": False, "other": 1, "mode": "boss"}).get_json(),
+                         {**d, "devices": False})
+        self.assertEqual(prefs.load(), {**d, "devices": False})
+        c.put("/api/prefs", json={"lots_required": True})
+        self.assertFalse(prefs.lots_required())                        # only in pro mode
+        c.put("/api/prefs", json={"mode": "pro"})
+        self.assertTrue(prefs.lots_required())
         with open(os.path.join(tmp.name, "prefs.json"), "w") as f:
             f.write("{broken")
-        self.assertEqual(prefs.load(), {"devices": True})
+        self.assertEqual(prefs.load(), d)
+        with open(os.path.join(tmp.name, "prefs.json"), "w") as f:
+            f.write("[1]")
+        self.assertEqual(prefs.load(), d)
 
 
 if __name__ == "__main__":

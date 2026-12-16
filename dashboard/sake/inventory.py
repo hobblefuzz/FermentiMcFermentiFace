@@ -476,6 +476,24 @@ def bookings(kind: str, data: dict) -> list[dict]:
     return out
 
 
+def lot_gaps(kind: str, data: dict) -> list[str]:
+    """Pro mode with lots required: inputs of an entry without a lot (from
+    the inventory or its number). Tap water needs none."""
+    d, out = data or {}, []
+    has = lambda x, lot="inv_lot", r="lot_ref": bool(x.get(lot) or x.get(r))
+    if kind == "rice":
+        if d.get("input_g") and not has(d):
+            out.append("the rice")
+        if d.get("kind") == "koji" and d.get("kin_g") and not has(d, "kin_lot", "kin_ref"):
+            out.append("the koji-kin")
+    if kind == "addition":
+        out += [x.get("name") or "an addition" for x in d.get("extras") or [] if x.get("amount") and not has(x)]
+    if kind == "step" and d.get("step") == "bottling" and d.get("bottles") and not d.get("lot") \
+            and not all(b.get("inv_item") for b in d["bottles"]):
+        out.append("the bottles (a lot code or a product item)")
+    return out
+
+
 def booked_amounts(events: list[dict]) -> dict:
     """Amounts of a batch's events taken from inventory lots (their costs come
     from the lots): rice_g (dry input of rice lots), water_ml (moromi),

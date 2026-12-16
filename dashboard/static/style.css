@@ -470,7 +470,8 @@ table.wlim td input:disabled, table.wlim td select:disabled { opacity:.45; }
 #view-batches[data-tab="stages"] [data-tab]:not([data-tab="stages"]),
 #view-batches[data-tab="moromi"] [data-tab]:not([data-tab="moromi"]),
 #view-batches[data-tab="sake"] [data-tab]:not([data-tab="sake"]),
-#view-batches[data-tab="costs"] [data-tab]:not([data-tab="costs"]) { display:none; }
+#view-batches[data-tab="costs"] [data-tab]:not([data-tab="costs"]),
+#view-batches[data-tab="trace"] [data-tab]:not([data-tab="trace"]) { display:none; }
 
 /* backups (backup.js) */
 .remind { display:flex; align-items:center; gap:.8rem; flex-wrap:wrap; background:#14202c; border:1px solid var(--accent);
@@ -633,3 +634,8 @@ table.costs .psrc a { color:inherit; }
 .fspack { margin-top:.4rem; }
 .fspack .wfrow button.x, .fspack > div > button.x { font-size:.8rem; }
 #view-inventory .ivdel td { color:var(--dim); }
+body:not(.pro) .proonly { display:none !important; }
+#bTrace .ok { color:var(--rh); }
+.trq { display:block; max-width:420px; margin:.4rem 0 .8rem; }
+.trq input { width:100%; }
+#bTrace table a, #view-inventory .ivinfo a { color:var(--accent); }

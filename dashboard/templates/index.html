@@ -7,7 +7,7 @@
   <link rel="icon" href="/static/fmcff_logo.png">
   <link rel="stylesheet" href="/static/style.css?v={{ v }}">
 </head>
-<body{% if not prefs.devices %} class="nodevices"{% endif %}>
+<body class="{% if not prefs.devices %}nodevices{% endif %}{% if prefs.mode == 'pro' %} pro{% endif %}">
   <header>
     <h1><img class="logo" src="/static/fmcff_logo.png" alt="">FermentiMcFermentiFace</h1>
   </header>
@@ -239,6 +239,14 @@
         <label class="chk"><input type="checkbox" id="prefDevices"> Devices: fermenter and tracker</label>
         <div class="sub">Off for a dashboard used for brewing only: the Devices part is hidden and no longer
           polled. Its data and settings stay; switching it on brings it back.</div>
+      </div>
+      <div class="mgroup"><h3>Mode</h3>
+        <label class="chk"><input type="radio" name="prefMode" value="normal"> Normal</label>
+        <label class="chk"><input type="radio" name="prefMode" value="pro"> Pro: traceability</label>
+        <label class="chk"><input type="checkbox" id="prefLots"> Every input needs a lot</label>
+        <div class="sub">Pro adds the trace of each batch and lot (one step back to the suppliers, one step forward
+          to the buyers), recall reports and CSV exports for an ERP. With "every input needs a lot", rice, koji-kin,
+          additions and bottlings are only saved with a lot from the inventory or its lot number (tap water needs none).</div>
       </div></div>
     </section>
     <div id="backupCard"></div>

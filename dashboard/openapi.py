@@ -84,7 +84,16 @@ S = SUMMARY = {
     "brewing.templates_export": "All templates (?ids=1,2: these) as an exchange file",
     "brewing.template_export": "A template as an exchange file",
     "brewing.import_file": "Import an exchange file: new templates / batches (?dry=1: only report)",
-    "prefs.prefs": {"GET": "Dashboard settings: {devices}", "PUT": "Change the dashboard settings (devices on / off)"},
+    "prefs.prefs": {"GET": "Dashboard settings: {devices, mode: normal | pro, lots_required}",
+                    "PUT": "Change the dashboard settings (devices on / off, mode, lots required in pro mode)"},
+    "brewing.batch_trace_route": "Trace of a batch (pro mode): inputs with their lots, gaps, product lots and buyers, balance",
+    "brewing.batch_trace_xlsx": "Trace report of a batch (Excel)",
+    "brewing.lot_trace_route": "Trace of a lot: balance, batches that used it, product lots, buyers (a product lot: its batch's inputs)",
+    "brewing.lot_trace_xlsx": "Recall report of a lot (Excel)",
+    "brewing.lot_recall": "Recall: block the lot and every product lot made from it",
+    "brewing.trace_search": "Search lots (code, item), external lot numbers in batch events and batches: ?q=",
+    "brewing.moves_csv": "All inventory movements as CSV for an ERP (?from=YYYY-MM-DD&to=…; ?point=1: decimal point)",
+    "brewing.stock_csv": "Stock per lot as CSV for an ERP (?point=1: decimal point)",
     "brewing.batch_stock": "What the batch's plan takes against the inventory stock",
     "brewing.inv_prices": "The price list with the unit its additions are planned in and the inventory item of the same name",
     "brewing.inventory": "Inventory: categories, items with lots and stock, warnings, shopping list, partners",
@@ -171,7 +180,7 @@ def _tag(path: str) -> str:
         return "Recipes"
     if first == "water":
         return "Water"
-    if first in ("inventory", "partners"):
+    if first in ("inventory", "partners", "trace"):
         return "Inventory"
     if first in ("prefs", "power"):
         return "System"

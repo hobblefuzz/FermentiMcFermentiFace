@@ -1028,14 +1028,20 @@ new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(decorate)))
 
 if (DEVICES) { loadProfile(); loadManual(); loadProfiles(); loadTrackerDevices(); }
 $("prefDevices").checked = DEVICES;
-$("prefDevices").onchange = async () => {
+const PREF = window.PREFS || {};
+document.querySelectorAll('input[name="prefMode"]').forEach(el => { el.checked = el.value === (PREF.mode || "normal"); });
+$("prefLots").checked = !!PREF.lots_required;
+$("prefLots").disabled = PREF.mode !== "pro";
+const savePrefs = async (body, reload = true) => {
   try {
-    const r = await fetch("/api/prefs", { method: "PUT", headers: { "Content-Type": "application/json" },
-                                          body: JSON.stringify({ devices: $("prefDevices").checked }) });
+    const r = await fetch("/api/prefs", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     if (!r.ok) throw new Error("HTTP " + r.status);
-    location.reload();
-  } catch (e) { $("prefDevices").checked = DEVICES; alert("Could not save: " + e.message); }
+    if (reload) location.reload(); else Object.assign(PREF, await r.json());
+  } catch (e) { alert("Could not save: " + e.message); location.reload(); }
 };
+$("prefDevices").onchange = () => savePrefs({ devices: $("prefDevices").checked });
+document.querySelectorAll('input[name="prefMode"]').forEach(el => el.onchange = () => savePrefs({ mode: el.value }));
+$("prefLots").onchange = () => savePrefs({ lots_required: $("prefLots").checked }, false);
 pollStatus();
 setInterval(pollStatus, 2000);
 setInterval(pollLog, 8000);

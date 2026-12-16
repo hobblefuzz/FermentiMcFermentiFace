@@ -1,7 +1,8 @@
 "use strict";
 // Inventory (sake/inventory.py, inventory_api.py): items, lots, movements, partners, categories.
 // Views: #inventory, #inventory/new[/<category>], #inventory/<item id>, #inventory/partners[/<id>], #inventory/fields,
-// #inventory/prices (the price list, sake/costs.py). Prices are per kg for items kept in g, per L for ml.
+// #inventory/prices (the price list, sake/costs.py), pro mode: #inventory/trace[/<lot id>] (trace_api.py).
+// Prices are per kg for items kept in g, per L for ml.
 (() => {
   const { $, esc, fx, api, fail, fmtDate, setDirty, pricesEditor, flash } = window.brewingKit;
   const vi = $("view-inventory");
@@ -119,7 +120,10 @@
     vi.innerHTML = `
       <section class="card">
         <div class="card-head"><div class="htitle"><h2>Inventory</h2><span class="help" data-tip="${esc(HELP)}">?</span></div>
-          <div class="headbtns"><button data-go="#inventory/prices">Prices</button><button data-go="#inventory/partners">Partners</button>
+          <div class="headbtns"><button class="proonly" data-go="#inventory/trace">🔎 Trace</button>
+            <a class="btnlink proonly" href="/api/inventory/moves.csv" title="All movements for an ERP (German Excel: ; and decimal comma; ?point=1 for a decimal point)">⬇ Movements CSV</a>
+            <a class="btnlink proonly" href="/api/inventory/stock.csv" title="Stock per lot for an ERP">⬇ Stock CSV</a>
+            <button data-go="#inventory/prices">Prices</button><button data-go="#inventory/partners">Partners</button>
             <button data-go="#inventory/fields">Fields &amp; categories</button>
             <button class="go" data-go="#inventory/new${filter.cat ? "/" + filter.cat : ""}">+ Item</button></div></div>
         ${items.length ? `<div class="stats">
@@ -350,7 +354,8 @@
         </div>
         <label class="notes">Note<textarea id="lNote" rows="2">${esc(v(l.note))}</textarea></label>
         <div class="btns"><button id="lSave" class="go">Save</button><button id="lCancel">Cancel</button>
-          ${isNew ? "" : `<button id="lBlock">${l.blocked ? "Unblock" : "Block"}</button>${made ? "" : '<button id="lDel" class="stop">Delete</button>'}`}</div></div>`;
+          ${isNew ? "" : `<button class="proonly" data-go="#inventory/trace/${l.id}">🔎 Trace</button><button id="lBlock">${l.blocked ? "Unblock" : "Block"}</button>${made ? "" : '<button id="lDel" class="stop">Delete</button>'}`}</div></div>`;
+      box.querySelectorAll("[data-go]").forEach(bt => bt.onclick = () => { location.hash = bt.dataset.go; });
       if ($("lSup")) wirePartner("lSup");
       if ($("lBuyer")) wirePartner("lBuyer");
       box.querySelectorAll("input, select, textarea").forEach(el => el.addEventListener("input", () => setDirty(true)));
@@ -461,6 +466,110 @@
       $("pName").focus();
     };
     render();
+  }
+
+  // ───────── traceability (pro mode, trace_api.py)
+  const KIND = { rice: "Rice", "koji-kin": "Koji-kin", addition: "Addition", water: "Water", dilution: "Dilution water", packaging: "Packaging" };
+  const TRACE_HELP = "One step back and one step forward (EU food law, Reg. (EC) 178/2002 Art. 18): where a lot came from "
+    + "(supplier, or the inputs of the batch that made it), which batches used it, what they made from it and which buyers got it. "
+    + "A recall drill: pick a lot, see how fast everything is found, keep the report. A real recall blocks the lot and all product lots made from it.";
+  const lotTxt = (item, code) => `${esc(item)} · ${esc(code || "no lot code")}`;
+  const inputLot = x => x.lot ? `<a href="#inventory/trace/${x.lot.id}">${lotTxt(x.lot.item, x.lot.code)}</a>${x.lot.blocked ? ' <span class="bad">blocked</span>' : ""}`
+    : x.ref ? `${esc(x.ref)} <span class="dim">(external)</span>` : '<span class="bad">no lot</span>';
+  const inputQty = x => x.amount == null ? "–" : qty(x.amount, x.unit || (x.lot && x.lot.unit) || "");
+
+  async function traceSearch() {
+    vi.innerHTML = `<section class="card">
+        <div class="card-head"><div class="htitle">${back}<h2>Trace</h2><span class="help" data-tip="${esc(TRACE_HELP)}">?</span></div></div>
+        <label class="trq">Lot code, lot number, item or batch<input class="txt" id="trQ" placeholder="e.g. R1, KIN-7, Yamada, 261107" autocomplete="off"></label>
+        <div id="trRes"><p class="hint">Search a lot (bought or made), an external lot number named in a batch, or a batch.</p></div>
+      </section>`;
+    let t = null;
+    $("trQ").oninput = () => { clearTimeout(t); t = setTimeout(go, 250); };
+    $("trQ").focus();
+    async function go() {
+      const q = $("trQ").value.trim();
+      if (q.length < 2) { $("trRes").innerHTML = '<p class="hint">At least 2 characters.</p>'; return; }
+      let r;
+      try { r = await api("GET", "/api/trace/search?q=" + encodeURIComponent(q)); } catch (e) { fail(e); return; }
+      $("trRes").innerHTML = `
+        ${r.lots.length ? `<h3 class="subhead">Lots</h3><div class="tablewrap"><table class="list">
+          <thead><tr><th>Lot</th><th>Origin</th><th>Received / made</th><th></th></tr></thead>
+          <tbody>${r.lots.map(l => `<tr data-go="#inventory/trace/${l.id}"><td class="nm"><b>${lotTxt(l.item, l.code)}</b></td>
+            <td>${l.origin === "production" ? "made by " + esc(l.batch || "a batch") : "bought"}</td><td>${dstr(dayOf(l.received))}</td>
+            <td>${l.blocked ? '<span class="bad">blocked</span>' : ""}</td></tr>`).join("")}</tbody></table></div>` : ""}
+        ${r.refs.length ? `<h3 class="subhead">External lot numbers</h3><div class="tablewrap"><table class="list">
+          <thead><tr><th>Lot number</th><th>Named in</th></tr></thead>
+          <tbody>${r.refs.map(x => `<tr><td class="nm"><b>${esc(x.ref)}</b></td><td class="nm">${x.batches.map(b =>
+            `<a href="#batches/${b.id}/trace">${esc(b.name)}</a> (${esc(b.what)})`).join(", ")}</td></tr>`).join("")}</tbody></table></div>` : ""}
+        ${r.batches.length ? `<h3 class="subhead">Batches</h3><div class="tablewrap"><table class="list"><tbody>${r.batches.map(b =>
+          `<tr data-go="#batches/${b.id}/trace"><td class="nm"><b>${esc(b.name)}</b></td><td>${esc(b.status)}</td></tr>`).join("")}</tbody></table></div>` : ""}
+        ${r.lots.length || r.refs.length || r.batches.length ? "" : '<p class="hint">Nothing found.</p>'}`;
+      $("trRes").querySelectorAll("tr[data-go]").forEach(tr => tr.onclick = () => { location.hash = tr.dataset.go; });
+    }
+  }
+
+  async function lotTrace(lid) {
+    const t0 = performance.now();
+    let t;
+    try { [t] = await Promise.all([api("GET", `/api/inventory/lots/${lid}/trace`), D ? null : load()]); }
+    catch (e) { vi.innerHTML = `<section class="card"><p>${esc(e.message)}</p>${back}</section>`; return; }
+    const ms = performance.now() - t0, L = t.lot, B = t.balance, u = L.unit;
+    const tile = (lbl, val, sub) => `<div class="stat"><div class="lbl">${lbl}</div><div class="val">${val}</div><div class="sub">${sub || ""}</div></div>`;
+    const n = t.buyers.reduce((s, b) => s + b.deliveries.length, 0);
+    vi.innerHTML = `
+      <section class="card">
+        <div class="card-head"><div class="htitle"><a class="back" href="#inventory/trace">← Trace</a><span class="help" data-tip="${esc(TRACE_HELP)}">?</span></div>
+          <div class="headbtns"><a class="btnlink" href="/api/inventory/lots/${lid}/trace.xlsx">⬇ Recall report</a>
+            <button id="trRecall" class="stop">Recall: block all</button></div></div>
+        <div class="bhead"><div class="ivname">${lotTxt(L.item, L.code)}</div>${L.blocked ? '<span class="pill bad">blocked</span>' : ""}</div>
+        <dl class="ivinfo">
+          <dt>Origin</dt><dd>${L.origin === "production" ? `made by batch <a href="#batches/${L.batch_id}/trace">${esc(L.batch || "")}</a>` : "bought"}</dd>
+          ${L.origin === "production" ? "" : `<dt>Supplier</dt><dd>${esc(L.supplier || "–")}</dd><dt>Manufacturer</dt><dd>${esc(L.manufacturer || "–")}</dd>`}
+          <dt>Received / made</dt><dd>${dstr(dayOf(L.received))}</dd><dt>Best-before</dt><dd>${dstr(L.best_before)}</dd>
+          <dt>Item</dt><dd><a href="#inventory/${L.item_id}">${esc(L.item)}</a></dd>
+        </dl>
+        <div class="stats">
+          ${tile("Received / made", qty(B.in, u))}${tile("Used by batches", qty(B.used, u), `${t.batches.length} batch${t.batches.length === 1 ? "" : "es"}`)}
+          ${tile("Out to buyers", qty(B.out, u))}${tile("Discarded", qty(B.discarded, u))}
+          ${tile("Corrected", qty(B.corrected, u), "counts")}${tile("Stock", qty(B.stock, u))}
+        </div>
+        <p class="hint">Found in ${fx(ms / 1000, 2)} s: ${t.batches.length} batch${t.batches.length === 1 ? "" : "es"}, ${t.products.length} product lot${t.products.length === 1 ? "" : "s"},
+          ${t.buyers.length} buyer${t.buyers.length === 1 ? "" : "s"} (${n} deliver${n === 1 ? "y" : "ies"}) · ${fmtDate(t.generated)}.</p>
+      </section>
+      ${t.back ? `<section class="card"><div class="card-head"><div class="htitle"><h2>One step back: the inputs of ${esc(L.batch || "its batch")}</h2></div></div>
+        <div class="tablewrap"><table class="list"><thead><tr><th>Time</th><th>Input</th><th>What</th><th>Amount</th><th>Lot</th><th>Supplier</th></tr></thead>
+        <tbody>${t.back.map(x => `<tr><td>${fmtDate(x.ts)}</td><td>${KIND[x.kind] || x.kind}</td><td class="nm">${esc(x.what)}</td>
+          <td>${inputQty(x)}</td><td class="nm">${inputLot(x)}</td><td class="nm">${esc((x.lot && x.lot.supplier) || "")}</td></tr>`).join("")
+          || '<tr><td colspan="6" class="hint">No inputs logged.</td></tr>'}</tbody></table></div></section>` : ""}
+      ${t.batches.length ? `<section class="card"><div class="card-head"><div class="htitle"><h2>Batches that used it</h2></div></div>
+        <div class="tablewrap"><table class="list"><thead><tr><th>Batch</th><th>Status</th><th>Started</th><th>Used</th></tr></thead>
+        <tbody>${t.batches.map(b => `<tr><td class="nm"><a href="#batches/${b.id}/trace">${esc(b.name)}</a></td><td>${esc(b.status)}</td>
+          <td>${b.started ? fmtDate(b.started) : "–"}</td><td>${qty(b.qty, u)}</td></tr>`).join("")}</tbody></table></div></section>` : ""}
+      <section class="card"><div class="card-head"><div class="htitle"><h2>Products</h2></div></div>
+        ${t.products.length ? `<div class="tablewrap"><table class="list"><thead><tr><th>Batch</th><th>Product lot</th><th>Made</th><th>Out</th><th>Stock</th><th></th></tr></thead>
+        <tbody>${t.products.map(p => `<tr><td class="nm">${p.batch_id ? `<a href="#batches/${p.batch_id}/trace">${esc(p.batch || "")}</a>` : "–"}</td>
+          <td class="nm"><a href="#inventory/trace/${p.lot_id}">${lotTxt(p.item, p.code)}</a></td><td>${qty(p.balance.in, p.unit)}</td>
+          <td>${qty(p.balance.out, p.unit)}</td><td>${qty(p.balance.stock, p.unit)}</td><td>${p.blocked ? '<span class="bad">blocked</span>' : ""}</td></tr>`).join("")}</tbody></table></div>`
+          : '<p class="hint">No product lots (bottlings or pressings booked into the inventory) from it yet.</p>'}
+      </section>
+      <section class="card"><div class="card-head"><div class="htitle"><h2>One step forward: buyers</h2></div></div>
+        ${t.buyers.length ? `<div class="tablewrap"><table class="list"><thead><tr><th>Buyer</th><th>Contact</th><th>Date</th><th>Product lot</th><th>Quantity</th><th>Note</th></tr></thead>
+        <tbody>${t.buyers.flatMap(by => by.deliveries.map((d, i) => `<tr><td class="nm">${i ? "" : by.id ? `<a href="#inventory/partners/${by.id}"><b>${esc(by.name)}</b></a>` : esc(by.name)}</td>
+          <td class="nm">${i ? "" : esc(by.contact)}</td><td>${dstr(dayOf(d.ts))}</td><td class="nm">${lotTxt(d.item, d.code)}</td>
+          <td>${qty(d.qty, d.unit)}</td><td class="nm">${esc(d.note)}</td></tr>`)).join("")}</tbody></table></div>`
+          : '<p class="hint">Nothing went out to buyers.</p>'}
+      </section>`;
+    $("trRecall").onclick = async () => {
+      const k = 1 + t.products.filter(p => p.lot_id !== lid).length;
+      if (!confirm(`Recall: block ${lotTxt(L.item, L.code).replace(/&[^;]+;/g, "")} and the product lots made from it (${k} lot${k === 1 ? "" : "s"} in all)? `
+        + "Blocked lots no longer count as stock; each can be unblocked in its item.")) return;
+      try {
+        const r = await api("POST", `/api/inventory/lots/${lid}/recall`);
+        alert(r.blocked.length ? "Blocked:\n" + r.blocked.join("\n") : "All of them were blocked already.");
+        D = null; lotTrace(lid);
+      } catch (e) { fail(e); }
+    };
   }
 
   // ───────── fields & categories
@@ -591,7 +700,8 @@
   document.addEventListener("viewshown", e => {
     if (e.detail.view !== "inventory") return;
     const s = e.detail.sub;
-    (s[0] === "partners" ? partnersView(+s[1] || null) : s[0] === "fields" ? fieldsView() : s[0] === "prices" ? pricesView()
+    (s[0] === "trace" ? (/^\d+$/.test(s[1] || "") ? lotTrace(+s[1]) : traceSearch()) :
+      s[0] === "partners" ? partnersView(+s[1] || null) : s[0] === "fields" ? fieldsView() : s[0] === "prices" ? pricesView()
       : s[0] === "new" ? newItem(s[1])
       : /^\d+$/.test(s[0] || "") ? itemView(+s[0]) : listView()).catch(fail);
   });
