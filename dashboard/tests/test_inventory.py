@@ -1,0 +1,167 @@
+"""Tests for the inventory (sake/inventory.py, inventory_api.py): categories
+and their fields, items, lots with receipts, corrections and discards, stock,
+warnings, the shopping list, partners, the audit log and soft deletes."""
+
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, ".."))
+
+from sake import inventory as I        # noqa: E402
+
+try:
+    import flask
+except ImportError:
+    flask = None
+
+
+class Logic(unittest.TestCase):
+    def test_config_and_fields(self):
+        cfg = I.clean_config({"extra": {"rice": [{"label": "Origin", "type": "select", "options": "Hyogo, Niigata, Hyogo"},
+                                                 {"label": ""}, {"label": "Moisture", "type": "number", "unit": "%",
+                                                                  "level": "lot"}],
+                                        "nope": [{"label": "x"}]},
+                               "own": [{"label": "Fruit", "unit": "kg", "perishable": True,
+                                        "fields": [{"label": "Ripeness"}]}], "warn_days": 500})
+        self.assertEqual(list(cfg["extra"]), ["rice"])
+        origin, moist = cfg["extra"]["rice"]
+        self.assertEqual((origin["type"], origin["options"], moist["level"], moist["unit"]),
+                         ("select", [["Hyogo", "Hyogo"], ["Niigata", "Niigata"]], "lot", "%"))
+        self.assertTrue(origin["key"].startswith("x_") and cfg["own"][0]["key"].startswith("c_"))
+        self.assertEqual(cfg["warn_days"], 365)
+        again = I.clean_config(cfg)                                     # keys stay
+        self.assertEqual(again["extra"]["rice"][0]["key"], origin["key"])
+        cats = {c["key"]: c for c in I.categories(cfg)}
+        self.assertEqual(len(cats), 6)
+        x = I.clean_item({"category": "rice", "name": " Yamada 60 ", "data": {
+            "variety": "Yamada Nishiki", "polish_pct": "60", "protein_g": "x", "year": 2025, origin["key"]: "Hyogo",
+            moist["key"]: 14}}, cats)
+        self.assertEqual((x["name"], x["unit"], x["data"]),
+                         ("Yamada 60", "kg", {"variety": "Yamada Nishiki", "polish_pct": 60.0, origin["key"]: "Hyogo"}))
+        lot = I.clean_lot({"code": "A1", "best_before": "2027-02-30", "data": {"year": "2025", moist["key"]: 14.5}},
+                          cats["rice"], 1000.0)
+        self.assertEqual((lot["best_before"], lot["received"], lot["data"]), (None, 1000.0, {"year": 2025, moist["key"]: 14.5}))
+        self.assertIsNone(I.clean_lot({"best_before": "2027-01-01"}, cats["pack"], 0)["best_before"])   # not perishable
+        chem = I.clean_item({"category": "chem", "name": "Epsom", "data": {"water_salt": "epsom", "purity_pct": 48.8}}, cats)
+        self.assertEqual(chem["data"], {"water_salt": "epsom", "purity_pct": 48.8})
+
+    def test_stock_and_warnings(self):
+        lot = lambda i, bb, price=2.0, blocked=False: {"id": i, "best_before": bb, "price": price, "blocked": blocked,
+                                                        "received": i, "supplier_id": None, "code": f"L{i}"}
+        mv = lambda *q: [{"kind": "receipt", "qty": q[0]}] + [{"kind": "use", "qty": x} for x in q[1:]]
+        a = {**lot(1, "2026-12-20"), **I.lot_state(lot(1, "2026-12-20"), mv(10, -4), "2026-12-16", 30)}
+        b = {**lot(2, "2026-12-01"), **I.lot_state(lot(2, "2026-12-01"), mv(5), "2026-12-16", 30)}
+        c = {**lot(3, None, None, True), **I.lot_state(lot(3, None, None, True), mv(3), "2026-12-16", 30)}
+        self.assertEqual((a["stock"], a["status"], a["days_left"], b["status"], c["status"]), (6, "soon", 4, "expired", "blocked"))
+        it = {"id": 7, "name": "Rice", "min_stock": 20, "price": 3.0, "unit": "kg", "category": "rice", "supplier_id": None}
+        it["lots"] = [a, b, c]
+        it["state"] = I.item_state(it, it["lots"])
+        st = it["state"]
+        self.assertEqual((st["stock"], st["value"], st["lots_open"], st["next_best_before"]), (11, 22.0, 2, "2026-12-01"))
+        self.assertEqual(st["flags"], ["low", "expired", "soon", "blocked"])
+        self.assertEqual([w["code"] for w in I.warnings([it])], ["expired", "blocked", "soon", "low"])
+        sh = I.shopping([it])
+        self.assertEqual((sh[0]["need"], sh[0]["price"], sh[0]["cost"]), (9, 3.0, 27.0))   # last lot unpriced: item price
+        it["lots"] = [a, b]
+        it["state"] = I.item_state(it, it["lots"])
+        self.assertEqual(I.shopping([it])[0]["cost"], 18.0)
+
+
+@unittest.skipIf(flask is None, "Flask not installed")
+class Api(unittest.TestCase):
+    def setUp(self):
+        import brewing
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        brewing.init(self.tmp.name)
+        self.db = os.path.join(self.tmp.name, "brewing.db")
+        app = flask.Flask(__name__)
+        app.register_blueprint(brewing.bp)
+        self.c = app.test_client()
+
+    def test_flow(self):
+        c = self.c
+        inv = c.get("/api/inventory").get_json()
+        self.assertEqual(([x["key"] for x in inv["categories"]], inv["items"], inv["partners"]),
+                         (["rice", "micro", "chem", "pack", "water"], [], []))
+        sup = c.post("/api/partners", json={"name": "Sake Supply", "roles": ["supplier", "x"],
+                                            "contact": {"city": "Kobe", "bad": 1}}).get_json()
+        self.assertEqual((sup["roles"], sup["contact"]), (["supplier"], {"city": "Kobe"}))
+        self.assertEqual(c.post("/api/partners", json={"name": "Sake Supply"}).status_code, 409)
+        mfr = c.post("/api/partners", json={"name": "Mill", "roles": ["manufacturer"]}).get_json()
+
+        self.assertEqual(c.post("/api/inventory/items", json={"category": "rice"}).status_code, 400)
+        self.assertEqual(c.post("/api/inventory/items", json={"category": "nope", "name": "x"}).status_code, 400)
+        self.assertEqual(c.post("/api/inventory/items", json={"category": "rice", "name": "x",
+                                                              "manufacturer_id": 99}).status_code, 404)
+        it = c.post("/api/inventory/items", json={"category": "rice", "name": "Yamada 60", "min_stock": 10,
+                                                  "manufacturer_id": mfr["id"], "supplier_id": sup["id"],
+                                                  "data": {"variety": "Yamada Nishiki", "polish_pct": 60}}).get_json()
+        iid = it["id"]
+        self.assertEqual((it["unit"], it["state"]["stock"], it["state"]["flags"]), ("kg", 0, ["low"]))
+        self.assertEqual(c.post("/api/inventory/items", json={"category": "rice", "name": "Yamada 60"}).status_code, 409)
+
+        self.assertEqual(c.post(f"/api/inventory/items/{iid}/lots", json={"code": "A"}).status_code, 400)
+        it = c.post(f"/api/inventory/items/{iid}/lots", json={
+            "code": "A-2025", "supplier_id": sup["id"], "qty": 15, "price_total": 75, "best_before": "2027-06-30",
+            "data": {"year": 2025}}).get_json()
+        lot = it["lots"][0]
+        self.assertEqual((lot["price"], lot["stock"], lot["received_qty"], lot["data"], it["state"]["flags"]),
+                         (5.0, 15, 15, {"year": 2025}, []))
+        lid = lot["id"]
+        it = c.put(f"/api/inventory/lots/{lid}", json={"qty": 20, "code": "A-2025b"}).get_json()
+        self.assertEqual((it["lots"][0]["stock"], it["lots"][0]["code"], it["lots"][0]["data"]), (20, "A-2025b", {"year": 2025}))
+
+        it = c.post(f"/api/inventory/lots/{lid}/moves", json={"kind": "count", "counted": 18.5}).get_json()
+        self.assertEqual((it["lots"][0]["stock"], it["moves"][0]["kind"], it["moves"][0]["qty"], it["moves"][0]["note"]),
+                         (18.5, "correct", -1.5, "count: 18.5"))
+        self.assertEqual(c.post(f"/api/inventory/lots/{lid}/moves", json={"kind": "count", "counted": 18.5}).status_code, 400)
+        it = c.post(f"/api/inventory/lots/{lid}/moves", json={"kind": "discard", "qty": 0.5, "note": "mice"}).get_json()
+        self.assertEqual((it["lots"][0]["stock"], it["state"]["value"]), (18, 90.0))
+        self.assertEqual(c.post(f"/api/inventory/lots/{lid}/moves", json={"kind": "use", "qty": 1}).status_code, 400)
+        rc = next(m for m in it["moves"] if m["kind"] == "receipt")
+        self.assertEqual(c.delete(f"/api/inventory/moves/{rc['id']}").status_code, 409)
+        it = c.delete(f"/api/inventory/moves/{it['moves'][0]['id']}").get_json()
+        self.assertEqual(it["lots"][0]["stock"], 18.5)
+
+        it = c.put(f"/api/inventory/items/{iid}", json={"min_stock": 30, "data": {"protein_g": 5.1}}).get_json()
+        self.assertEqual((it["data"], it["state"]["flags"]),
+                         ({"variety": "Yamada Nishiki", "polish_pct": 60.0, "protein_g": 5.1}, ["low"]))
+        inv = c.get("/api/inventory").get_json()
+        self.assertEqual(([w["code"] for w in inv["warnings"]], inv["shopping"][0]["need"], inv["shopping"][0]["cost"]),
+                         (["low"], 11.5, 57.5))
+
+        self.assertEqual(c.delete(f"/api/partners/{sup['id']}").status_code, 409)        # named by the item and lot
+        self.assertEqual(c.put(f"/api/inventory/lots/{lid}", json={"blocked": True}).get_json()["state"]["stock"], 0)
+        it = c.delete(f"/api/inventory/lots/{lid}").get_json()
+        self.assertEqual(it["lots"], [])
+        self.assertTrue(c.delete(f"/api/inventory/items/{iid}").get_json()["ok"])
+        self.assertEqual(c.get(f"/api/inventory/items/{iid}").status_code, 404)
+        import sqlite3
+        db = sqlite3.connect(self.db)
+        acts = db.execute("SELECT tbl, action FROM audit WHERE tbl LIKE 'inv_%' OR tbl='partners' ORDER BY id").fetchall()
+        db.close()
+        self.assertIn(("inv_lots", "delete"), acts)
+        self.assertIn(("inv_items", "delete"), acts)
+        self.assertEqual(sum(1 for t, a in acts if t == "inv_moves" and a == "insert"), 3)
+
+    def test_settings(self):
+        c = self.c
+        s = c.put("/api/inventory/settings", json={"extra": {"pack": [{"label": "Closure", "type": "text"}]},
+                                                    "own": [{"label": "Fruit", "unit": "kg"}]}).get_json()
+        own = s["own"][0]["key"]
+        self.assertEqual([x["key"] for x in s["categories"]][-1], own)
+        it = c.post("/api/inventory/items", json={"category": own, "name": "Yuzu"}).get_json()
+        self.assertEqual(it["unit"], "kg")
+        self.assertEqual(c.put("/api/inventory/settings", json={"own": []}).status_code, 409)
+        c.delete(f"/api/inventory/items/{it['id']}")
+        self.assertEqual(c.put("/api/inventory/settings", json={"own": []}).status_code, 200)
+
+
+if __name__ == "__main__":
+    unittest.main()

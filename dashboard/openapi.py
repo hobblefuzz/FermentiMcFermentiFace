@@ -84,6 +84,17 @@ S = SUMMARY = {
     "brewing.templates_export": "All templates (?ids=1,2: these) as an exchange file",
     "brewing.template_export": "A template as an exchange file",
     "brewing.import_file": "Import an exchange file: new templates / batches (?dry=1: only report)",
+    "brewing.inventory": "Inventory: categories, items with lots and stock, warnings, shopping list, partners",
+    "brewing.inv_settings": {"GET": "Inventory settings: extra fields, own categories, best-before warning days",
+                             "PUT": "Change the inventory settings"},
+    "brewing.inv_item_new": "New inventory item",
+    "brewing.inv_item": {"GET": "An item with its lots and movements", "PUT": "Change an item", "DELETE": "Delete (hide) an item"},
+    "brewing.inv_lot_new": "Receipt: a new lot of the item {code, supplier_id, received, best_before, qty, price | price_total, data}",
+    "brewing.inv_lot": {"PUT": "Change a lot (qty = quantity received; blocked)", "DELETE": "Delete a lot no batch has used"},
+    "brewing.inv_move_new": "Stock movement of a lot: {kind: correct, qty} · {kind: discard, qty} · {kind: count, counted}",
+    "brewing.inv_move": "Delete a correction or discard",
+    "brewing.partners": {"GET": "Partners: manufacturers, suppliers, buyers", "POST": "New partner"},
+    "brewing.partner": {"GET": "A partner", "PUT": "Change a partner", "DELETE": "Delete a partner nothing names"},
     "brewing.calc_quick": "Quick analysis of a sample without a batch: SG, Baumé, SMV, ABV, extract, san-do",
     "brewing.calc_blend": "Blend sake and water; open volumes are solved for the targets (ABV, SMV, acidity, amino, volume)",
     "brewing.calc_sources": "Pressed or analysed batches for blending: tank volume and the latest sake analysis",
@@ -137,7 +148,7 @@ S = SUMMARY = {
     "timers.timer_item": {"PUT": "Change a timer: label, duration, reminder", "DELETE": "Cancel a timer (nothing recorded)"},
     "timers.stop": "Stop a timer; {record: true} writes its time into the rice lot",
 }
-TAGS = [("Fermenter", ""), ("Tracker", "track"), ("Batches", "batches"), ("Recipes", ""), ("Water", "water"),
+TAGS = [("Fermenter", ""), ("Tracker", "track"), ("Batches", "batches"), ("Recipes", ""), ("Water", "water"), ("Inventory", "inventory"),
         ("Backup", "backup"), ("Access", "auth"), ("Integrations", "integrations"), ("API", "")]
 
 
@@ -154,6 +165,8 @@ def _tag(path: str) -> str:
         return "Recipes"
     if first == "water":
         return "Water"
+    if first in ("inventory", "partners"):
+        return "Inventory"
     if first == "backup":
         return "Backup"
     if first == "auth":

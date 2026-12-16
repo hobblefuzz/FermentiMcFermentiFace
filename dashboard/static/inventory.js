@@ -1,0 +1,498 @@
+"use strict";
+// Inventory (sake/inventory.py, inventory_api.py): items, lots, movements, partners, categories.
+// Views: #inventory, #inventory/new[/<category>], #inventory/<item id>, #inventory/partners, #inventory/fields.
+(() => {
+  const { $, esc, fx, api, fail, fmtDate, setDirty } = window.brewingKit;
+  const vi = $("view-inventory");
+  let D = null;                                                     // GET /api/inventory
+  const load = async () => (D = await api("GET", "/api/inventory"));
+  let filter = { cat: "", q: "" };
+
+  const HELP = "Items are what you keep in stock (rice, microorganisms, chemicals & additives, packaging, water, own categories); "
+    + "each delivery is a lot with its lot code, supplier, best-before and price. The stock of a lot is the sum of its movements: "
+    + "receipt, corrections after a count, discards (later also what batches use). Nothing is overwritten: every change is in the "
+    + "change log. A blocked lot (e.g. a recall) does not count as stock. Warnings: best-before passed or within the days set "
+    + "under Fields & categories, and items below their minimum stock (the shopping list).";
+  const DEC = { g: 1, kg: 3, ml: 0, L: 2, pcs: 0 };
+  const STATUS = { ok: ["", "in stock"], soon: ["warnc", "best-before soon"], expired: ["bad", "expired"],
+                   blocked: ["bad", "blocked"], empty: ["dim", "used up"] };
+  const FLAG = { low: ["warnc", "below minimum"], expired: ["bad", "expired lot"], soon: ["warnc", "best-before soon"],
+                 blocked: ["bad", "blocked lot"] };
+  const MOVE = { receipt: "Receipt", use: "Used", produce: "Produced", out: "Out", correct: "Correction", discard: "Discarded" };
+  const ROLE = { manufacturer: "Manufacturer", supplier: "Supplier", buyer: "Buyer" };
+  const CONTACT = { person: "Contact person", street: "Street", zip: "Postcode", city: "City", country: "Country",
+                    email: "E-mail", phone: "Phone", web: "Website" };
+  const TYPES = [["text", "Text"], ["number", "Number"], ["date", "Date"], ["year", "Year"], ["select", "Choice"]];
+
+  const num = x => { const t = String(x ?? "").trim().replace(",", "."); return t === "" || isNaN(+t) ? null : +t; };
+  const v = x => x == null ? "" : x;
+  const cat = k => D.categories.find(c => c.key === k);
+  const catLabel = k => (cat(k) || { label: k }).label;
+  const pname = id => { const p = D.partners.find(x => x.id === id); return p ? esc(p.name) : "–"; };
+  const qty = (x, u) => x == null ? "–" : `${+Number(x).toFixed(DEC[u] ?? 2)} ${u}`;
+  const money = x => x == null ? "–" : `${fx(x, 2)} ${esc(D.currency)}`;
+  const dstr = s => s ? s.split("-").reverse().join(".") : "–";
+  const pad = n => String(n).padStart(2, "0");
+  const dayOf = ts => { const d = new Date(ts * 1000); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+  const tsOf = s => s ? new Date(s + "T12:00:00").getTime() / 1000 : null;
+  const flags = fl => fl.map(f => `<span class="ivflag ${FLAG[f][0]}">${FLAG[f][1]}</span>`).join(" ");
+  const back = `<a class="back" href="#inventory">← Inventory</a>`;
+
+  // ───────── category fields
+  function fieldInput(f, val) {
+    const a = `data-fd="${f.key}"`;
+    const opts = (list, cur) => `<option value="">–</option>` + list.map(([k, l]) =>
+      `<option value="${esc(String(k))}"${String(k) === String(cur ?? "") ? " selected" : ""}>${esc(l)}</option>`).join("");
+    if (f.type === "select") return `<select ${a}>${opts(f.options, val)}</select>`;
+    if (f.type === "water_source") return `<select ${a}>${opts(D.water_sources.map(w => [w.id, w.name + (w.tap ? " (tap)" : "")]), val)}</select>`;
+    if (f.type === "water_salt") return `<select ${a}>${opts(D.water_salts.map(s => [s.key, `${s.name} (${s.formula})`]), val)}</select>`;
+    if (f.type === "number" || f.type === "year") return `<input type="number" step="${f.type === "year" ? 1 : "any"}" ${a} value="${v(val)}">`;
+    if (f.type === "date") return `<input type="date" ${a} value="${v(val)}">`;
+    return `<input class="txt" ${a} value="${esc(v(val))}">`;
+  }
+  const fieldLabel = f => `${esc(f.label)}${f.unit ? ` [${esc(f.unit)}]` : ""}`;
+  const fieldsHtml = (c, level, data) => c.fields.filter(f => f.level === level).map(f =>
+    `<label${f.hint ? ` title="${esc(f.hint)}"` : ""}>${fieldLabel(f)}${fieldInput(f, (data || {})[f.key])}</label>`).join("");
+  const readFields = box => Object.fromEntries([...box.querySelectorAll("[data-fd]")].map(el => [el.dataset.fd, el.value]));
+  function fieldText(f, val) {
+    if (val == null || val === "") return null;
+    if (f.type === "select") { const o = (f.options || []).find(x => x[0] === val); return o ? o[1] : val; }
+    if (f.type === "water_source") { const w = D.water_sources.find(x => x.id === val); return w ? w.name : "–"; }
+    if (f.type === "water_salt") { const s = D.water_salts.find(x => x.key === val); return s ? s.name : val; }
+    if (f.type === "date") return dstr(val);
+    return `${val}${f.unit ? " " + f.unit : ""}`;
+  }
+  const details = (c, level, data) => c ? c.fields.filter(f => f.level === level)
+    .map(f => [f, fieldText(f, (data || {})[f.key])]).filter(([, t]) => t != null) : [];
+  const shortDetails = it => details(cat(it.category), "item", it.data).slice(0, 3).map(([, t]) => esc(t)).join(" · ");
+
+  // ───────── partner select with "+ New …"
+  function partnerSelect(id, val, role) {
+    return `<select id="${id}" data-role="${role}"><option value="">–</option>
+      ${D.partners.map(p => `<option value="${p.id}"${p.id === val ? " selected" : ""}>${esc(p.name)}</option>`).join("")}
+      <option value="new">+ New …</option></select>`;
+  }
+  function wirePartner(id) {
+    const el = $(id);
+    let last = el.value;
+    el.addEventListener("change", async () => {
+      if (el.value !== "new") { last = el.value; return; }
+      const name = (prompt(`New ${ROLE[el.dataset.role].toLowerCase()}: name`) || "").trim();
+      if (!name) { el.value = last; return; }
+      try {
+        const p = await api("POST", "/api/partners", { name, roles: [el.dataset.role] });
+        D.partners.push(p);
+        document.querySelectorAll("#view-inventory select[data-role]").forEach(s => {
+          const o = document.createElement("option");
+          o.value = p.id; o.textContent = p.name;
+          s.insertBefore(o, s.querySelector('option[value="new"]'));
+        });
+        el.value = String(p.id); last = el.value;
+      } catch (e) { fail(e); el.value = last; }
+    });
+  }
+  const pid = id => { const x = $(id).value; return x === "" || x === "new" ? null : +x; };
+
+  // ───────── list
+  async function listView() {
+    await load();
+    const order = Object.fromEntries(D.categories.map((c, i) => [c.key, i]));
+    const items = [...D.items].sort((a, b) => (order[a.category] ?? 99) - (order[b.category] ?? 99)
+      || a.name.localeCompare(b.name)), W = D.warnings;
+    const counts = {};
+    items.forEach(i => { counts[i.category] = (counts[i.category] || 0) + 1; });
+    const value = items.reduce((s, i) => s + (i.state.value || 0), 0);
+    const partial = items.some(i => i.state.lots_open && !i.state.value_complete);
+    const tile = (lbl, val, sub) => `<div class="stat"><div class="lbl">${lbl}</div><div class="val">${val}</div><div class="sub">${sub}</div></div>`;
+    const wtext = w => w.code === "low" ? `stock ${qty(w.stock, w.unit)}, minimum ${qty(w.min_stock, w.unit)}`
+      : w.code === "blocked" ? `lot ${esc(w.lot || "–")} is blocked and still in stock`
+      : `lot ${esc(w.lot || "–")}: best-before ${dstr(w.best_before)} `
+        + (w.days_left < 0 ? `(${-w.days_left} day${w.days_left === -1 ? "" : "s"} ago)` : `(in ${w.days_left} day${w.days_left === 1 ? "" : "s"})`);
+    const shopTotal = D.shopping.reduce((s, x) => s + (x.cost || 0), 0);
+    vi.innerHTML = `
+      <section class="card">
+        <div class="card-head"><div class="htitle"><h2>Inventory</h2><span class="help" data-tip="${esc(HELP)}">?</span></div>
+          <div class="headbtns"><button data-go="#inventory/partners">Partners</button>
+            <button data-go="#inventory/fields">Fields &amp; categories</button>
+            <button class="go" data-go="#inventory/new${filter.cat ? "/" + filter.cat : ""}">+ Item</button></div></div>
+        ${items.length ? `<div class="stats">
+          ${tile("Items", items.length, `${items.filter(i => i.state.lots_open).length} in stock`)}
+          ${tile("Stock value", money(value), partial ? "some lots without a price" : "at lot prices")}
+          ${tile("Warnings", W.length ? `<span class="${W.some(w => w.code === "expired" || w.code === "blocked") ? "bad" : "warnc"}">${W.length}</span>` : "0", "best-before, blocked, minimum")}
+          ${tile("To buy", D.shopping.length, D.shopping.length ? `about ${money(shopTotal)}` : "all above the minimum")}
+        </div>` : ""}
+        ${W.length ? `<ul class="ivwarn">${W.map(w => `<li><span class="ivflag ${w.code === "expired" || w.code === "blocked" ? "bad" : "warnc"}">${{ expired: "expired", soon: "best-before", blocked: "blocked", low: "minimum" }[w.code]}</span>
+          <a href="#inventory/${w.item_id}">${esc(w.name)}</a> ${wtext(w)}</li>`).join("")}</ul>` : ""}
+        <div class="ivfilter">
+          <button class="chip${filter.cat ? "" : " on"}" data-cat="">All <span class="dim">${items.length}</span></button>
+          ${D.categories.map(c => `<button class="chip${filter.cat === c.key ? " on" : ""}" data-cat="${c.key}">${esc(c.label)} <span class="dim">${counts[c.key] || 0}</span></button>`).join("")}
+          <input class="txt" id="ivQ" placeholder="Search name, lot, manufacturer …" value="${esc(filter.q)}">
+        </div>
+        <div class="tablewrap"><table class="list ivtable">
+          <thead><tr><th>Name</th><th>Category</th><th>Details</th><th>Manufacturer</th><th>Stock</th><th>Minimum</th>
+            <th>Value</th><th>Next best-before</th><th></th></tr></thead>
+          <tbody id="ivRows"></tbody></table></div>
+      </section>
+      ${D.shopping.length ? `<section class="card">
+        <div class="card-head"><div class="htitle"><h2>Shopping list</h2>
+          <span class="help" data-tip="Items below their minimum stock: the amount to reach it again, the supplier and price of the last lot (else the item's).">?</span></div>
+          <div class="headbtns"><button id="ivCopy">Copy as text</button></div></div>
+        <div class="tablewrap"><table class="list">
+          <thead><tr><th>Item</th><th>Stock</th><th>Minimum</th><th>To buy</th><th>Supplier</th><th>Cost (about)</th></tr></thead>
+          <tbody>${D.shopping.map(x => `<tr data-id="${x.item_id}"><td class="nm">${esc(x.name)}</td><td>${qty(x.stock, x.unit)}</td>
+            <td>${qty(x.min_stock, x.unit)}</td><td><b>${qty(x.need, x.unit)}</b></td><td>${pname(x.supplier_id)}</td>
+            <td>${money(x.cost)}</td></tr>`).join("")}</tbody></table></div></section>` : ""}`;
+
+    const rows = () => {
+      const q = filter.q.trim().toLowerCase();
+      const hit = it => !q || [it.name, pname(it.manufacturer_id), shortDetails(it), ...it.lots.map(l => l.code)]
+        .some(s => String(s || "").toLowerCase().includes(q));
+      const list = items.filter(it => (!filter.cat || it.category === filter.cat) && hit(it));
+      $("ivRows").innerHTML = list.map(it => { const st = it.state; return `<tr data-id="${it.id}">
+          <td class="nm"><b>${esc(it.name)}</b></td><td>${esc(catLabel(it.category))}</td><td class="nm">${shortDetails(it)}</td>
+          <td class="nm">${pname(it.manufacturer_id)}</td><td>${qty(st.stock, it.unit)}</td>
+          <td>${it.min_stock ? qty(it.min_stock, it.unit) : "–"}</td><td>${st.lots_open ? money(st.value) : "–"}</td>
+          <td>${dstr(st.next_best_before)}</td><td class="nm">${flags(st.flags)}</td></tr>`; }).join("")
+        || `<tr class="qrow"><td colspan="9" class="hint">${items.length ? "Nothing matches." : "No items yet: + Item, e.g. your rice, koji-kin, yeast, lactic acid, bottles."}</td></tr>`;
+      vi.querySelectorAll("#ivRows tr[data-id]").forEach(tr => tr.onclick = () => { location.hash = "#inventory/" + tr.dataset.id; });
+    };
+    rows();
+    vi.querySelectorAll("[data-go]").forEach(b => b.onclick = () => { location.hash = b.dataset.go; });
+    vi.querySelectorAll("[data-cat]").forEach(b => b.onclick = () => {
+      filter.cat = b.dataset.cat;
+      vi.querySelectorAll("[data-cat]").forEach(x => x.classList.toggle("on", x === b));
+      vi.querySelector(".headbtns .go").dataset.go = "#inventory/new" + (filter.cat ? "/" + filter.cat : "");
+      rows();
+    });
+    $("ivQ").oninput = () => { filter.q = $("ivQ").value; rows(); };
+    vi.querySelectorAll("section:nth-of-type(2) tr[data-id]").forEach(tr => tr.onclick = () => { location.hash = "#inventory/" + tr.dataset.id; });
+    if ($("ivCopy")) $("ivCopy").onclick = async () => {
+      const txt = D.shopping.map(x => `- ${x.name}: ${qty(x.need, x.unit)}` + (x.supplier_id ? ` (${D.partners.find(p => p.id === x.supplier_id)?.name || ""})` : "")).join("\n");
+      try { await navigator.clipboard.writeText(txt); $("ivCopy").textContent = "Copied ✓"; }
+      catch (e) { prompt("Shopping list", txt); }
+    };
+  }
+
+  // ───────── item form (new or edit)
+  function itemForm(box, it, onDone) {
+    const isNew = !it.id;
+    let c = cat(it.category) || D.categories[0];
+    const render = () => {
+      box.innerHTML = `<div class="mform"><div class="mgroups">
+          <div class="mgroup"><h3>${isNew ? "New item" : "Item"}</h3>
+            <label>Category<select id="iCat">${D.categories.map(x => `<option value="${x.key}"${x.key === c.key ? " selected" : ""}>${esc(x.label)}</option>`).join("")}</select></label>
+            <label>Name<input class="txt" id="iName" maxlength="80" value="${esc(v(it.name))}"></label>
+            <label>Stock kept in<select id="iUnit">${D.units.map(u => `<option${u === (it.unit || c.unit) ? " selected" : ""}>${u}</option>`).join("")}</select></label>
+            <label>Minimum stock<input type="number" step="any" min="0" id="iMin" value="${v(it.min_stock)}" placeholder="none"></label>
+            <label>Default price [${esc(D.currency)} per unit]<input type="number" step="any" min="0" id="iPrice" value="${v(it.price)}"></label>
+          </div>
+          <div class="mgroup"><h3>Partners</h3>
+            <label>Manufacturer${partnerSelect("iMfr", it.manufacturer_id, "manufacturer")}</label>
+            <label>Usual supplier${partnerSelect("iSup", it.supplier_id, "supplier")}</label>
+            <div class="sub">The supplier of each delivery is set on its lot.</div>
+          </div>
+          <div class="mgroup" id="iFields"><h3>${esc(c.label)}</h3>${fieldsHtml(c, "item", it.data)}
+            ${c.fields.some(f => f.level === "lot") ? `<div class="sub">Per lot: ${c.fields.filter(f => f.level === "lot").map(f => esc(f.label)).join(", ")}${c.perishable ? ", best-before" : ""}, lot code, supplier, price.</div>` : ""}
+          </div>
+        </div>
+        <label class="notes">Note<textarea id="iNote" rows="2">${esc(v(it.note))}</textarea></label>
+        <div class="btns"><button id="iSave" class="go">Save</button><button id="iCancel">Cancel</button></div></div>`;
+      $("iCat").onchange = () => {
+        const old = c;
+        c = cat($("iCat").value);
+        if ($("iUnit").value === old.unit) it.unit = c.unit;
+        Object.assign(it, { name: $("iName").value, min_stock: num($("iMin").value), price: num($("iPrice").value),
+                            manufacturer_id: pid("iMfr"), supplier_id: pid("iSup"), note: $("iNote").value });
+        render(); setDirty(true);
+      };
+      wirePartner("iMfr"); wirePartner("iSup");
+      box.querySelectorAll("input, select, textarea").forEach(el => el.addEventListener("input", () => setDirty(true)));
+      $("iCancel").onclick = () => { setDirty(false); onDone(null); };
+      $("iSave").onclick = async () => {
+        const body = { category: c.key, name: $("iName").value, unit: $("iUnit").value, min_stock: num($("iMin").value),
+                       price: num($("iPrice").value), manufacturer_id: pid("iMfr"), supplier_id: pid("iSup"),
+                       data: readFields($("iFields")), note: $("iNote").value };
+        try {
+          const r = isNew ? await api("POST", "/api/inventory/items", body) : await api("PUT", `/api/inventory/items/${it.id}`, body);
+          setDirty(false); onDone(r);
+        } catch (e) { fail(e); }
+      };
+    };
+    render();
+  }
+
+  async function newItem(catKey) {
+    await load();
+    vi.innerHTML = `<section class="card"><div class="card-head"><div class="htitle">${back}</div></div><div id="ivForm"></div></section>`;
+    const c = cat(catKey) || D.categories[0];
+    itemForm($("ivForm"), { category: c.key, unit: c.unit, data: {} }, r => { location.hash = r ? "#inventory/" + r.id : "#inventory"; });
+    $("iName").focus();
+  }
+
+  // ───────── item detail: lots, movements
+  async function itemView(id) {
+    let it;
+    try { [it] = await Promise.all([api("GET", `/api/inventory/items/${id}`), load()]); }
+    catch (e) { vi.innerHTML = `<section class="card"><p>${esc(e.message)}</p>${back}</section>`; return; }
+    let lotOpen = null;                                            // lot id or "new"
+    const c = cat(it.category) || { label: it.category, fields: [], perishable: true };
+    const u = it.unit;
+    const tile = (lbl, val, sub) => `<div class="stat"><div class="lbl">${lbl}</div><div class="val">${val}</div><div class="sub">${sub || ""}</div></div>`;
+
+    function render() {
+      const st = it.state, lots = [...it.lots].reverse();
+      const info = [["Category", esc(c.label)], ["Manufacturer", pname(it.manufacturer_id)], ["Usual supplier", pname(it.supplier_id)],
+                    ["Minimum stock", it.min_stock ? qty(it.min_stock, u) : "–"], ["Default price", it.price != null ? `${money(it.price)} / ${u}` : "–"],
+                    ...details(c, "item", it.data).map(([f, t]) => [esc(f.label), esc(t)])];
+      vi.innerHTML = `
+        <section class="card" id="ivHead">
+          <div class="card-head"><div class="htitle">${back}</div>
+            <div class="headbtns"><button id="ivEdit">Edit</button><button id="ivDel" class="stop">Delete</button></div></div>
+          <div class="bhead"><div class="ivname">${esc(it.name)}</div>${flags(st.flags)}</div>
+          <dl class="ivinfo">${info.map(([k, x]) => `<dt>${k}</dt><dd>${x}</dd>`).join("")}</dl>
+          ${it.note ? `<p class="hint">${esc(it.note)}</p>` : ""}
+          <div class="stats">
+            ${tile("Stock", qty(st.stock, u), st.lots_open ? `${st.lots_open} lot${st.lots_open > 1 ? "s" : ""}` : "nothing in stock")}
+            ${tile("Value", st.lots_open ? money(st.value) : "–", st.value_complete ? "at lot prices" : "some lots without a price")}
+            ${c.perishable ? tile("Next best-before", dstr(st.next_best_before), "") : ""}
+            ${tile("Last price", st.last_price != null ? `${money(st.last_price)}` : "–", `per ${u}`)}
+          </div>
+        </section>
+        <section class="card">
+          <div class="card-head"><div class="htitle"><h2>Lots</h2>
+            <span class="help" data-tip="One lot per delivery. Click a lot to change it, count it, discard from it or block it. A blocked lot does not count as stock.">?</span></div>
+            <div class="headbtns"><button id="ivRec" class="go">+ Receipt</button></div></div>
+          <div id="ivLotForm"></div>
+          <div class="tablewrap"><table class="list">
+            <thead><tr><th>Lot</th><th>Supplier</th><th>Received</th>${c.perishable ? "<th>Best-before</th>" : ""}<th>Price / ${u}</th>
+              <th>Received qty</th><th>Stock</th><th>Status</th>${c.fields.filter(f => f.level === "lot").map(f => `<th>${fieldLabel(f)}</th>`).join("")}</tr></thead>
+            <tbody>${lots.map(l => `<tr data-lot="${l.id}"${l.status === "empty" ? ' class="ivempty"' : ""}>
+              <td class="nm"><b>${esc(l.code || "–")}</b></td><td class="nm">${pname(l.supplier_id)}</td><td>${dstr(dayOf(l.received))}</td>
+              ${c.perishable ? `<td>${dstr(l.best_before)}</td>` : ""}<td>${money(l.price)}</td><td>${qty(l.received_qty, u)}</td>
+              <td><b>${qty(l.stock, u)}</b></td><td class="${STATUS[l.status][0]}">${STATUS[l.status][1]}</td>
+              ${c.fields.filter(f => f.level === "lot").map(f => `<td>${esc(fieldText(f, l.data[f.key]) ?? "–")}</td>`).join("")}</tr>`).join("")
+              || `<tr class="qrow"><td colspan="9" class="hint">No lots yet: + Receipt when a delivery comes in.</td></tr>`}</tbody>
+          </table></div>
+        </section>
+        <section class="card">
+          <div class="card-head"><div class="htitle"><h2>Movements</h2></div></div>
+          <div class="tablewrap"><table class="ptable">
+            <thead><tr><th>Time</th><th>Lot</th><th>Movement</th><th>Quantity</th><th>Batch</th><th>Note</th><th></th></tr></thead>
+            <tbody>${it.moves.map(m => `<tr><td>${fmtDate(m.ts)}</td><td>${esc(m.lot || "–")}</td><td>${MOVE[m.kind] || m.kind}</td>
+              <td class="out">${m.qty > 0 ? "+" : ""}${qty(m.qty, u)}</td><td>${m.batch ? `<a href="#batches/${m.batch_id}">${esc(m.batch)}</a>` : ""}</td>
+              <td class="nm">${esc(m.note)}</td><td>${["correct", "discard"].includes(m.kind) ? `<button class="x" data-undo="${m.id}" title="Delete this movement">✕</button>` : ""}</td></tr>`).join("")
+              || '<tr><td colspan="7" class="hint">No movements yet.</td></tr>'}</tbody>
+          </table></div>
+        </section>`;
+      $("ivEdit").onclick = () => {
+        const head = $("ivHead");
+        head.innerHTML = `<div class="card-head"><div class="htitle">${back}</div></div><div id="ivForm"></div>`;
+        itemForm($("ivForm"), JSON.parse(JSON.stringify(it)), r => { if (r) it = { ...it, ...r }; render(); });
+      };
+      $("ivDel").onclick = async () => {
+        if (!confirm(`Delete ${it.name}? It is hidden with its lots; the change log keeps them.`)) return;
+        try { await api("DELETE", `/api/inventory/items/${it.id}`); location.hash = "#inventory"; } catch (e) { fail(e); }
+      };
+      $("ivRec").onclick = () => { lotOpen = "new"; lotForm(); };
+      vi.querySelectorAll("tr[data-lot]").forEach(tr => tr.onclick = () => { lotOpen = +tr.dataset.lot; lotForm(); });
+      vi.querySelectorAll("[data-undo]").forEach(b => b.onclick = async () => {
+        if (!confirm("Delete this movement?")) return;
+        try { it = await api("DELETE", `/api/inventory/moves/${b.dataset.undo}`); render(); } catch (e) { fail(e); }
+      });
+      if (lotOpen != null) lotForm(true);
+    }
+
+    function lotForm(keep) {
+      const box = $("ivLotForm"), isNew = lotOpen === "new";
+      const l = isNew ? { supplier_id: it.supplier_id, received: Date.now() / 1000, price: it.price, data: {} }
+        : it.lots.find(x => x.id === lotOpen);
+      if (!l) { lotOpen = null; box.innerHTML = ""; return; }
+      const lotFields = c.fields.filter(f => f.level === "lot");
+      box.innerHTML = `<div class="mform"><div class="mgroups">
+          <div class="mgroup"><h3>${isNew ? "Receipt" : "Lot " + esc(l.code || "")}</h3>
+            <label>Lot code<input class="txt" id="lCode" maxlength="60" value="${esc(v(l.code))}" placeholder="as on the pack"></label>
+            <label>Supplier${partnerSelect("lSup", l.supplier_id, "supplier")}</label>
+            <label>Received<input type="date" id="lRec" value="${dayOf(l.received)}"></label>
+            ${c.perishable ? `<label>Best-before<input type="date" id="lBb" value="${v(l.best_before)}"></label>` : ""}
+          </div>
+          <div class="mgroup"><h3>Quantity &amp; price</h3>
+            <label>Quantity received [${u}]<input type="number" step="any" min="0" id="lQty" value="${isNew ? "" : v(l.received_qty)}"></label>
+            <label>Price [${esc(D.currency)} per ${u}]<input type="number" step="any" min="0" id="lPrice" value="${l.price != null ? +l.price.toFixed(4) : ""}"></label>
+            <label>or total price [${esc(D.currency)}]<input type="number" step="any" min="0" id="lTotal"></label>
+          </div>
+          ${lotFields.length ? `<div class="mgroup" id="lFields"><h3>${esc(c.label)}</h3>${fieldsHtml(c, "lot", l.data)}</div>` : ""}
+          ${isNew ? "" : `<div class="mgroup"><h3>Stock: ${qty(l.stock, u)}</h3>
+            <label>Counted [${u}]<span class="ivrow"><input type="number" step="any" min="0" id="lCount"><button id="lCountGo">Book</button></span></label>
+            <label>Discard [${u}]<span class="ivrow"><input type="number" step="any" min="0" id="lDisc"><button id="lDiscGo">Book</button></span></label>
+            <label>Reason (optional)<input class="txt" id="lWhy" maxlength="200"></label>
+            <div class="sub">A count books the difference as a correction.</div>
+          </div>`}
+        </div>
+        <label class="notes">Note<textarea id="lNote" rows="2">${esc(v(l.note))}</textarea></label>
+        <div class="btns"><button id="lSave" class="go">Save</button><button id="lCancel">Cancel</button>
+          ${isNew ? "" : `<button id="lBlock">${l.blocked ? "Unblock" : "Block"}</button><button id="lDel" class="stop">Delete</button>`}</div></div>`;
+      wirePartner("lSup");
+      box.querySelectorAll("input, select, textarea").forEach(el => el.addEventListener("input", () => setDirty(true)));
+      $("lTotal").oninput = () => { const t = num($("lTotal").value), q = num($("lQty").value); if (t != null && q) $("lPrice").value = +(t / q).toFixed(4); };
+      $("lPrice").addEventListener("input", () => { $("lTotal").value = ""; });
+      const close = () => { lotOpen = null; setDirty(false); render(); };
+      $("lCancel").onclick = close;
+      $("lSave").onclick = async () => {
+        const rec = $("lRec").value;                   // the same day keeps the time (order of the movements)
+        const body = { code: $("lCode").value, supplier_id: pid("lSup"), received: rec === dayOf(l.received) ? l.received : tsOf(rec),
+                       best_before: $("lBb") ? $("lBb").value : null, qty: num($("lQty").value), price: num($("lPrice").value),
+                       data: $("lFields") ? readFields($("lFields")) : {}, note: $("lNote").value };
+        try {
+          it = isNew ? await api("POST", `/api/inventory/items/${it.id}/lots`, body) : await api("PUT", `/api/inventory/lots/${l.id}`, body);
+          close();
+        } catch (e) { fail(e); }
+      };
+      if (!isNew) {
+        const book = async body => {
+          try { it = await api("POST", `/api/inventory/lots/${l.id}/moves`, { ...body, note: $("lWhy").value }); setDirty(false); render(); }
+          catch (e) { fail(e); }
+        };
+        $("lCountGo").onclick = () => book({ kind: "count", counted: num($("lCount").value) });
+        $("lDiscGo").onclick = () => book({ kind: "discard", qty: num($("lDisc").value) });
+        $("lBlock").onclick = async () => {
+          if (!l.blocked && !confirm("Block this lot? It no longer counts as stock (e.g. a recall or a quality problem).")) return;
+          try { it = await api("PUT", `/api/inventory/lots/${l.id}`, { blocked: !l.blocked }); close(); } catch (e) { fail(e); }
+        };
+        $("lDel").onclick = async () => {
+          if (!confirm("Delete this lot with its movements? The change log keeps it.")) return;
+          try { it = await api("DELETE", `/api/inventory/lots/${l.id}`); close(); } catch (e) { fail(e); }
+        };
+      }
+      if (!keep) box.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    render();
+  }
+
+  // ───────── partners
+  async function partnersView() {
+    await load();
+    let open = null;
+    const render = () => {
+      vi.innerHTML = `<section class="card">
+          <div class="card-head"><div class="htitle">${back}<h2>Partners</h2>
+            <span class="help" data-tip="Manufacturers, suppliers and buyers, chosen from this list in items and lots so the names stay the same (needed for tracing). They stay on this dashboard.">?</span></div>
+            <div class="headbtns"><button id="pAdd" class="go">+ Partner</button></div></div>
+          <div id="pForm"></div>
+          <div class="tablewrap"><table class="list">
+            <thead><tr><th>Name</th><th>Roles</th><th>City</th><th>Contact</th><th>Note</th></tr></thead>
+            <tbody>${D.partners.map(p => `<tr data-id="${p.id}"><td class="nm"><b>${esc(p.name)}</b></td>
+              <td>${p.roles.map(r => ROLE[r]).join(", ") || "–"}</td><td>${esc([p.contact.zip, p.contact.city, p.contact.country].filter(Boolean).join(" "))}</td>
+              <td class="nm">${esc([p.contact.person, p.contact.email, p.contact.phone].filter(Boolean).join(" · "))}</td>
+              <td class="nm">${esc(p.note)}</td></tr>`).join("")
+              || '<tr class="qrow"><td colspan="5" class="hint">No partners yet. They can also be added right from an item or a lot.</td></tr>'}</tbody>
+          </table></div></section>`;
+      $("pAdd").onclick = () => { open = {}; form(); };
+      vi.querySelectorAll("tr[data-id]").forEach(tr => tr.onclick = () => { open = D.partners.find(p => p.id === +tr.dataset.id); form(); });
+    };
+    const form = () => {
+      const p = open, isNew = !p.id, ct = p.contact || {};
+      $("pForm").innerHTML = `<div class="mform"><div class="mgroups">
+          <div class="mgroup"><h3>${isNew ? "New partner" : "Partner"}</h3>
+            <label>Name<input class="txt" id="pName" maxlength="80" value="${esc(v(p.name))}"></label>
+            ${Object.entries(ROLE).map(([k, l]) => `<label class="chk"><input type="checkbox" data-role="${k}"${(p.roles || []).includes(k) ? " checked" : ""}> ${l}</label>`).join("")}
+          </div>
+          <div class="mgroup"><h3>Contact</h3>
+            ${Object.entries(CONTACT).map(([k, l]) => `<label>${l}<input class="txt" data-ct="${k}" maxlength="120" value="${esc(v(ct[k]))}"></label>`).join("")}
+          </div></div>
+        <label class="notes">Note<textarea id="pNote" rows="2">${esc(v(p.note))}</textarea></label>
+        <div class="btns"><button id="pSave" class="go">Save</button><button id="pCancel">Cancel</button>
+          ${isNew ? "" : '<button id="pDel" class="stop">Delete</button>'}</div></div>`;
+      const box = $("pForm");
+      box.querySelectorAll("input, textarea").forEach(el => el.addEventListener("input", () => setDirty(true)));
+      $("pCancel").onclick = () => { setDirty(false); open = null; render(); };
+      $("pSave").onclick = async () => {
+        const body = { name: $("pName").value, note: $("pNote").value,
+                       roles: [...box.querySelectorAll("[data-role]:checked")].map(x => x.dataset.role),
+                       contact: Object.fromEntries([...box.querySelectorAll("[data-ct]")].map(x => [x.dataset.ct, x.value])) };
+        try {
+          if (isNew) await api("POST", "/api/partners", body); else await api("PUT", `/api/partners/${p.id}`, body);
+          setDirty(false); open = null; await load(); render();
+        } catch (e) { fail(e); }
+      };
+      if ($("pDel")) $("pDel").onclick = async () => {
+        if (!confirm(`Delete ${p.name}?`)) return;
+        try { await api("DELETE", `/api/partners/${p.id}`); setDirty(false); open = null; await load(); render(); } catch (e) { fail(e); }
+      };
+      $("pName").focus();
+    };
+    render();
+  }
+
+  // ───────── fields & categories
+  async function fieldsView() {
+    let S;
+    try { [S] = await Promise.all([api("GET", "/api/inventory/settings"), load()]); }
+    catch (e) { fail(e); return; }
+    const fieldRows = (list, where) => list.map((f, i) => `<tr>
+        <td><input class="txt" data-f="${where}.${i}.label" value="${esc(f.label)}" maxlength="40"></td>
+        <td><select data-f="${where}.${i}.type">${TYPES.map(([k, l]) => `<option value="${k}"${k === f.type ? " selected" : ""}>${l}</option>`).join("")}</select></td>
+        <td><input class="txt short" data-f="${where}.${i}.unit" value="${esc(v(f.unit))}" maxlength="12"></td>
+        <td><select data-f="${where}.${i}.level"><option value="item">Item</option><option value="lot"${f.level === "lot" ? " selected" : ""}>Lot</option></select></td>
+        <td><input class="txt" data-f="${where}.${i}.options" value="${esc((f.options || []).map(o => o[0]).join(", "))}"
+          placeholder="${f.type === "select" ? "a, b, c" : ""}"${f.type === "select" ? "" : " disabled"}></td>
+        <td><button class="x" data-fdel="${where}.${i}" title="Remove">✕</button></td></tr>`).join("");
+    const table = (list, where) => `<table class="ptable ivfields"><thead><tr><th>Label</th><th>Type</th><th>Unit</th><th>Per</th>
+        <th>Choices</th><th></th></tr></thead><tbody>${fieldRows(list, where)
+        || '<tr><td colspan="6" class="hint">No extra fields.</td></tr>'}</tbody></table>
+        <div class="btns"><button data-fadd="${where}">+ Field</button></div>`;
+    const listOf = where => {
+      const [a, b] = where.split(":");
+      if (a === "extra") return (S.extra[b] = S.extra[b] || []);
+      return S.own[+b].fields;
+    };
+    const render = () => {
+      vi.innerHTML = `<section class="card">
+          <div class="card-head"><div class="htitle">${back}<h2>Fields &amp; categories</h2>
+            <span class="help" data-tip="The built-in fields are used by the dashboard (polish ratio, cfu/g, pitch factor, pure substance, size, water source). Add your own fields to any category, per item or per lot, and own categories for other goods. Removing a field hides it; values already entered stay in the records.">?</span></div>
+            <span class="dirtyhint" hidden>unsaved changes</span></div>
+          <div class="mgroups"><div class="mgroup"><h3>Warnings</h3>
+            <label>Best-before soon: days before<input type="number" min="0" max="365" step="1" id="sWarn" value="${S.warn_days}"></label></div></div>
+          ${D.categories.filter(c => c.builtin).map(c => `<h3 class="subhead">${esc(c.label)} <span class="dim">· stock in ${c.unit}</span></h3>
+            <p class="hint">Built in: ${c.fields.filter(f => !f.extra).map(f => `${esc(f.label)}${f.level === "lot" ? " (lot)" : ""}`).join(", ")}${c.perishable ? ", best-before (lot)" : ""}</p>
+            ${table(S.extra[c.key] || [], "extra:" + c.key)}`).join("")}
+          <h3 class="subhead">Own categories</h3>
+          ${S.own.map((c, i) => `<div class="ivown"><div class="ivrow">
+              <input class="txt" data-c="${i}.label" value="${esc(c.label)}" maxlength="40">
+              <label>Stock in <select data-c="${i}.unit">${D.units.map(u => `<option${u === c.unit ? " selected" : ""}>${u}</option>`).join("")}</select></label>
+              <label class="chk"><input type="checkbox" data-c="${i}.perishable"${c.perishable ? " checked" : ""}> best-before</label>
+              <button class="x" data-cdel="${i}" title="Remove the category">✕</button></div>
+            ${table(c.fields, "own:" + i)}</div>`).join("") || '<p class="hint">None yet.</p>'}
+          <div class="btns"><button id="sAddCat">+ Category</button><button id="sSave" class="go">Save</button></div>
+        </section>`;
+      const field = path => { const [w, i, k] = path.split("."); return [listOf(w)[+i], k]; };
+      vi.querySelectorAll("[data-f]").forEach(el => el.oninput = el.onchange = () => {
+        const [f, k] = field(el.dataset.f);
+        f[k] = k === "options" ? el.value.split(",").map(s => s.trim()).filter(Boolean).map(s => [s, s]) : el.value;
+        setDirty(true);
+        if (k === "type") render();
+      });
+      vi.querySelectorAll("[data-fdel]").forEach(b => b.onclick = () => { const [w, i] = b.dataset.fdel.split("."); listOf(w).splice(+i, 1); setDirty(true); render(); });
+      vi.querySelectorAll("[data-fadd]").forEach(b => b.onclick = () => { listOf(b.dataset.fadd).push({ label: "New field", type: "text", level: "item" }); setDirty(true); render(); });
+      vi.querySelectorAll("[data-c]").forEach(el => el.oninput = el.onchange = () => {
+        const [i, k] = el.dataset.c.split(".");
+        S.own[+i][k] = k === "perishable" ? el.checked : el.value; setDirty(true);
+      });
+      vi.querySelectorAll("[data-cdel]").forEach(b => b.onclick = () => { S.own.splice(+b.dataset.cdel, 1); setDirty(true); render(); });
+      $("sAddCat").onclick = () => { S.own.push({ label: "New category", unit: "pcs", perishable: true, fields: [] }); setDirty(true); render(); };
+      $("sWarn").oninput = () => { S.warn_days = $("sWarn").value; setDirty(true); };
+      $("sSave").onclick = async () => {
+        try { S = await api("PUT", "/api/inventory/settings", { extra: S.extra, own: S.own, warn_days: S.warn_days }); setDirty(false); await load(); render(); }
+        catch (e) { fail(e); }
+      };
+    };
+    render();
+  }
+
+  document.addEventListener("viewshown", e => {
+    if (e.detail.view !== "inventory") return;
+    const s = e.detail.sub;
+    (s[0] === "partners" ? partnersView() : s[0] === "fields" ? fieldsView() : s[0] === "new" ? newItem(s[1])
+      : s[0] ? itemView(+s[0]) : listView()).catch(fail);
+  });
+})();

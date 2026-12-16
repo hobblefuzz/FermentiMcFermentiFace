@@ -110,7 +110,7 @@ DEVICES = None   # () -> [device ids]: known trackers, set by init()
 RUNS = None      # () -> [{t0, t1, ongoing, steps}]: fermenter runs, set by init()
 SERIES = None    # (t0, t1) -> ([(ts, core, chamber, rh, heater)], steps): fermenter log
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 # Baseline = the layout of schema 3. init() creates it for a new database and
 # then applies the numbered migrations (MIGRATIONS) up to SCHEMA_VERSION, so a
@@ -154,7 +154,7 @@ CREATE TABLE IF NOT EXISTS reference_curves (
 """
 
 RECORDS = ("templates", "batches", "batch_events", "reference_curves",    # tables with uid / who / deleted
-           "water_sources", "water_profiles", "snapshots")
+           "water_sources", "water_profiles", "snapshots", "partners", "inv_items", "inv_lots", "inv_moves")
 AUDITED = RECORDS + ("meta",)
 JSON_COLS = {"plan", "frozen", "settings", "data", "value"}               # logged as JSON, not as text
 NOW = "((julianday('now') - 2440587.5) * 86400.0)"                       # unix time in SQL
@@ -236,7 +236,46 @@ def _m6(c):
     c.execute("CREATE INDEX snapshots_batch ON snapshots(batch_id)")
 
 
-MIGRATIONS = {4: _m4, 5: _m5, 6: _m6}      # version -> step from version - 1
+def _m7(c):
+    """Schema 7: inventory (sake/inventory.py, routes in inventory_api.py).
+
+    partners   manufacturers, suppliers, buyers {roles, contact, note}
+    inv_items  what is kept in stock: category, unit, minimum, default price,
+               manufacturer / usual supplier, category fields (data)
+    inv_lots   one delivery each (origin 'purchase'), or later one production
+               run ('production' with batch_id / event_id, e.g. koji, sake)
+    inv_moves  stock changes of a lot (receipt, use, produce, out, correct,
+               discard); batch_id / event_id: the batch event that caused it,
+               partner_id: e.g. the buyer
+    No cascades: records are only hidden (deleted), never removed, so the
+    links of a trace stay."""
+    rec = "created REAL NOT NULL, updated REAL NOT NULL, uid TEXT, created_by TEXT, updated_by TEXT, deleted REAL"
+    c.execute(f"CREATE TABLE partners (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, "
+              f"data TEXT NOT NULL DEFAULT '{{}}', {rec})")
+    c.execute(f"CREATE UNIQUE INDEX partners_name ON partners(name) WHERE {LIVE}")
+    c.execute(f"CREATE TABLE inv_items (id INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT NOT NULL, "
+              "name TEXT NOT NULL, unit TEXT NOT NULL, min_stock REAL, price REAL, "
+              "manufacturer_id INTEGER REFERENCES partners(id), supplier_id INTEGER REFERENCES partners(id), "
+              f"data TEXT NOT NULL DEFAULT '{{}}', note TEXT NOT NULL DEFAULT '', {rec})")
+    c.execute("CREATE INDEX inv_items_category ON inv_items(category)")
+    c.execute("CREATE TABLE inv_lots (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+              "item_id INTEGER NOT NULL REFERENCES inv_items(id), code TEXT NOT NULL DEFAULT '', "
+              "supplier_id INTEGER REFERENCES partners(id), received REAL NOT NULL, best_before TEXT, price REAL, "
+              "blocked INTEGER NOT NULL DEFAULT 0, origin TEXT NOT NULL DEFAULT 'purchase', "
+              "batch_id INTEGER REFERENCES batches(id), event_id INTEGER REFERENCES batch_events(id), "
+              f"data TEXT NOT NULL DEFAULT '{{}}', note TEXT NOT NULL DEFAULT '', {rec})")
+    c.execute("CREATE INDEX inv_lots_item ON inv_lots(item_id)")
+    c.execute("CREATE TABLE inv_moves (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+              "lot_id INTEGER NOT NULL REFERENCES inv_lots(id), ts REAL NOT NULL, kind TEXT NOT NULL, qty REAL NOT NULL, "
+              "batch_id INTEGER REFERENCES batches(id), event_id INTEGER REFERENCES batch_events(id), "
+              f"partner_id INTEGER REFERENCES partners(id), note TEXT NOT NULL DEFAULT '', {rec})")
+    c.execute("CREATE INDEX inv_moves_lot ON inv_moves(lot_id)")
+    c.execute("CREATE INDEX inv_moves_batch ON inv_moves(batch_id)")
+    for t in ("partners", "inv_items", "inv_lots", "inv_moves"):
+        c.execute(f"CREATE UNIQUE INDEX {t}_uid ON {t}(uid)")
+
+
+MIGRATIONS = {4: _m4, 5: _m5, 6: _m6, 7: _m7}      # version -> step from version - 1
 
 
 def _jrow(alias: str, cols: list[str]) -> str:
@@ -428,7 +467,8 @@ def _err(msg, code=400):
     return jsonify({"ok": False, "error": msg}), code
 
 
-COMPUTE_ONLY = {"brewing.calc", "brewing.rice_preview", "brewing.preview"}    # POSTs that write nothing
+COMPUTE_ONLY = {"brewing.calc", "brewing.rice_preview", "brewing.preview",     # POSTs that write nothing
+                "brewing.calc_quick", "brewing.calc_blend"}
 
 
 @bp.before_request
@@ -1837,3 +1877,6 @@ def water_apply():
         _update(c, table, row["id"], plan=json.dumps(P.normalize(plan)))
         row = c.execute(f"SELECT * FROM {table} WHERE id=?", (row["id"],)).fetchone()
         return jsonify(_template(row) if table == "templates" else _batch(row))
+
+
+import inventory_api  # noqa: E402,F401  (inventory routes on bp; imported last, it uses this module)

@@ -589,3 +589,25 @@ table.blend tfoot tr.mix td { color:#fff; font-weight:600; font-variant-numeric:
 #qOut { margin-top:.8rem; }
 table.blend td:nth-child(2) { white-space:nowrap; }
 .acidpair .aplbl { grid-column:1 / -1; font-size:.8rem; color:var(--fg); margin-top:.2rem; }
+
+/* inventory (inventory.js) */
+.ivfilter { display:flex; flex-wrap:wrap; gap:.35rem; align-items:center; margin:.8rem 0 .5rem; }
+.ivfilter input.txt { margin-left:auto; min-width:220px; }
+.ivflag { display:inline-block; font-size:.72rem; padding:.05rem .45rem; border-radius:999px; border:1px solid currentColor;
+  white-space:nowrap; font-weight:600; }
+.ivwarn { list-style:none; margin:.7rem 0 0; padding:0; display:flex; flex-direction:column; gap:.3rem; font-size:.88rem; }
+.ivwarn a { color:var(--fg); font-weight:600; }
+.ivname { margin:.2rem 0; font-size:1.3rem; font-weight:600; color:#fff; }
+dl.ivinfo { display:grid; grid-template-columns:max-content 1fr; gap:.25rem 1rem; margin:.6rem 0 .9rem; font-size:.9rem; }
+dl.ivinfo dt { color:var(--dim); }
+dl.ivinfo dd { margin:0; }
+table.list tr.ivempty td { color:var(--dim); }
+.ivrow { display:flex; gap:.4rem; align-items:center; flex-wrap:wrap; }
+.ivrow input[type=number] { flex:1; min-width:70px; }
+.ivrow button { background:#222a33; color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:.3rem .7rem; cursor:pointer; }
+table.ivfields input.txt { width:100%; box-sizing:border-box; }
+table.ivfields input.txt.short { width:80px; }
+.ivown { border:1px solid var(--line); border-radius:10px; padding:.6rem .8rem; margin:.5rem 0; }
+.ivown .ivrow input.txt { font-weight:600; }
+table.ivtable td { white-space:nowrap; }
+table.ivtable td:nth-child(3) { white-space:normal; min-width:160px; }

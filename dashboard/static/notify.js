@@ -75,6 +75,7 @@
       <label class="chk"><input type="checkbox" id="evBatches"${e.batches ? " checked" : ""}> Batches: new warnings, end of the fermentation</label>
       <label class="chk"><input type="checkbox" id="evDevices"${e.devices ? " checked" : ""}> Devices: fermenter and tracker alarms</label>
       <label class="chk"><input type="checkbox" id="evTimers"${e.timers ? " checked" : ""}> Timers: run out (and the reminder before)</label>
+      <label class="chk"><input type="checkbox" id="evInv"${e.inventory ? " checked" : ""}> Inventory: best-before, blocked lots, below minimum (daily, at the overview hour)</label>
       <div class="sub">Overview: today's open tasks of the running batches and yesterday's still open.
         Devices: chamber over-temperature, core sensor fault, fermenter offline while a profile runs; tracker
         outside its alarm limits (Tracker page), no signal while it feeds a running batch.</div>
@@ -110,7 +111,7 @@
     if (el("haTok").value) h.token = el("haTok").value.trim();
     return { ntfy: n, ha: h, digest_hour: +el("evHour").value,
              events: { tasks: chk("evTasks"), task_times: chk("evTimes"), batches: chk("evBatches"), devices: chk("evDevices"),
-                       timers: chk("evTimers") } };
+                       timers: chk("evTimers"), inventory: chk("evInv") } };
   }
 
   async function save(btn) {

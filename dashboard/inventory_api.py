@@ -1,0 +1,357 @@
+"""Inventory API on the brewing blueprint (logic: sake/inventory.py).
+
+Tables in brewing.db (schema 7): partners, inv_items, inv_lots, inv_moves.
+Every change is in the audit log; deleting hides a record.
+
+  GET  /api/inventory                  categories, items with lots and stock, warnings,
+                                       shopping list, partners, water sources and salts
+  GET/PUT /api/inventory/settings      extra fields per category, own categories, warn_days
+  POST /api/inventory/items            new item
+  GET/PUT/DELETE /api/inventory/items/<id>   an item with its lots and movements
+  POST /api/inventory/items/<id>/lots  receipt: a new lot {code, supplier_id, received,
+                                       best_before, qty, price | price_total, data, note}
+  PUT/DELETE /api/inventory/lots/<id>  change (qty = the quantity received), block,
+                                       delete (only while no batch used it)
+  POST /api/inventory/lots/<id>/moves  {kind: correct, qty: ±} · {kind: discard, qty}
+                                       · {kind: count, counted}: the difference as a correction
+  DELETE /api/inventory/moves/<id>     a correction or discard
+  GET/POST /api/partners · GET/PUT/DELETE /api/partners/<id>
+"""
+
+from __future__ import annotations
+
+import json
+import time
+
+from flask import jsonify, request
+
+import brewing as BR
+from sake import inventory as I
+from sake import water as W
+
+bp = BR.bp
+LIVE = BR.LIVE
+ITEM_COLS = ("id", "uid", "category", "name", "unit", "min_stock", "price", "manufacturer_id", "supplier_id",
+             "note", "created", "updated")
+LOT_COLS = ("id", "uid", "item_id", "code", "supplier_id", "received", "best_before", "price", "blocked", "origin",
+            "batch_id", "event_id", "note", "created", "updated")
+MOVE_COLS = ("id", "uid", "lot_id", "ts", "kind", "qty", "batch_id", "event_id", "partner_id", "note", "created")
+
+
+def _config(c) -> dict:
+    row = c.execute("SELECT value FROM meta WHERE key='inventory'").fetchone()
+    return I.clean_config(json.loads(row["value"]) if row else None)
+
+
+def _row(row, cols) -> dict:
+    out = {k: row[k] for k in cols}
+    if "data" in row.keys():
+        out["data"] = json.loads(row["data"] or "{}")
+    if "blocked" in out:
+        out["blocked"] = bool(out["blocked"])
+    return out
+
+
+def _load(c, item_id=None):
+    """Live items (one, or all) with their live lots, each lot with its state;
+    moves per lot id."""
+    q, args = f"SELECT * FROM inv_items WHERE {LIVE}", ()
+    if item_id is not None:
+        q, args = q + " AND id=?", (item_id,)
+    items = [_row(r, ITEM_COLS) for r in c.execute(q + " ORDER BY category, name COLLATE NOCASE", args)]
+    ids = {it["id"] for it in items}
+    lots = [_row(r, LOT_COLS) for r in c.execute(f"SELECT * FROM inv_lots WHERE {LIVE} ORDER BY received, id")
+            if r["item_id"] in ids]
+    lot_ids = {l["id"] for l in lots}
+    moves = {}
+    for r in c.execute(f"SELECT * FROM inv_moves WHERE {LIVE} ORDER BY ts, id"):
+        if r["lot_id"] in lot_ids:
+            moves.setdefault(r["lot_id"], []).append(_row(r, MOVE_COLS))
+    cfg, today = _config(c), time.strftime("%Y-%m-%d")
+    by_item = {}
+    for l in lots:
+        l.update(I.lot_state(l, moves.get(l["id"], []), today, cfg["warn_days"]))
+        by_item.setdefault(l["item_id"], []).append(l)
+    for it in items:
+        it["lots"] = by_item.get(it["id"], [])
+        it["state"] = I.item_state(it, it["lots"])
+    return items, moves, cfg
+
+
+def _partners(c) -> list[dict]:
+    out = []
+    for r in c.execute(f"SELECT * FROM partners WHERE {LIVE} ORDER BY name COLLATE NOCASE"):
+        d = json.loads(r["data"] or "{}")
+        out.append({"id": r["id"], "uid": r["uid"], "name": r["name"], "roles": d.get("roles", []),
+                    "contact": d.get("contact", {}), "note": d.get("note", "")})
+    return out
+
+
+def _partner_ok(c, pid) -> bool:
+    return pid is None or bool(c.execute(f"SELECT 1 FROM partners WHERE id=? AND {LIVE}", (pid,)).fetchone())
+
+
+def _cats(c) -> dict:
+    return {x["key"]: x for x in I.categories(_config(c))}
+
+
+def _get_item(c, iid):
+    return c.execute(f"SELECT * FROM inv_items WHERE id=? AND {LIVE}", (iid,)).fetchone()
+
+
+def _get_lot(c, lid):
+    return c.execute(f"SELECT l.* FROM inv_lots l JOIN inv_items i ON i.id=l.item_id "
+                     f"WHERE l.id=? AND l.deleted IS NULL AND i.deleted IS NULL", (lid,)).fetchone()
+
+
+# ---------------------------------------------------------------- overview
+@bp.route("/api/inventory")
+def inventory():
+    with BR._conn() as c:
+        items, _, cfg = _load(c)
+        partners, prices = _partners(c), BR._prices(c)
+        waters = [{"id": r["id"], "name": r["name"], "tap": bool(json.loads(r["data"]).get("tap"))}
+                  for r in c.execute(f"SELECT * FROM water_sources WHERE {LIVE} ORDER BY name COLLATE NOCASE")]
+    return jsonify(BR.B._finite({
+        "categories": I.categories(cfg), "units": I.UNITS, "warn_days": cfg["warn_days"],
+        "currency": prices["currency"], "items": items, "warnings": I.warnings(items),
+        "shopping": I.shopping(items), "partners": partners, "roles": I.ROLES, "contact_fields": I.CONTACT,
+        "water_sources": waters,
+        "water_salts": [{"key": k, "name": s.addition, "formula": s.formula} for k, s in W.SALTS.items()]}))
+
+
+@bp.route("/api/inventory/settings", methods=["GET", "PUT"])
+def inv_settings():
+    with BR._conn() as c:
+        if request.method == "PUT":
+            new = I.clean_config(BR._body())
+            gone = {x["key"] for x in _config(c)["own"]} - {x["key"] for x in new["own"]}
+            for k in gone:
+                n = c.execute(f"SELECT COUNT(*) FROM inv_items WHERE category=? AND {LIVE}", (k,)).fetchone()[0]
+                if n:
+                    return BR._err(f"a category with {n} item{'s' if n > 1 else ''} cannot be removed", 409)
+            BR._meta_set(c, "inventory", json.dumps(new))
+        cfg = _config(c)
+        return jsonify({**cfg, "categories": I.categories(cfg)})
+
+
+# ---------------------------------------------------------------- items
+def _item_in(c, body, old=None):
+    """Validated item columns, or an error response."""
+    cats = _cats(c)
+    d = {**(old or {}), **(body if isinstance(body, dict) else {})}
+    if old and "data" in body and isinstance(body["data"], dict):        # keep fields of other levels / categories
+        d["data"] = {**(old.get("data") or {}), **body["data"]}
+    if d.get("category") not in cats:
+        return None, BR._err("unknown category")
+    x = I.clean_item(d, cats)
+    if not x["name"]:
+        return None, BR._err("give the item a name")
+    for k in ("manufacturer_id", "supplier_id"):
+        if not _partner_ok(c, x[k]):
+            return None, BR._err("no such partner", 404)
+    dup = c.execute(f"SELECT id FROM inv_items WHERE category=? AND name=? AND {LIVE}", (x["category"], x["name"])).fetchone()
+    if dup and (not old or dup["id"] != old["id"]):
+        return None, BR._err(f"an item {x['name']!r} exists already in this category", 409)
+    x["data"] = json.dumps(x["data"])
+    return x, None
+
+
+def _item_out(c, iid):
+    items, moves, _ = _load(c, iid)
+    if not items:
+        return None
+    it = items[0]
+    names = {r["id"]: r["name"] for r in c.execute("SELECT id, name FROM batches")}
+    it["moves"] = sorted(({**m, "lot": l["code"], "batch": names.get(m["batch_id"])}
+                          for l in it["lots"] for m in moves.get(l["id"], [])),
+                         key=lambda m: (m["ts"], m["id"]), reverse=True)
+    return it
+
+
+@bp.route("/api/inventory/items", methods=["POST"])
+def inv_item_new():
+    with BR._conn() as c:
+        x, err = _item_in(c, BR._body())
+        if err:
+            return err
+        iid = BR._insert(c, "inv_items", **x)
+        return jsonify(BR.B._finite(_item_out(c, iid)))
+
+
+@bp.route("/api/inventory/items/<int:iid>", methods=["GET", "PUT", "DELETE"])
+def inv_item(iid):
+    with BR._conn() as c:
+        row = _get_item(c, iid)
+        if not row:
+            return BR._err("no such item", 404)
+        if request.method == "DELETE":
+            BR._delete(c, "inv_items", iid)
+            return jsonify({"ok": True})
+        if request.method == "PUT":
+            old = _row(row, ITEM_COLS)
+            x, err = _item_in(c, BR._body(), old)
+            if err:
+                return err
+            BR._update(c, "inv_items", iid, **x)
+        return jsonify(BR.B._finite(_item_out(c, iid)))
+
+
+# ---------------------------------------------------------------- lots
+def _receipt(c, lid):
+    return c.execute(f"SELECT * FROM inv_moves WHERE lot_id=? AND kind='receipt' AND {LIVE} ORDER BY id LIMIT 1",
+                     (lid,)).fetchone()
+
+
+@bp.route("/api/inventory/items/<int:iid>/lots", methods=["POST"])
+def inv_lot_new(iid):
+    b = BR._body()
+    with BR._conn() as c:
+        row = _get_item(c, iid)
+        if not row:
+            return BR._err("no such item", 404)
+        cat = _cats(c).get(row["category"])
+        if not cat:
+            return BR._err("the item's category no longer exists", 409)
+        x = I.clean_lot(b, cat, time.time())
+        qty = I.num(b.get("qty"))
+        if not qty or qty <= 0:
+            return BR._err("enter the quantity received")
+        total = I.num(b.get("price_total"), 0)
+        if x["price"] is None and total is not None:
+            x["price"] = total / qty
+        if not _partner_ok(c, x["supplier_id"]):
+            return BR._err("no such partner", 404)
+        x["data"] = json.dumps(x["data"])
+        lid = BR._insert(c, "inv_lots", item_id=iid, origin="purchase", **x)
+        BR._insert(c, "inv_moves", lot_id=lid, ts=x["received"], kind="receipt", qty=qty)
+        return jsonify(BR.B._finite(_item_out(c, iid)))
+
+
+@bp.route("/api/inventory/lots/<int:lid>", methods=["PUT", "DELETE"])
+def inv_lot(lid):
+    b = BR._body()
+    with BR._conn() as c:
+        row = _get_lot(c, lid)
+        if not row:
+            return BR._err("no such lot", 404)
+        iid = row["item_id"]
+        if request.method == "DELETE":
+            used = c.execute(f"SELECT COUNT(*) FROM inv_moves WHERE lot_id=? AND kind NOT IN "
+                             f"('receipt', 'correct', 'discard') AND {LIVE}", (lid,)).fetchone()[0]
+            if used:
+                return BR._err("batches used this lot: block it instead of deleting it", 409)
+            for (mid,) in c.execute(f"SELECT id FROM inv_moves WHERE lot_id=? AND {LIVE}", (lid,)).fetchall():
+                BR._delete(c, "inv_moves", mid)
+            BR._delete(c, "inv_lots", lid)
+            return jsonify(BR.B._finite(_item_out(c, iid)))
+        cat = _cats(c).get(_get_item(c, iid)["category"])
+        old = _row(row, LOT_COLS)
+        d = {**old, **b}
+        if isinstance(b.get("data"), dict):
+            d["data"] = {**old["data"], **b["data"]}
+        x = I.clean_lot(d, cat or {"fields": [], "perishable": True}, old["received"])
+        if not _partner_ok(c, x["supplier_id"]):
+            return BR._err("no such partner", 404)
+        rc = _receipt(c, lid)
+        if "qty" in b and rc:
+            qty = I.num(b.get("qty"))
+            if not qty or qty <= 0:
+                return BR._err("enter the quantity received")
+            if qty != rc["qty"] or x["received"] != rc["ts"]:
+                BR._update(c, "inv_moves", rc["id"], qty=qty, ts=x["received"])
+        elif rc and x["received"] != rc["ts"]:
+            BR._update(c, "inv_moves", rc["id"], ts=x["received"])
+        x["data"] = json.dumps(x["data"])
+        BR._update(c, "inv_lots", lid, **x)
+        return jsonify(BR.B._finite(_item_out(c, iid)))
+
+
+@bp.route("/api/inventory/lots/<int:lid>/moves", methods=["POST"])
+def inv_move_new(lid):
+    b = BR._body()
+    with BR._conn() as c:
+        row = _get_lot(c, lid)
+        if not row:
+            return BR._err("no such lot", 404)
+        kind, ts, note = b.get("kind"), BR._ts(b.get("ts"), time.time()), I.text(b.get("note"), 2000)
+        if kind == "count":
+            counted = I.num(b.get("counted"))
+            if counted is None or counted < 0:
+                return BR._err("enter the quantity counted")
+            stock = c.execute(f"SELECT COALESCE(SUM(qty), 0) FROM inv_moves WHERE lot_id=? AND {LIVE}", (lid,)).fetchone()[0]
+            qty, kind = round(counted - stock, 6), "correct"
+            if abs(qty) < 1e-9:
+                return BR._err("the stock matches the count already")
+            note = note or f"count: {I.num(counted):g}"
+        elif kind in I.MANUAL_MOVES:
+            qty = I.num(b.get("qty"))
+            if not qty:
+                return BR._err("enter a quantity")
+            if kind == "discard":
+                qty = -abs(qty)
+        else:
+            return BR._err("kind: correct, discard or count")
+        BR._insert(c, "inv_moves", lot_id=lid, ts=ts, kind=kind, qty=qty, note=note)
+        return jsonify(BR.B._finite(_item_out(c, row["item_id"])))
+
+
+@bp.route("/api/inventory/moves/<int:mid>", methods=["DELETE"])
+def inv_move(mid):
+    with BR._conn() as c:
+        row = c.execute(f"SELECT * FROM inv_moves WHERE id=? AND {LIVE}", (mid,)).fetchone()
+        lot = row and _get_lot(c, row["lot_id"])
+        if not lot:
+            return BR._err("no such movement", 404)
+        if row["kind"] not in I.MANUAL_MOVES:
+            return BR._err("only corrections and discards can be deleted here", 409)
+        BR._delete(c, "inv_moves", mid)
+        return jsonify(BR.B._finite(_item_out(c, lot["item_id"])))
+
+
+# ---------------------------------------------------------------- partners
+def _partner_in(c, body, pid=None):
+    x = I.clean_partner(body)
+    if not x["name"]:
+        return None, BR._err("give the partner a name")
+    dup = c.execute(f"SELECT id FROM partners WHERE name=? AND {LIVE}", (x["name"],)).fetchone()
+    if dup and dup["id"] != pid:
+        return None, BR._err(f"a partner {x['name']!r} exists already", 409)
+    return {"name": x["name"], "data": json.dumps(x["data"])}, None
+
+
+def _partner_out(c, pid):
+    return next((p for p in _partners(c) if p["id"] == pid), None)
+
+
+@bp.route("/api/partners", methods=["GET", "POST"])
+def partners():
+    with BR._conn() as c:
+        if request.method == "POST":
+            x, err = _partner_in(c, BR._body())
+            if err:
+                return err
+            return jsonify(_partner_out(c, BR._insert(c, "partners", **x)))
+        return jsonify(_partners(c))
+
+
+@bp.route("/api/partners/<int:pid>", methods=["GET", "PUT", "DELETE"])
+def partner(pid):
+    with BR._conn() as c:
+        if not _partner_ok(c, pid):
+            return BR._err("no such partner", 404)
+        if request.method == "DELETE":
+            used = sum(c.execute(q, (pid, pid) if q.count("?") == 2 else (pid,)).fetchone()[0] for q in (
+                f"SELECT COUNT(*) FROM inv_items WHERE (manufacturer_id=? OR supplier_id=?) AND {LIVE}",
+                f"SELECT COUNT(*) FROM inv_lots WHERE supplier_id=? AND {LIVE}",
+                f"SELECT COUNT(*) FROM inv_moves WHERE partner_id=? AND {LIVE}"))
+            if used:
+                return BR._err(f"items, lots or movements name this partner ({used}): it stays", 409)
+            BR._delete(c, "partners", pid)
+            return jsonify({"ok": True})
+        if request.method == "PUT":
+            x, err = _partner_in(c, BR._body(), pid)
+            if err:
+                return err
+            BR._update(c, "partners", pid, **x)
+        return jsonify(_partner_out(c, pid))

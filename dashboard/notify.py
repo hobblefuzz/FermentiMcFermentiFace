@@ -20,6 +20,10 @@ What is sent (each a switch; all on by default except "at the task's time"):
               signal while it feeds a running batch; each with "back to normal"
   timers      a timer ran out, and its reminder before (timers.py, sent at once
               through push())
+  inventory   once a day at the overview hour: lots whose best-before has
+              passed or comes within the warning days, blocked lots still in
+              stock, items below their minimum; only what is new since the
+              last message (inventory_api.py, warnings of GET /api/inventory)
 
 Notifications start when a channel is switched on: whatever is the case at
 that moment counts as known (no flood of old warnings). Every message links to
@@ -63,13 +67,15 @@ HYST = 0.2                   # °C back inside a tracker's limits before "back t
 LOG_KEEP = 30
 QUIET_CODES = {"tome_not_logged"}     # batch warnings that are a hint, not worth a push
 CHANNELS = ("ntfy", "ha")
-EVENTS = ("tasks", "task_times", "batches", "devices", "timers")
+EVENTS = ("tasks", "task_times", "batches", "devices", "timers", "inventory")
+INV_EVERY = 600              # s between readings of the inventory warnings
 PRIO = {"low": 2, "default": 3, "high": 4}            # ntfy priorities
 
 DEFAULTS = {
     "ntfy": {"on": False, "server": "https://ntfy.sh", "topic": "", "token": ""},
     "ha": {"on": False, "url": "", "token": "", "services": ""},
-    "events": {"tasks": True, "task_times": False, "batches": True, "devices": True, "timers": True},
+    "events": {"tasks": True, "task_times": False, "batches": True, "devices": True, "timers": True,
+               "inventory": True},
     "digest_hour": 7,
     "base_url": "",
 }
@@ -83,7 +89,7 @@ _lock = threading.RLock()        # one round / test at a time
 _wake = threading.Event()
 STATE = {c: {"ok": None, "last": None, "error": None, "sent": 0} for c in CHANNELS}
 _pending = []                    # [{"msg", "channel", "first", "log"}] to try again
-_mem = {"task_until": None}      # not persisted: written every round
+_mem = {"task_until": None, "inv": None, "inv_ts": None}      # not persisted
 
 
 def init(app, data_dir: str):
@@ -253,6 +259,18 @@ def _batch_head(b) -> str:
     return f"{b['name']} (day {b['day']}" + (f", moromi day {md}" if md else "") + ")"
 
 
+def _inv_line(w) -> str:
+    day = lambda s: ".".join(reversed(s.split("-"))) if s else "–"
+    lot = f", lot {w['lot']}" if w.get("lot") else ""
+    if w["code"] == "low":
+        return f"{w['name']}: {_f(w['stock'], 2)} {w['unit']}, minimum {_f(w['min_stock'], 2)} {w['unit']}"
+    if w["code"] == "blocked":
+        return f"{w['name']}{lot}: blocked, still in stock"
+    if w["code"] == "expired":
+        return f"{w['name']}{lot}: best-before {day(w.get('best_before'))} has passed"
+    return f"{w['name']}{lot}: best-before {day(w.get('best_before'))} (in {w.get('days_left')} days)"
+
+
 def digest(snap: dict, now: float, link) -> dict | None:
     """The daily overview: today's open tasks, yesterday's still open."""
     y0, t0, t1 = _days(now)
@@ -398,7 +416,32 @@ def evaluate(snap: dict, st: dict, cfg: dict, now: float) -> list[dict]:
                 msgs.append(_msg("task_times", f"{b['name']}: task now", "\n".join(_task_line(t) for t in due),
                                  link(f"batches/{b['id']}"), emoji="clipboard", tag=f"task_{b['id']}"))
     _mem["task_until"] = now
+
+    # inventory: once a day at the overview hour, the warnings not sent before
+    inv = snap.get("inventory")
+    if inv is not None and st.get("inv_day") != today and now >= at:
+        st["inv_day"] = today
+        cur = {f"{w['code']}:{w.get('lot_id') or w['item_id']}": w for w in inv}
+        known = set(st.get("inv_known") or [])
+        st["inv_known"] = sorted(cur)
+        new = [w for k, w in cur.items() if k not in known]
+        if arm and new and now - at <= LATE_DIGEST:
+            bad = any(w["code"] in ("expired", "blocked") for w in new)
+            msgs.append(_msg("inventory", "Inventory", "\n".join(_inv_line(w) for w in new), link("inventory"),
+                             "high" if bad else "default", "package", "inventory"))
     return msgs
+
+
+def _inventory(app, now: float):
+    """Warnings of the inventory, read at most every INV_EVERY s (None if unreadable)."""
+    if _mem["inv_ts"] is None or now - _mem["inv_ts"] >= INV_EVERY:
+        _mem["inv_ts"] = now
+        try:
+            _mem["inv"] = (I._get(app, "/api/inventory") or {}).get("warnings")
+        except Exception as e:                           # noqa: BLE001
+            print(f"[notify] reading the inventory: {e}", flush=True)
+            _mem["inv"] = None
+    return _mem["inv"]
 
 
 # ------------------------------------------------------------------ sending
@@ -526,6 +569,8 @@ def tick(app, now: float | None = None):
         changed = retry(cfg, st, now)
         try:
             snap = I.collect(app, now)
+            if cfg["events"].get("inventory", True):
+                snap["inventory"] = _inventory(app, now)
         except Exception as e:                           # noqa: BLE001
             print(f"[notify] reading the values: {e}", flush=True)
             if changed:

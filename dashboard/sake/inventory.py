@@ -1,0 +1,339 @@
+"""Inventory: items, lots and movements.
+
+  item      what is bought (later also made): category, name, the unit its
+            stock is kept in, minimum stock, default price per unit, the
+            manufacturer and the usual supplier (partners), the item fields
+            of its category
+  lot       one delivery of an item: lot code, supplier, received,
+            best-before, price per unit, the lot fields of its category;
+            blocked = not to be used (e.g. a recall). origin 'purchase' now;
+            'production' (with the batch and event it came from) is kept
+            free for made goods such as koji or bottled sake.
+  movement  a change of a lot's stock: receipt (+), use (-, by a batch),
+            produce (+), out (-, sold or given away), correct (+/-, after a
+            count), discard (-). The stock of a lot is the sum of its
+            movements; changes stay in the audit log.
+
+Categories say which fields an item and its lots have. The built-in ones
+carry the fields the dashboard computes with (polish ratio, cfu/g, pitch
+factor, pure substance, bottle size, water source); each category can get
+extra fields and own categories can be added (settings: meta 'inventory').
+Field values are stored as JSON (data), so new fields need no migration.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+import time
+import uuid
+
+from . import water as W
+
+UNITS = ("g", "kg", "ml", "L", "pcs")
+FIELD_TYPES = ("text", "number", "date", "year", "select")          # for extra fields
+MOVE_KINDS = ("receipt", "use", "produce", "out", "correct", "discard")
+MANUAL_MOVES = ("correct", "discard")
+ROLES = ("manufacturer", "supplier", "buyer")
+CONTACT = ("person", "street", "zip", "city", "country", "email", "phone", "web")
+WARN_DAYS = 30
+MAX_EXTRA = 30
+
+
+def _f(key, label, type_="text", unit=None, level="item", options=None, hint=None):
+    f = {"key": key, "label": label, "type": type_, "level": level}
+    if unit:
+        f["unit"] = unit
+    if options:
+        f["options"] = [list(o) for o in options]
+    if hint:
+        f["hint"] = hint
+    return f
+
+
+CATEGORIES = [
+    {"key": "rice", "label": "Rice", "unit": "kg", "perishable": True, "fields": [
+        _f("variety", "Variety", hint="e.g. Yamada Nishiki, Omachi, Calrose"),
+        _f("polish_pct", "Polish ratio", "number", "%", hint="seimai-buai: what is left of the grain"),
+        _f("carbs_g", "Carbohydrates", "number", "g/100 g"),
+        _f("fat_g", "Fat", "number", "g/100 g"),
+        _f("protein_g", "Protein", "number", "g/100 g"),
+        _f("year", "Harvest year", "year", level="lot"),
+    ]},
+    {"key": "micro", "label": "Microorganisms", "unit": "g", "perishable": True, "fields": [
+        _f("kind", "Type", "select", options=[("koji_kin", "Koji spores (koji-kin)"), ("yeast", "Yeast"),
+                                               ("lab", "Lactic acid bacteria"), ("mixed", "Mixed starter (e.g. nuruk)"),
+                                               ("other", "Other")]),
+        _f("species", "Species", hint="e.g. Aspergillus oryzae, Saccharomyces cerevisiae"),
+        _f("strain", "Variety / strain", hint="e.g. Kyokai No. 7"),
+        _f("cfu_g", "cfu/g", "number", hint="colony-forming units per gram, as specified"),
+        _f("pitch", "Pitch factor", "number"),
+        _f("cfu_g_lot", "cfu/g (certificate)", "number", level="lot", hint="when the lot's certificate says otherwise"),
+    ]},
+    {"key": "chem", "label": "Chemicals & additives", "unit": "g", "perishable": True, "fields": [
+        _f("kind", "Type", "select", options=[("acid", "Acid"), ("salt", "Salt"), ("enzyme", "Enzyme"),
+                                               ("sugar", "Sugar"), ("nutrient", "Nutrient"), ("other", "Other")]),
+        _f("purity_pct", "Pure substance", "number", "%",
+           hint="share of the pure substance as sold, e.g. lactic acid 80 %; without crystal water for hydrates"),
+        _f("formula", "Formula", hint="e.g. MgSO4·7H2O"),
+        _f("water_salt", "Salt of the water calculator", "water_salt",
+           hint="the water calculator then counts it as a salt on hand"),
+    ]},
+    {"key": "pack", "label": "Packaging", "unit": "pcs", "perishable": False, "fields": [
+        _f("kind", "Type", "select", options=[("bottle", "Bottle"), ("jar", "Jar"), ("closure", "Closure"),
+                                               ("label", "Label"), ("box", "Box"), ("other", "Other")]),
+        _f("colour", "Colour"),
+        _f("size_ml", "Size", "number", "ml"),
+        _f("weight_g", "Weight", "number", "g"),
+    ]},
+    {"key": "water", "label": "Water", "unit": "L", "perishable": True, "fields": [
+        _f("source_id", "Water source", "water_source", hint="its analysis from the water area"),
+    ]},
+]
+BUILTIN = {c["key"]: c for c in CATEGORIES}
+
+
+# ---------------------------------------------------------------- helpers
+def num(v, lo=None, hi=None):
+    if v is None or v == "" or isinstance(v, bool):
+        return None
+    try:
+        x = float(str(v).replace(",", ".")) if isinstance(v, str) else float(v)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(x):
+        return None
+    if lo is not None:
+        x = max(lo, x)
+    if hi is not None:
+        x = min(hi, x)
+    return x
+
+
+def text(v, n=120) -> str:
+    return str(v or "").strip()[:n]
+
+
+def ref(v):
+    """An id (partner, water source) or None."""
+    x = num(v)
+    return int(x) if x is not None and x >= 1 and x == int(x) else None
+
+
+def date(v):
+    """'YYYY-MM-DD' or None."""
+    s = text(v, 10)
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+        return None
+    try:
+        time.strptime(s, "%Y-%m-%d")
+    except ValueError:
+        return None
+    return s
+
+
+def _key(prefix: str) -> str:
+    return prefix + uuid.uuid4().hex[:8]
+
+
+# ---------------------------------------------------------------- categories
+def _clean_field(f, keys: set) -> dict | None:
+    if not isinstance(f, dict):
+        return None
+    label = text(f.get("label"), 40)
+    if not label:
+        return None
+    key = f.get("key") if isinstance(f.get("key"), str) and re.fullmatch(r"x_[0-9a-f]{8}", f["key"]) else None
+    while key is None or key in keys:
+        key = _key("x_")
+    keys.add(key)
+    out = {"key": key, "label": label, "type": f.get("type") if f.get("type") in FIELD_TYPES else "text",
+           "level": "lot" if f.get("level") == "lot" else "item", "extra": True}
+    if text(f.get("unit"), 12):
+        out["unit"] = text(f.get("unit"), 12)
+    if out["type"] == "select":
+        opts = f.get("options")
+        if isinstance(opts, str):
+            opts = opts.split(",")
+        vals = []
+        for o in opts if isinstance(opts, list) else []:
+            o = text(o[0] if isinstance(o, list) and o else o, 40)
+            if o and o not in vals:
+                vals.append(o)
+        if not vals:
+            out["type"] = "text"
+        else:
+            out["options"] = [[o, o] for o in vals[:30]]
+    return out
+
+
+def clean_config(d) -> dict:
+    """Settings: extra fields per built-in category, own categories, days
+    before a best-before date that count as soon."""
+    d = d if isinstance(d, dict) else {}
+    extra, keys = {}, set()
+    for k, fields in (d.get("extra") or {}).items() if isinstance(d.get("extra"), dict) else ():
+        if k in BUILTIN and isinstance(fields, list):
+            out = [x for x in (_clean_field(f, keys) for f in fields[:MAX_EXTRA]) if x]
+            if out:
+                extra[k] = out
+    own, ckeys = [], set(BUILTIN)
+    for c in d.get("own") or []:
+        if not isinstance(c, dict) or not text(c.get("label"), 40):
+            continue
+        key = c.get("key") if isinstance(c.get("key"), str) and re.fullmatch(r"c_[0-9a-f]{8}", c["key"]) else None
+        while key is None or key in ckeys:
+            key = _key("c_")
+        ckeys.add(key)
+        own.append({"key": key, "label": text(c.get("label"), 40),
+                    "unit": c.get("unit") if c.get("unit") in UNITS else "pcs",
+                    "perishable": bool(c.get("perishable", True)),
+                    "fields": [x for x in (_clean_field(f, keys) for f in (c.get("fields") or [])[:MAX_EXTRA]) if x]})
+    warn = num(d.get("warn_days"), 0, 365)
+    return {"extra": extra, "own": own[:30], "warn_days": int(warn) if warn is not None else WARN_DAYS}
+
+
+def categories(config: dict) -> list[dict]:
+    """Built-in categories with their extra fields, then the own ones."""
+    out = []
+    for c in CATEGORIES:
+        out.append({**c, "builtin": True, "fields": c["fields"] + config["extra"].get(c["key"], [])})
+    for c in config["own"]:
+        out.append({**c, "builtin": False})
+    return out
+
+
+def _field_value(f, v):
+    t = f["type"]
+    if t == "number":
+        return num(v)
+    if t == "year":
+        x = num(v)
+        return int(x) if x is not None and 1900 <= x <= 2200 else None
+    if t == "date":
+        return date(v)
+    if t == "select":
+        return v if v in [o[0] for o in f.get("options", [])] else None
+    if t == "water_source":
+        return ref(v)
+    if t == "water_salt":
+        return v if v in W.SALTS else None
+    return text(v) or None
+
+
+def clean_fields(vals, cat: dict, level: str) -> dict:
+    vals = vals if isinstance(vals, dict) else {}
+    out = {}
+    for f in cat["fields"]:
+        if f["level"] == level:
+            v = _field_value(f, vals.get(f["key"]))
+            if v is not None:
+                out[f["key"]] = v
+    return out
+
+
+# ---------------------------------------------------------------- records
+def clean_item(d, cats: dict) -> dict:
+    """Columns of an item from a request body; cats: key -> category."""
+    d = d if isinstance(d, dict) else {}
+    cat = cats.get(d.get("category")) or cats["rice"]
+    return {"category": cat["key"], "name": text(d.get("name"), 80),
+            "unit": d.get("unit") if d.get("unit") in UNITS else cat["unit"],
+            "min_stock": num(d.get("min_stock"), 0), "price": num(d.get("price"), 0),
+            "manufacturer_id": ref(d.get("manufacturer_id")), "supplier_id": ref(d.get("supplier_id")),
+            "data": clean_fields(d.get("data"), cat, "item"), "note": text(d.get("note"), 2000)}
+
+
+def clean_lot(d, cat: dict, now: float) -> dict:
+    """Columns of a lot; qty / price_total are handled by the caller."""
+    d = d if isinstance(d, dict) else {}
+    received = num(d.get("received"))
+    return {"code": text(d.get("code"), 60), "supplier_id": ref(d.get("supplier_id")),
+            "received": received if received is not None else now,
+            "best_before": date(d.get("best_before")) if cat.get("perishable", True) else None,
+            "price": num(d.get("price"), 0), "blocked": 1 if d.get("blocked") else 0,
+            "data": clean_fields(d.get("data"), cat, "lot"), "note": text(d.get("note"), 2000)}
+
+
+def clean_partner(d) -> dict:
+    d = d if isinstance(d, dict) else {}
+    roles = [r for r in ROLES if r in (d.get("roles") or [])]
+    c = d.get("contact") if isinstance(d.get("contact"), dict) else {}
+    return {"name": text(d.get("name"), 80),
+            "data": {"roles": roles, "contact": {k: text(c.get(k), 120) for k in CONTACT if text(c.get(k), 120)},
+                     "note": text(d.get("note"), 2000)}}
+
+
+# ---------------------------------------------------------------- stock
+def lot_state(lot: dict, moves: list[dict], today: str, warn_days: int) -> dict:
+    """Received, used, stock and status of a lot (moves: its live movements)."""
+    received = sum(m["qty"] for m in moves if m["kind"] == "receipt")
+    stock = round(sum(m["qty"] for m in moves), 6)
+    bb = lot.get("best_before")
+    days = None
+    if bb:
+        days = round((time.mktime(time.strptime(bb, "%Y-%m-%d")) - time.mktime(time.strptime(today, "%Y-%m-%d"))) / 86400)
+    status = ("blocked" if lot.get("blocked") else "empty" if stock <= 1e-9
+              else "expired" if days is not None and days < 0
+              else "soon" if days is not None and days <= warn_days else "ok")
+    return {"received_qty": round(received, 6), "stock": 0.0 if abs(stock) < 1e-9 else stock,
+            "days_left": days, "status": status}
+
+
+def item_state(item: dict, lots: list[dict]) -> dict:
+    """Stock, value and warnings of an item over its lots (each with lot_state)."""
+    usable = [l for l in lots if not l["blocked"]]
+    stock = round(sum(l["stock"] for l in usable), 6)
+    value = sum(l["stock"] * l["price"] for l in usable if l["price"] is not None and l["stock"] > 0)
+    priced = all(l["price"] is not None for l in usable if l["stock"] > 0)
+    open_ = [l for l in usable if l["stock"] > 1e-9]
+    bbs = sorted(l["best_before"] for l in open_ if l.get("best_before"))
+    flags = []
+    if item.get("min_stock") and stock < item["min_stock"]:
+        flags.append("low")
+    if any(l["status"] == "expired" for l in open_):
+        flags.append("expired")
+    if any(l["status"] == "soon" for l in open_):
+        flags.append("soon")
+    if any(l["blocked"] and l["stock"] > 1e-9 for l in lots):
+        flags.append("blocked")
+    last = max(lots, key=lambda l: (l["received"], l["id"])) if lots else None
+    return {"stock": stock, "value": round(value, 2) if open_ else 0.0, "value_complete": priced,
+            "lots_open": len(open_), "next_best_before": bbs[0] if bbs else None, "flags": flags,
+            "last_price": last["price"] if last else None, "last_supplier_id": last["supplier_id"] if last else None}
+
+
+def shopping(items: list[dict]) -> list[dict]:
+    """Items below their minimum stock: what to buy to reach it again
+    (items with state), with the last price and supplier."""
+    out = []
+    for it in items:
+        st = it["state"]
+        if it.get("min_stock") and st["stock"] < it["min_stock"]:
+            need = it["min_stock"] - st["stock"]
+            price = st["last_price"] if st["last_price"] is not None else it.get("price")
+            out.append({"item_id": it["id"], "name": it["name"], "category": it["category"], "unit": it["unit"],
+                        "stock": st["stock"], "min_stock": it["min_stock"], "need": round(need, 6),
+                        "supplier_id": st["last_supplier_id"] or it.get("supplier_id"),
+                        "price": price, "cost": round(need * price, 2) if price is not None else None})
+    return out
+
+
+def warnings(items: list[dict]) -> list[dict]:
+    """Lots expired or expiring soon (with stock), blocked lots with stock,
+    items below their minimum; worst first."""
+    out = []
+    for it in items:
+        for l in it["lots"]:
+            if l["stock"] <= 1e-9:
+                continue
+            if l["blocked"]:
+                out.append({"code": "blocked", "item_id": it["id"], "lot_id": l["id"], "name": it["name"], "lot": l["code"]})
+            elif l["status"] in ("expired", "soon"):
+                out.append({"code": l["status"], "item_id": it["id"], "lot_id": l["id"], "name": it["name"],
+                            "lot": l["code"], "best_before": l["best_before"], "days_left": l["days_left"]})
+        if "low" in it["state"]["flags"]:
+            out.append({"code": "low", "item_id": it["id"], "name": it["name"], "stock": it["state"]["stock"],
+                        "min_stock": it["min_stock"], "unit": it["unit"]})
+    order = {"expired": 0, "blocked": 1, "soon": 2, "low": 3}
+    return sorted(out, key=lambda w: (order[w["code"]], w.get("days_left") or 0, w["name"]))

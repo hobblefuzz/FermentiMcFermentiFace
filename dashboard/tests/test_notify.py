@@ -76,6 +76,22 @@ class Evaluate(unittest.TestCase):
                          ("Fermenter: over-temperature", "high", "http://dash:8080/#fermenter"))
         self.assertIn("chamber 31.0 °C", m[0]["text"])
 
+    def test_inventory_once_a_day_only_new(self):
+        w = lambda code, iid, lot=None, **kw: {"code": code, "item_id": iid, "lot_id": lot, "name": f"Item {iid}",
+                                                "lot": "L1" if lot else None, **kw}
+        self.cfg["digest_hour"] = 7
+        s = snap()
+        s["inventory"] = [w("low", 1, stock=2, min_stock=10, unit="kg")]
+        self.assertEqual(self.ev(s, at(6, 0), arm=False), [])               # before the hour: nothing
+        self.assertEqual(self.ev(s, at(7, 5), arm=False), [])               # just switched on: known
+        s["inventory"] = [w("low", 1, stock=2, min_stock=10, unit="kg"),
+                          w("expired", 2, 5, best_before="2026-12-01", days_left=-15)]
+        self.assertEqual(self.ev(s, at(7, 30)), [])                         # once a day
+        m = self.ev(s, at(7, 1, days=1))
+        self.assertEqual((m[0]["event"], m[0]["prio"], m[0]["link"]), ("inventory", "high", "http://dash:8080/#inventory"))
+        self.assertEqual(m[0]["text"], "Item 2, lot L1: best-before 01.12.2026 has passed")
+        self.assertEqual(self.ev(s, at(7, 1, days=2)), [])                  # nothing new
+
     def test_fermenter_offline_only_while_a_profile_runs(self):
         self.ev(snap({"chamber_alarm": True}))
         self.assertEqual(self.ev(snap({"online": False})), [])         # no profile: off is fine
