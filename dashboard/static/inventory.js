@@ -10,13 +10,13 @@
   const load = async () => (D = await api("GET", "/api/inventory"));
   let filter = { cat: "", q: "" };
 
-  const HELP = "Items are what you keep in stock (rice, microorganisms, chemicals & additives, packaging, water, products, own categories); "
+  const HELP = "Items are what you keep in stock (rice, cultures, chemicals & additives, packaging, water, products, own categories); "
     + "each delivery is a lot with its lot code, supplier, best-before and price. The stock of a lot is the sum of its movements: "
     + "receipt, what batches use (booked when a rice lot, an addition, a dilution or a bottling names the lot), what batches make "
     + "(bottled sake from a bottling, sake kasu from a pressing: a lot of a product item), deliveries to buyers, corrections after a count, discards. Nothing is overwritten: every change is in the "
     + "change log. A blocked lot (e.g. a recall) does not count as stock. Warnings: best-before passed or within the days set "
     + "under Fields & categories, and items below their minimum stock (the shopping list). Prices are per kg for items kept in g "
-    + "and per L for items kept in ml; the costs of a batch take the price of an item of the same name (Prices).";
+    + "(cultures: per g) and per L for items kept in ml; the costs of a batch take the price of an item of the same name (Prices).";
   const DEC = { g: 1, kg: 3, ml: 0, L: 2, pcs: 0 };
   const STATUS = { ok: ["", "in stock"], soon: ["warnc", "best-before soon"], expired: ["bad", "expired"],
                    blocked: ["bad", "blocked"], empty: ["dim", "used up"], negative: ["bad", "below zero: count it"] };
@@ -33,10 +33,16 @@
   const cat = k => D.categories.find(c => c.key === k);
   const catLabel = k => (cat(k) || { label: k }).label;
   const pname = id => { const p = D.partners.find(x => x.id === id); return p ? esc(p.name) : "–"; };
-  const qty = (x, u) => x == null ? "–" : `${+Number(x).toFixed(DEC[u] ?? 2)} ${u}`;
+  const qty = (x, u) => x == null ? "–" : `${+Number(x).toFixed(u === "g" && Math.abs(x) < 10 ? 2 : DEC[u] ?? 2)} ${u}`;
   const money = x => x == null ? "–" : `${fx(x, 2)} ${esc(D.currency)}`;
   const pu = u => ({ g: "kg", ml: "L" })[u] || u;                 // price unit (sake/costs.py price_unit)
   const PER = u => u === "g" || u === "ml" ? 1000 : 1;
+  // cultures kept in g: prices shown and typed per g (kept per kg, as for every item kept in g)
+  const perG = (ck, u) => ck === "micro" && u === "g";
+  const puC = (ck, u) => perG(ck, u) ? "g" : pu(u);
+  const pShow = (ck, u, p) => p == null ? null : perG(ck, u) ? +(p / 1000).toFixed(6) : +Number(p).toFixed(4);
+  const pKeep = (ck, u, p) => p == null ? null : perG(ck, u) ? +(p * 1000).toFixed(4) : p;
+  const pMoney = (ck, u, p) => p == null ? "–" : perG(ck, u) ? `${fx(p / 1000, p < 1000 ? 4 : 2)} ${esc(D.currency)}` : money(p);
   const dstr = s => s ? s.split("-").reverse().join(".") : "–";
   const pad = n => String(n).padStart(2, "0");
   const dayOf = ts => { const d = new Date(ts * 1000); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
@@ -196,7 +202,7 @@
             <label>Name<input class="txt" id="iName" maxlength="80" value="${esc(v(it.name))}"></label>
             <label>Stock kept in<select id="iUnit">${D.units.map(u => `<option${u === (it.unit || c.unit) ? " selected" : ""}>${u}</option>`).join("")}</select></label>
             <label>Minimum stock<input type="number" step="any" min="0" id="iMin" value="${v(it.min_stock)}" placeholder="none"></label>
-            <label><span id="iPriceL">Default price [${esc(D.currency)} per ${pu(it.unit || c.unit)}]</span><input type="number" step="any" min="0" id="iPrice" value="${v(it.price)}"></label>
+            <label><span id="iPriceL">Default price [${esc(D.currency)} per ${puC(c.key, it.unit || c.unit)}]</span><input type="number" step="any" min="0" id="iPrice" value="${v(pShow(c.key, it.unit || c.unit, it.price))}"></label>
           </div>
           <div class="mgroup"><h3>Partners</h3>
             <label>Manufacturer${partnerSelect("iMfr", it.manufacturer_id, "manufacturer")}</label>
@@ -213,17 +219,17 @@
         const old = c;
         c = cat($("iCat").value);
         if ($("iUnit").value === old.unit) it.unit = c.unit;
-        Object.assign(it, { name: $("iName").value, min_stock: num($("iMin").value), price: num($("iPrice").value),
+        Object.assign(it, { name: $("iName").value, min_stock: num($("iMin").value), price: pKeep(old.key, $("iUnit").value, num($("iPrice").value)),
                             manufacturer_id: pid("iMfr"), supplier_id: pid("iSup"), note: $("iNote").value });
         render(); setDirty(true);
       };
       wirePartner("iMfr"); wirePartner("iSup");
-      $("iUnit").onchange = () => { $("iPriceL").textContent = `Default price [${D.currency} per ${pu($("iUnit").value)}]`; };
+      $("iUnit").onchange = () => { $("iPriceL").textContent = `Default price [${D.currency} per ${puC(c.key, $("iUnit").value)}]`; };
       box.querySelectorAll("input, select, textarea").forEach(el => el.addEventListener("input", () => setDirty(true)));
       $("iCancel").onclick = () => { setDirty(false); onDone(null); };
       $("itemSave").onclick = async () => {
         const body = { category: c.key, name: $("iName").value, unit: $("iUnit").value, min_stock: num($("iMin").value),
-                       price: num($("iPrice").value), manufacturer_id: pid("iMfr"), supplier_id: pid("iSup"),
+                       price: pKeep(c.key, $("iUnit").value, num($("iPrice").value)), manufacturer_id: pid("iMfr"), supplier_id: pid("iSup"),
                        data: readFields($("iFields")), note: $("iNote").value };
         try {
           const r = isNew ? await api("POST", "/api/inventory/items", body) : await api("PUT", `/api/inventory/items/${it.id}`, body);
@@ -255,8 +261,10 @@
     function render() {
       const st = it.state, lots = [...it.lots].reverse();
       const info = [["Category", esc(c.label)], ["Manufacturer", pname(it.manufacturer_id)], ["Usual supplier", pname(it.supplier_id)],
-                    ["Minimum stock", it.min_stock ? qty(it.min_stock, u) : "–"], ["Default price", it.price != null ? `${money(it.price)} / ${pu(u)}` : "–"],
+                    ["Minimum stock", it.min_stock ? qty(it.min_stock, u) : "–"], ["Default price", it.price != null ? `${pMoney(c.key, u, it.price)} / ${puC(c.key, u)}` : "–"],
                     ...details(c, "item", it.data).map(([f, t]) => [esc(f.label), esc(t)])];
+      const dose = +((it.data || {}).dose_g_kg) || 0, pk = st.last_price ?? it.price;   // koji-kin: its cost per kg koji rice
+      if (dose > 0 && pk != null && pu(u) === "kg") info.push(["Per kg koji rice", `≈ ${money(pk * dose / 1000)}`]);
       vi.innerHTML = `
         <section class="card" id="ivHead">
           <div class="card-head"><div class="htitle">${back}</div>
@@ -268,7 +276,7 @@
             ${tile("Stock", qty(st.stock, u), st.lots_open ? `${st.lots_open} lot${st.lots_open > 1 ? "s" : ""}` : "nothing in stock")}
             ${tile("Value", st.lots_open ? money(st.value) : "–", st.value_complete ? "at lot prices" : "some lots without a price")}
             ${c.perishable ? tile("Next best-before", dstr(st.next_best_before), "") : ""}
-            ${tile("Last price", st.last_price != null ? `${money(st.last_price)}` : "–", `per ${pu(u)}`)}
+            ${tile("Last price", st.last_price != null ? pMoney(c.key, u, st.last_price) : "–", `per ${puC(c.key, u)}`)}
           </div>
         </section>
         <section class="card">
@@ -277,11 +285,11 @@
             <div class="headbtns"><button id="ivRec" class="go">+ Receipt</button></div></div>
           <div id="ivLotForm"></div>
           <div class="tablewrap"><table class="list">
-            <thead><tr><th>Lot</th><th>Supplier / batch</th><th>Received</th>${c.perishable ? "<th>Best-before</th>" : ""}<th>Price / ${pu(u)}</th>
+            <thead><tr><th>Lot</th><th>Supplier / batch</th><th>Received</th>${c.perishable ? "<th>Best-before</th>" : ""}<th>Price / ${puC(c.key, u)}</th>
               <th>Received / made</th><th>Stock</th><th>Status</th>${c.fields.filter(f => f.level === "lot").map(f => `<th>${fieldLabel(f)}</th>`).join("")}</tr></thead>
             <tbody>${lots.map(l => `<tr data-lot="${l.id}"${l.status === "empty" ? ' class="ivempty"' : ""}>
               <td class="nm"><b>${esc(l.code || "–")}</b></td><td class="nm">${l.origin === "production" ? `🍶 <a href="#batches/${l.batch_id}">${esc(l.batch || "batch")}</a>` : pname(l.supplier_id)}</td><td>${dstr(dayOf(l.received))}</td>
-              ${c.perishable ? `<td>${dstr(l.best_before)}</td>` : ""}<td>${money(l.price)}</td><td>${qty(l.received_qty, u)}</td>
+              ${c.perishable ? `<td>${dstr(l.best_before)}</td>` : ""}<td>${pMoney(c.key, u, l.price)}</td><td>${qty(l.received_qty, u)}</td>
               <td><b>${qty(l.stock, u)}</b></td><td class="${STATUS[l.status][0]}">${STATUS[l.status][1]}</td>
               ${c.fields.filter(f => f.level === "lot").map(f => `<td>${esc(fieldText(f, l.data[f.key]) ?? "–")}</td>`).join("")}</tr>`).join("")
               || `<tr class="qrow"><td colspan="9" class="hint">No lots yet: + Receipt when a delivery comes in.</td></tr>`}</tbody>
@@ -332,7 +340,7 @@
           </div>
           <div class="mgroup"><h3>Quantity &amp; price</h3>
             <label>Quantity ${made ? "made" : "received"} [${u}]<input type="number" step="any" min="0" id="lQty" value="${isNew ? "" : v(l.received_qty)}"${made ? " disabled" : ""}></label>
-            <label>${made ? "Cost" : "Price"} [${esc(D.currency)} per ${pu(u)}]<input type="number" step="any" min="0" id="lPrice" value="${l.price != null ? +l.price.toFixed(4) : ""}"></label>
+            <label>${made ? "Cost" : "Price"} [${esc(D.currency)} per ${puC(c.key, u)}]<input type="number" step="any" min="0" id="lPrice" value="${v(pShow(c.key, u, l.price))}"></label>
             <label>or total ${made ? "cost" : "price"} [${esc(D.currency)}]<input type="number" step="any" min="0" id="lTotal"></label>
             ${made ? '<div class="sub">Bottled sake: the batch\'s costs per bottle at the bottling.</div>' : ""}
           </div>
@@ -359,14 +367,14 @@
       if ($("lSup")) wirePartner("lSup");
       if ($("lBuyer")) wirePartner("lBuyer");
       box.querySelectorAll("input, select, textarea").forEach(el => el.addEventListener("input", () => setDirty(true)));
-      $("lTotal").oninput = () => { const t = num($("lTotal").value), q = num($("lQty").value); if (t != null && q) $("lPrice").value = +(t / q * PER(u)).toFixed(4); };
+      $("lTotal").oninput = () => { const t = num($("lTotal").value), q = num($("lQty").value); if (t != null && q) $("lPrice").value = perG(c.key, u) ? +(t / q).toFixed(6) : +(t / q * PER(u)).toFixed(4); };
       $("lPrice").addEventListener("input", () => { $("lTotal").value = ""; });
       const close = () => { lotOpen = null; setDirty(false); render(); };
       $("lotCancel").onclick = close;
       $("lotSave").onclick = async () => {
         const rec = $("lRec").value;                   // the same day keeps the time (order of the movements)
         const body = { code: $("lCode").value, supplier_id: made ? null : pid("lSup"), received: rec === dayOf(l.received) ? l.received : tsOf(rec),
-                       best_before: $("lBb") ? $("lBb").value : null, price: num($("lPrice").value),
+                       best_before: $("lBb") ? $("lBb").value : null, price: pKeep(c.key, u, num($("lPrice").value)),
                        data: $("lFields") ? readFields($("lFields")) : {}, note: $("lotNote").value };
         if (!made) body.qty = num($("lQty").value);
         try {

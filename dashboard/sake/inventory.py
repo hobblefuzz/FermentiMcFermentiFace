@@ -66,7 +66,7 @@ CATEGORIES = [
         _f("protein_g", "Protein", "number", "g/100 g"),
         _f("year", "Harvest year", "year", level="lot"),
     ]},
-    {"key": "micro", "label": "Microorganisms", "unit": "g", "perishable": True, "fields": [
+    {"key": "micro", "label": "Cultures", "unit": "g", "perishable": True, "fields": [
         _f("kind", "Type", "select", options=[("koji_kin", "Koji spores (koji-kin)"), ("yeast", "Yeast"),
                                                ("lab", "Lactic acid bacteria"), ("mixed", "Mixed starter (e.g. nuruk)"),
                                                ("other", "Other")]),
@@ -74,13 +74,18 @@ CATEGORIES = [
         _f("strain", "Variety / strain", hint="e.g. Kyokai No. 7"),
         _f("cfu_g", "cfu/g", "number", hint="colony-forming units per gram, as specified"),
         _f("pitch", "Pitch factor", "number"),
+        _f("dose_g_kg", "Koji-kin dose", "number", "g per kg koji rice",
+           hint="koji spores: grams per kg of rice made into koji, as the maker says; a plan that takes the item "
+                "from the inventory copies it"),
         _f("cfu_g_lot", "cfu/g (certificate)", "number", level="lot", hint="when the lot's certificate says otherwise"),
     ]},
     {"key": "chem", "label": "Chemicals & additives", "unit": "g", "perishable": True, "fields": [
         _f("kind", "Type", "select", options=[("acid", "Acid"), ("salt", "Salt"), ("enzyme", "Enzyme"),
                                                ("sugar", "Sugar"), ("nutrient", "Nutrient"), ("other", "Other")]),
         _f("purity_pct", "Pure substance", "number", "%",
-           hint="share of the pure substance as sold, e.g. lactic acid 80 %; without crystal water for hydrates"),
+           hint="share of the pure substance as sold, e.g. lactic acid 80 %; the next field says which substance"),
+        _f("purity_of", "Pure substance refers to",
+           hint="the substance or ion the share is of, e.g. lactic acid, MgSO4·7H2O, MgSO4 (anhydrous), sulfate (SO4)"),
         _f("formula", "Formula", hint="e.g. MgSO4·7H2O"),
         _f("water_salt", "Salt of the water calculator", "water_salt",
            hint="the water calculator then counts it as a salt on hand"),

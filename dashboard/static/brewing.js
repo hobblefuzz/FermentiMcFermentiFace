@@ -371,6 +371,11 @@
             if (+d.pitch > 0) p.yeast.factor = +d.pitch;
             changed(); render(); return;
           }
+          if (path === "links.koji_kin" && v && INV) {       // the dose of the koji-kin item
+            const d = ((INV.items.find(x => x.uid === v) || {}).data) || {};
+            if (+d.dose_g_kg > 0) p.rice.kin_g_per_kg = +d.dose_g_kg;
+            changed(); render(); return;
+          }
           if (/^links\./.test(path) || /\.item$/.test(path)) { changed(); render(); return; }
           if (te && (/^stages\./.test(path) || path === "tome_stage" || path === "schedule.press_after_tome" || path === "process.end_name")) {
             clearTimeout(te._t); te._t = setTimeout(() => te.render(), 400);   // anchor names and days
@@ -1525,7 +1530,7 @@
     try { INV = await api("GET", "/api/inventory"); } catch (e) { INV = { items: [], categories: [] }; }
     return INV;
   };
-  const invQty = (x, u) => `${+Number(x).toFixed(u === "kg" || u === "L" ? 3 : u === "g" ? 1 : 0)} ${u}`;
+  const invQty = (x, u) => `${+Number(x).toFixed(u === "kg" || u === "L" ? 3 : u === "g" ? (Math.abs(x) < 10 ? 2 : 1) : 0)} ${u}`;
   const dmy = s => s ? s.split("-").reverse().join(".") : "";
   // open lots (stock left, not blocked) of the items `want(item)` keeps, first-expired first;
   // items named `first` (or ranked higher by want) on top; `sel` stays even if used up
@@ -1543,8 +1548,11 @@
   }
   const fefoItem = it => { const g = invChoices(x => x.id === it.id ? 1 : 0, null)[0]; return g ? g.lots[0].id : null; };
   const itemOfUid = uid => uid && INV ? INV.items.find(x => x.uid === uid) || null : null;
+  // the koji-kin dose (g per kg koji rice) of the item a lot belongs to, else 0
+  const kinDose = lid => { const it = lid && INV ? INV.items.find(x => x.lots.some(l => l.id === +lid)) : null;
+                           return +((it && it.data) || {}).dose_g_kg || 0; };
   const fefo = (want, name) => { const g = invChoices(want, null, name).find(x => x.it.name.toLowerCase() === (name || "").toLowerCase()); return g ? g.lots[0].id : null; };
-  const ADD_CATS = it => !["rice", "water", "pack"].includes(it.category) ? 1 : 0;      // extras: chemicals, microorganisms, own
+  const ADD_CATS = it => !["rice", "water", "pack"].includes(it.category) ? 1 : 0;      // extras: chemicals, cultures, own
   const WATER = it => it.category === "water" ? 1 : 0;
   // water taken from inventory lots (not tap water): rows [{inv_lot | lot_ref, ml}]
   function waterRows(rows) {
@@ -1880,7 +1888,7 @@
       if (x.kind === "koji") {
         const kin = itemOfUid(L.koji_kin), kp = lastOf("kin_lot", "koji");
         x.kin_lot = (kin && fefoItem(kin)) || (kp && open_(kp.kin_lot) ? kp.kin_lot : null);
-        const dose = +b.plan.rice.kin_g_per_kg || 0;
+        const dose = +b.plan.rice.kin_g_per_kg || kinDose(x.kin_lot);
         if (dose && x.input_g) x.kin_g = +(dose * x.input_g / 1000).toFixed(2);
       }
       delete x.suggest;
@@ -1965,11 +1973,15 @@
         open({ ...x, ...data(), name, ts: new Date($("lTs").value).getTime() / 1000, note: $("lNote").value,
                suggest: isNew }, true);
       });
-      const dose = +b.plan.rice.kin_g_per_kg || 0;           // koji-kin follows the dry input until typed
-      if ($("lKinG") && dose) {
-        let auto = !$("lKinG").value || Math.abs(+$("lKinG").value - dose * (+$("lInput").value || 0) / 1000) < 0.006;
+      // koji-kin follows the dry input until typed: the plan's dose, else the dose of the koji-kin lot's item
+      const dose = () => +b.plan.rice.kin_g_per_kg || kinDose($("lKin") && $("lKin").value);
+      if ($("lKinG")) {
+        const calc = () => +(dose() * (+$("lInput").value || 0) / 1000).toFixed(2) || "";
+        let auto = !$("lKinG").value || Math.abs(+$("lKinG").value - (+calc() || 0)) < 0.006;
         $("lKinG").addEventListener("input", () => { auto = false; });
-        $("lInput").addEventListener("input", () => { if (auto) $("lKinG").value = +(dose * (+$("lInput").value || 0) / 1000).toFixed(2) || ""; });
+        const follow = () => { if (auto && dose()) $("lKinG").value = calc(); };
+        $("lInput").addEventListener("input", follow);
+        if ($("lKin")) $("lKin").addEventListener("change", follow);
       }
       const close = () => { form = null; fb.innerHTML = ""; setDirty(false); };
       $("lCancel").onclick = close;

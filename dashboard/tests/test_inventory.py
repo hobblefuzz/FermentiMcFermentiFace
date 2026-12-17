@@ -48,8 +48,12 @@ class Logic(unittest.TestCase):
                           cats["rice"], 1000.0)
         self.assertEqual((lot["best_before"], lot["received"], lot["data"]), (None, 1000.0, {"year": 2025, moist["key"]: 14.5}))
         self.assertIsNone(I.clean_lot({"best_before": "2027-01-01"}, cats["pack"], 0)["best_before"])   # not perishable
-        chem = I.clean_item({"category": "chem", "name": "Epsom", "data": {"water_salt": "epsom", "purity_pct": 48.8}}, cats)
-        self.assertEqual(chem["data"], {"water_salt": "epsom", "purity_pct": 48.8})
+        chem = I.clean_item({"category": "chem", "name": "Epsom", "data": {"water_salt": "epsom", "purity_pct": 48.8,
+                                                                            "purity_of": " MgSO4 (anhydrous) "}}, cats)
+        self.assertEqual(chem["data"], {"water_salt": "epsom", "purity_pct": 48.8, "purity_of": "MgSO4 (anhydrous)"})
+        self.assertEqual(cats["micro"]["label"], "Cultures")
+        kin = I.clean_item({"category": "micro", "name": "Umami koji", "data": {"kind": "koji_kin", "dose_g_kg": "2,5"}}, cats)
+        self.assertEqual((kin["unit"], kin["data"]), ("g", {"kind": "koji_kin", "dose_g_kg": 2.5}))
 
     def test_stock_and_warnings(self):
         lot = lambda i, bb, price=2.0, blocked=False: {"id": i, "best_before": bb, "price": price, "blocked": blocked,
