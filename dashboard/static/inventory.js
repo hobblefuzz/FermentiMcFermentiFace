@@ -1,10 +1,10 @@
 "use strict";
 // Inventory (sake/inventory.py, inventory_api.py): items, lots, movements, partners, categories.
 // Views: #inventory, #inventory/new[/<category>], #inventory/<item id>, #inventory/partners[/<id>], #inventory/fields,
-// #inventory/prices (the price list, sake/costs.py), pro mode: #inventory/trace[/<lot id>] (trace_api.py).
+// #inventory/prices (currency, items without a price), pro mode: #inventory/trace[/<lot id>] (trace_api.py).
 // Prices are per kg for items kept in g, per L for ml.
 (() => {
-  const { $, esc, fx, api, fail, fmtDate, setDirty, pricesEditor, flash } = window.brewingKit;
+  const { $, esc, fx, api, fail, fmtDate, setDirty, flash } = window.brewingKit;
   const vi = $("view-inventory");
   let D = null;                                                     // GET /api/inventory
   const load = async () => (D = await api("GET", "/api/inventory"));
@@ -16,7 +16,8 @@
     + "(bottled sake from a bottling, sake kasu from a pressing: a lot of a product item), deliveries to buyers, corrections after a count, discards. Nothing is overwritten: every change is in the "
     + "change log. A blocked lot (e.g. a recall) does not count as stock. Warnings: best-before passed or within the days set "
     + "under Fields & categories, and items below their minimum stock (the shopping list). Prices are per kg for items kept in g "
-    + "(cultures: per g) and per L for items kept in ml; the costs of a batch take the price of an item of the same name (Prices).";
+    + "(cultures: per g) and per L for items kept in ml. The costs of a batch come from here: the lots it booked at their prices; "
+    + "what is not booked yet is estimated at the price of the item the plan links or of the same name.";
   const DEC = { g: 1, kg: 3, ml: 0, L: 2, pcs: 0 };
   const STATUS = { ok: ["", "in stock"], soon: ["warnc", "best-before soon"], expired: ["bad", "expired"],
                    blocked: ["bad", "blocked"], empty: ["dim", "used up"], negative: ["bad", "below zero: count it"] };
@@ -128,7 +129,7 @@
           <div class="headbtns"><button class="proonly" data-go="#inventory/trace">🔎 Trace</button>
             <a class="btnlink proonly" href="/api/inventory/moves.csv" title="All movements for an ERP (German Excel: ; and decimal comma; ?point=1 for a decimal point)">⬇ Movements CSV</a>
             <a class="btnlink proonly" href="/api/inventory/stock.csv" title="Stock per lot for an ERP">⬇ Stock CSV</a>
-            <button data-go="#inventory/prices">Prices</button><button data-go="#inventory/partners">Partners</button>
+            <button data-go="#inventory/prices">Prices &amp; currency</button><button data-go="#inventory/partners">Partners</button>
             <button data-go="#inventory/fields">Fields &amp; categories</button>
             <button class="go" data-go="#inventory/new${filter.cat ? "/" + filter.cat : ""}">+ Item</button></div></div>
         ${items.length ? `<div class="stats">
@@ -652,94 +653,58 @@
     render();
   }
 
-  // ───────── prices (the price list; an item of the same name takes precedence)
+  // ───────── prices: the currency of all prices, items without a price (the costs of batches come from here)
   const CUR_HELP = "One currency for every price of the dashboard. Changing it converts all prices by a factor (the exchange "
-    + "rate), clears them, or keeps the numbers: inventory default and lot prices, the price list, the price lists the batches "
-    + "keep, the waters of the plans. The change log keeps the old prices.";
+    + "rate), clears them, or keeps the numbers: inventory default and lot prices, the waters of the plans. The change log keeps "
+    + "the old prices.";
+  const COST_HELP = "The costs of a batch come from the inventory only: what it booked from lots at the lot prices; what is not "
+    + "booked yet is estimated at the item's price (its last lot received up to the start of the batch, else its default price). "
+    + "A simple inventory: one lot per item without a lot code or best-before, only with its price.";
   async function pricesView() {
-    let P;
-    try { [P] = await Promise.all([api("GET", "/api/inventory/prices"), load()]); }
-    catch (e) { fail(e); return; }
-    const prices = P.prices;
-    const HELPP = "Where the costs of a batch take a price from: an inventory item of the same name, kept in a matching unit "
-      + "(g / kg for additions in g, ml / L for ml): the last lot received up to the start of the batch, else the item's default "
-      + "price. Else this price list. Each batch keeps its own copy of the list, made when it is created; its costs card can change "
-      + "the copy or take this list again. Rice and water: from here (the water of a planned blend from the water sources), "
-      + "until rice and water are booked from the inventory.";
-    const guess = name => /\byeast\b/i.test(name) && !/nutrient/i.test(name) ? "micro" : "chem";
+    try { await load(); } catch (e) { fail(e); return; }
+    const back = '<a class="back" href="#inventory">← Inventory</a>';
+    const lotPrice = it => it.lots.some(l => l.price != null);
+    const none = D.items.filter(it => it.category !== "product" && it.price == null && !lotPrice(it));
+    const cat = k => (D.categories.find(c => c.key === k) || { label: k }).label;
     const render = () => {
-      const free = prices.items.filter(x => x.name && !P.items[x.name]);
-      const linked = prices.items.filter(x => x.name && P.items[x.name]);
-      const curs = [...new Set(["€", "$", "£", "CHF", "¥", prices.currency])];
+      const curs = [...new Set(["€", "$", "£", "CHF", "¥", D.currency])];
       vi.innerHTML = `<section class="card">
           <div class="card-head"><div class="htitle">${back}<h2>Currency</h2><span class="help" data-tip="${esc(CUR_HELP)}">?</span></div></div>
-          <label class="cursel">All prices in<select id="cuSel">${curs.map(x => `<option${x === prices.currency ? " selected" : ""}>${esc(x)}</option>`).join("")}</select></label>
+          <label class="cursel">All prices in<select id="cuSel">${curs.map(x => `<option${x === D.currency ? " selected" : ""}>${esc(x)}</option>`).join("")}</select></label>
           <div id="cuBox"></div>
         </section>
         <section class="card">
-          <div class="card-head"><div class="htitle"><h2>Prices</h2><span class="help" data-tip="${esc(HELPP)}">?</span></div>
-            <span class="dirtyhint" hidden>unsaved changes</span></div>
-          <div id="ppEd"></div>
-          <div class="btns"><button id="ppSave" class="go">Save prices</button></div>
-          ${linked.length ? `<p class="hint">Taken from the inventory instead (an item of the same name):
-            ${linked.map(x => `<a href="#inventory/${P.items[x.name].id}">${esc(x.name)}</a>`).join(", ")}.</p>` : ""}
-        </section>
-        ${free.length ? `<section class="card">
-          <div class="card-head"><div class="htitle"><h2>Items from the price list</h2>
-            <span class="help" data-tip="Creates an inventory item (without stock) for each ticked addition of the price list, with its price as the default price. Its costs then come from the inventory: the default price until lots with a price are received.">?</span></div></div>
-          <div class="tablewrap"><table class="ptable"><thead><tr><th></th><th>Addition</th><th>Category</th><th>Stock kept in</th><th>Default price</th></tr></thead>
-            <tbody>${free.map((x, i) => {
-              const u = (P.units[x.name] || "g") === "ml" ? "ml" : "g";
-              return `<tr><td><input type="checkbox" data-mk="${i}" checked style="width:auto"></td><td class="nm">${esc(x.name)}</td>
-                <td><select data-mkcat="${i}">${D.categories.filter(c => c.key !== "water").map(c => `<option value="${c.key}"${c.key === guess(x.name) ? " selected" : ""}>${esc(c.label)}</option>`).join("")}</select></td>
-                <td><select data-mkunit="${i}">${D.units.map(x2 => `<option${x2 === u ? " selected" : ""}>${x2}</option>`).join("")}</select></td>
-                <td>${x.price == null ? "–" : `${money(x.price)} / ${pu(u)}`}</td></tr>`; }).join("")}</tbody></table></div>
-          <div class="btns"><button id="ppMake">Create the ticked items</button></div>
-        </section>` : ""}`;
-      pricesEditor($("ppEd"), prices, () => setDirty(true), Object.keys(P.units));
+          <div class="card-head"><div class="htitle"><h2>Items without a price</h2><span class="help" data-tip="${esc(COST_HELP)}">?</span></div></div>
+          ${none.length ? `<p class="hint">The costs of a batch have no price for these: give them a default price, or a price when a lot is received.</p>
+            <div class="tablewrap"><table class="list"><thead><tr><th>Item</th><th>Category</th><th>Kept in</th></tr></thead>
+            <tbody>${none.map(it => `<tr data-href="#inventory/${it.id}"><td class="nm">${esc(it.name)}</td><td>${esc(cat(it.category))}</td><td>${esc(it.unit)}</td></tr>`).join("")}</tbody></table></div>`
+          : '<p class="hint ok">✓ Every item has a price (default price or a lot price).</p>'}
+        </section>`;
+      vi.querySelectorAll("tr[data-href]").forEach(tr => tr.onclick = () => location.hash = tr.dataset.href);
       $("cuSel").onchange = () => {
-        const to = $("cuSel").value, from = prices.currency;
+        const to = $("cuSel").value, from = D.currency;
         if (to === from) { $("cuBox").innerHTML = ""; return; }
         $("cuBox").innerHTML = `<div class="mform"><p class="hint">Prices are in ${esc(from)} now. In ${esc(to)}:</p>
           <label class="cuopt"><input type="radio" name="cuMode" value="convert" checked> Convert: 1 ${esc(from)} =
             <input type="number" step="any" min="0" id="cuF"> ${esc(to)}</label>
           <label class="cuopt"><input type="radio" name="cuMode" value="clear"> Clear all prices (no price, to enter anew)</label>
           <label class="cuopt"><input type="radio" name="cuMode" value="keep"> Keep the numbers, only the symbol changes</label>
-          <div class="sub">For the inventory (default and lot prices), this price list, the price lists of all batches and the waters of the plans.</div>
+          <div class="sub">For the inventory (default and lot prices) and the waters of the plans.</div>
           <div class="btns"><button id="cuGo" class="go">Change to ${esc(to)}</button><button id="cuNo">Cancel</button></div></div>`;
         $("cuF").focus();
         $("cuNo").onclick = () => { $("cuSel").value = from; $("cuBox").innerHTML = ""; };
         $("cuGo").onclick = async () => {
           const mode = vi.querySelector('input[name="cuMode"]:checked').value;
-          if (mode === "clear" && !confirm(`Clear every price (inventory, price lists, batches)? The change log keeps the old ones.`)) return;
+          if (mode === "clear" && !confirm(`Clear every price of the inventory? The change log keeps the old ones.`)) return;
           try {
             const r = await api("POST", "/api/inventory/currency", { currency: to, mode, factor: num($("cuF").value) });
             const n = r.changed, pl = (k, w) => `${n[k]} ${w}${n[k] === 1 ? "" : "s"}`;
             const msg = `Prices now in ${to}` + (mode === "keep" ? "." : `, ${mode === "convert" ? "converted" : "cleared"}: `
-              + `${pl("items", "item price")}, ${pl("lots", "lot price")}, ${pl("batches", "batch price list")}, `
-              + `${pl("plans", "plan")} with water, the price list.`);
-            setDirty(false);
-            await load();
+              + `${pl("items", "item price")}, ${pl("lots", "lot price")}, ${pl("plans", "plan")} with water.`);
             await pricesView();
             $("cuBox").innerHTML = `<p class="hint">✓ ${esc(msg)}</p>`;
           } catch (e) { fail(e); }
         };
-      };
-      $("ppSave").onclick = async () => {
-        try { P = await api("PUT", "/api/brewing/prices", prices).then(() => api("GET", "/api/inventory/prices")); }
-        catch (e) { fail(e); return; }
-        Object.assign(prices, P.prices); P.prices = prices; setDirty(false); render(); flash($("ppSave"));
-      };
-      if ($("ppMake")) $("ppMake").onclick = async () => {
-        const rows = free.map((x, i) => ({ x, on: vi.querySelector(`[data-mk="${i}"]`).checked,
-          category: vi.querySelector(`[data-mkcat="${i}"]`).value, unit: vi.querySelector(`[data-mkunit="${i}"]`).value })).filter(r => r.on);
-        if (!rows.length) return;
-        for (const r of rows) {                        // list price per kg / L = item price per kg / L
-          try { await api("POST", "/api/inventory/items", { category: r.category, name: r.x.name, unit: r.unit, price: r.x.price }); }
-          catch (e) { fail(e); break; }
-        }
-        try { P = await api("GET", "/api/inventory/prices"); Object.assign(prices, P.prices); P.prices = prices; } catch (e) { fail(e); }
-        await load(); render();
       };
     };
     render();

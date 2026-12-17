@@ -46,7 +46,7 @@
   const HELP_SALTS = "Select the salts the calculator may use at the top. Mass fractions refer to the form as sold "
     + "(hydrates). A chemicals item of the inventory linked to the salt (its field \"Salt of the water calculator\") "
     + "gives the price (last lot price, else its default price) and the stock; Apply links the salt additions of the "
-    + "plan to it. Without one: the price list (📦 Inventory → Prices) by name.";
+    + "plan to it. Without one: a chemicals item of the addition's name (e.g. Epsom salt MgSO4·7H2O).";
 
   function limitText(k, lim) {
     const parts = [];
@@ -64,7 +64,7 @@
     return parts.join(" · ") || "–";
   }
   const saltPrice = s => s.price_kg == null ? '<span class="warnc">no price</span>'
-    : `${fx(s.price_kg, 2)}/kg${s.item ? "" : ' <span class="dim">(price list)</span>'}`;
+    : `${fx(s.price_kg, 2)}/kg${s.item ? "" : ' <span class="dim">(item of the same name)</span>'}`;
 
   // ───────────────────────────────────────── main page
   async function waterMain(target) {

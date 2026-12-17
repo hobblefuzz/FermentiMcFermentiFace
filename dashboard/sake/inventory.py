@@ -21,9 +21,17 @@ extra fields and own categories can be added (settings: meta 'inventory').
 Field values are stored as JSON (data), so new fields need no migration.
 
 Prices are per price unit: per kg for an item kept in g, per L for one in
-ml, else per unit of stock (as the price list, sake/costs.py). The price of
-an item for a batch (price_index): the last lot with a price received up to
-the batch's start, else the item's default price, else its first lot after.
+ml, else per unit of stock. The costs of a batch (sake/costs.py) come from
+the inventory only: what it booked from lots at the lot prices; what is not
+booked yet is estimated at the item's price (price_index): the last lot with
+a price received up to the batch's start, else the item's default price,
+else its first lot after.
+
+Where an amount of a batch comes from: lot rows [{inv_lot | lot_ref, qty}]
+(lot_rows), several when one lot does not hold enough: a rice lot's dry
+input (data.lots), its koji-kin (data.kin_lots), each extra of an addition
+(extra.lots); water (water_from) and packaging (pack) have rows of their
+own; consumables (event kind consume: rows in the item's unit).
 """
 
 from __future__ import annotations
@@ -98,6 +106,10 @@ CATEGORIES = [
         _f("colour", "Colour"),
         _f("size_ml", "Size", "number", "ml"),
         _f("weight_g", "Weight", "number", "g"),
+    ]},
+    {"key": "cons", "label": "Consumables", "unit": "pcs", "perishable": False, "fields": [
+        _f("kind", "Type", "select", options=[("cleaning", "Cleaning, disinfection"), ("filter", "Filter, cloth"),
+                                               ("other", "Other")]),
     ]},
     {"key": "water", "label": "Water", "unit": "L", "perishable": True, "fields": [
         _f("kind", "Type", "select", options=[("bottled", "Bottled (bottles, canisters)"), ("tap", "Tap water")]),
@@ -365,6 +377,7 @@ def shopping(items: list[dict], planned: dict | None = None) -> list[dict]:
 MASS, VOLUME = {"g": 1.0, "kg": 1000.0}, {"ml": 1.0, "L": 1000.0}
 MAX_WATER_ROWS = 6
 MAX_PACK_ROWS = 10
+MAX_LOT_ROWS = 8
 
 
 def convert(amount: float, unit: str, to: str, density: float | None = None) -> float | None:
@@ -395,6 +408,46 @@ def lot_link(d: dict, lot_key: str = "inv_lot", ref_key: str = "lot_ref") -> dic
     if r:
         out[ref_key] = r
     return out
+
+
+def lot_rows(rows) -> list[dict]:
+    """Where an amount comes from: [{inv_lot | lot_ref, qty}] (qty in the
+    entry's unit; an inventory lot is booked, an external lot number not)."""
+    out = []
+    for r in rows if isinstance(rows, list) else []:
+        if not isinstance(r, dict):
+            continue
+        q = num(r.get("qty"), 0)
+        link = lot_link(r)
+        if q and link:
+            out.append({**link, "qty": q})
+    return out[:MAX_LOT_ROWS]
+
+
+def entry_lots(d: dict, total, key: str = "lots", lot_key: str = "inv_lot", ref_key: str = "lot_ref") -> list[dict]:
+    """The lot rows of an entry (rice lot, koji-kin, extra): its list, else
+    (before schema 9, exchange files of older dashboards) the one lot it
+    named for all of the amount."""
+    if not isinstance(d, dict):
+        return []
+    if isinstance(d.get(key), list):
+        return lot_rows(d[key])
+    link = lot_link(d, lot_key, ref_key)
+    q = num(total, 0)
+    if not link or not q:
+        return []
+    return [{**{"inv_lot" if k == lot_key else "lot_ref": v for k, v in link.items()}, "qty": q}]
+
+
+def from_lots(rows: list[dict]) -> float:
+    """The part of an amount booked from inventory lots (its costs come from the lots)."""
+    return sum(r["qty"] for r in rows or [] if r.get("inv_lot"))
+
+
+def without_lot(total, rows: list[dict]) -> float:
+    """The part of an amount no row names (no lot, no external number)."""
+    rest = (num(total, 0) or 0.0) - sum(r["qty"] for r in rows or [])
+    return rest if rest > max(1e-6, 0.001 * (num(total, 0) or 0)) else 0.0
 
 
 def water_rows(rows) -> list[dict]:
@@ -465,16 +518,21 @@ def bookings(kind: str, data: dict) -> list[dict]:
     nothing; unit None: in the item's unit)."""
     out = []
     d = data or {}
+
+    def rows(entry, total, unit, what, key="lots", lot_key="inv_lot", ref_key="lot_ref"):
+        for r in entry_lots(entry, total, key, lot_key, ref_key):
+            if r.get("inv_lot"):
+                out.append({"lot_id": r["inv_lot"], "amount": r["qty"], "unit": unit, "what": what})
     if kind == "rice":
-        if d.get("inv_lot") and d.get("input_g"):
-            out.append({"lot_id": d["inv_lot"], "amount": d["input_g"], "unit": "g", "what": "rice"})
-        if d.get("kin_lot") and d.get("kin_g"):
-            out.append({"lot_id": d["kin_lot"], "amount": d["kin_g"], "unit": "g", "what": "koji-kin"})
+        rows(d, d.get("input_g"), "g", "rice")
+        rows(d, d.get("kin_g"), "g", "koji-kin", "kin_lots", "kin_lot", "kin_ref")
     if kind == "addition":
         for x in d.get("extras") or []:
-            if x.get("inv_lot") and x.get("amount"):
-                out.append({"lot_id": x["inv_lot"], "amount": x["amount"], "unit": x.get("unit") or "g",
-                            "what": x.get("name") or ""})
+            rows(x, x.get("amount"), x.get("unit") or "g", x.get("name") or "")
+    if kind == "consume":
+        for r in d.get("rows") or []:
+            if r.get("inv_lot") and r.get("qty"):
+                out.append({"lot_id": r["inv_lot"], "amount": r["qty"], "unit": None, "what": "consumable"})
     if kind in ("addition", "dilution"):
         for r in d.get("water_from") or []:
             if r.get("inv_lot") and r.get("ml"):
@@ -490,14 +548,16 @@ def lot_gaps(kind: str, data: dict) -> list[str]:
     """Pro mode with lots required: inputs of an entry without a lot (from
     the inventory or its number). Tap water needs none."""
     d, out = data or {}, []
-    has = lambda x, lot="inv_lot", r="lot_ref": bool(x.get(lot) or x.get(r))
+
+    def gap(entry, total, key="lots", lot_key="inv_lot", ref_key="lot_ref"):
+        return bool(total) and without_lot(total, entry_lots(entry, total, key, lot_key, ref_key)) > 0
     if kind == "rice":
-        if d.get("input_g") and not has(d):
+        if gap(d, d.get("input_g")):
             out.append("the rice")
-        if d.get("kind") == "koji" and d.get("kin_g") and not has(d, "kin_lot", "kin_ref"):
+        if d.get("kind") == "koji" and gap(d, d.get("kin_g"), "kin_lots", "kin_lot", "kin_ref"):
             out.append("the koji-kin")
     if kind == "addition":
-        out += [x.get("name") or "an addition" for x in d.get("extras") or [] if x.get("amount") and not has(x)]
+        out += [x.get("name") or "an addition" for x in d.get("extras") or [] if gap(x, x.get("amount"))]
     if kind == "step" and d.get("step") == "bottling" and d.get("bottles") and not d.get("lot") \
             and not all(b.get("inv_item") for b in d["bottles"]):
         out.append("the bottles (a lot code or a product item)")
@@ -511,8 +571,8 @@ def booked_amounts(events: list[dict]) -> dict:
     out = {"rice_g": 0.0, "water_ml": 0.0, "dilution_ml": 0.0}
     for e in events:
         d = e.get("data") or {}
-        if e.get("kind") == "rice" and d.get("inv_lot"):
-            out["rice_g"] += d.get("input_g") or 0
+        if e.get("kind") == "rice":
+            out["rice_g"] += from_lots(entry_lots(d, d.get("input_g")))
         for r in d.get("water_from") or [] if e.get("kind") in ("addition", "dilution") else []:
             if r.get("inv_lot"):
                 out["dilution_ml" if e["kind"] == "dilution" else "water_ml"] += r.get("ml") or 0
@@ -598,16 +658,20 @@ def price_index(items: list[dict], at: float | None) -> dict:
             out.setdefault(key, x)
             if it.get("uid"):
                 out["#" + it["uid"]] = x                   # linked by a plan (uid)
+            out[f"@{it['id']}"] = x                        # the item of a lot the batch booked
     return out
 
 
-def lookup(index: dict | None, name: str, unit: str, uid: str | None = None) -> dict | None:
+def lookup(index: dict | None, name: str, unit: str, uid: str | None = None,
+           item_id: int | None = None) -> dict | None:
     """The inventory price of an addition (name, unit g | ml | ...): the item
-    the plan links (uid), else the item of that name, if kept in a matching
-    unit (g / kg for g, ml / L for ml), or with a density to convert g and
-    ml: then "convert" names the unit (g | ml) the amount is to be taken in."""
+    the plan links (uid), else the item of a lot the batch booked for it
+    (item_id), else the item of that name, if kept in a matching unit (g / kg
+    for g, ml / L for ml), or with a density to convert g and ml: then
+    "convert" names the unit (g | ml) the amount is to be taken in."""
     index = index or {}
     hit = index.get("#" + uid) if uid else None
+    hit = hit or (index.get(f"@{item_id}") if item_id else None)
     hit = hit or index.get((name or "").strip().lower())
     if not hit:
         return None

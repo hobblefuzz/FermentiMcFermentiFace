@@ -1,10 +1,10 @@
 """Inventory API on the brewing blueprint (logic: sake/inventory.py).
 
-Tables in brewing.db (schema 7): partners, inv_items, inv_lots, inv_moves.
+Tables in brewing.db (schema 9): partners, inv_items, inv_lots, inv_moves.
 Every change is in the audit log; deleting hides a record.
 
   GET  /api/inventory                  categories, items with lots and stock, warnings,
-                                       shopping list, partners, water sources and salts
+                                       shopping list, partners, water salts, currency
   GET/PUT /api/inventory/settings      extra fields per category, own categories, warn_days
   POST /api/inventory/items            new item
   GET/PUT/DELETE /api/inventory/items/<id>   an item with its lots and movements
@@ -15,14 +15,15 @@ Every change is in the audit log; deleting hides a record.
   POST /api/inventory/lots/<id>/moves  {kind: correct, qty: ±} · {kind: discard, qty}
                                        · {kind: count, counted}: the difference as a correction
   DELETE /api/inventory/moves/<id>     a correction or discard
-  GET  /api/inventory/prices           the price list with the unit its additions are
-                                       planned in and the item of the same name
+  POST /api/inventory/currency         the currency of all prices: convert, clear or keep
   GET  /api/batches/<id>/stock         what the batch's plan takes against the stock
                                        (items by the plan's links, else by name / water source)
   GET/POST /api/partners · GET/PUT/DELETE /api/partners/<id>
 
-price_index(c, at): item prices by name for the costs of a batch and the
-salts of the water calculator (sake/inventory.py price_index).
+price_index(c, at): item prices by name for the costs of a batch (what is
+not booked from lots yet) and the salts of the water calculator
+(sake/inventory.py price_index); waters() and salt_items() for the water
+calculator.
 
 Bookings of a batch (brewing.py calls these when events are saved or
 deleted): sync_event books what an event takes from inventory lots as "use"
@@ -105,14 +106,21 @@ def planned_need(c, items) -> dict:
 
 
 def price_index(c, at) -> dict:
-    """name (lower case) -> price of the item for a batch started at `at`."""
+    """name (lower case) -> price of the item for a batch started at `at`; a
+    chemicals item linked to a salt of the water calculator also answers to
+    the salt's addition name (e.g. "Epsom salt MgSO4·7H2O")."""
     items = [_row(r, ITEM_COLS) for r in c.execute(f"SELECT * FROM inv_items WHERE {LIVE} ORDER BY id")]
     by_item = {}
     for r in c.execute(f"SELECT * FROM inv_lots WHERE {LIVE} ORDER BY received, id"):
         by_item.setdefault(r["item_id"], []).append(_row(r, LOT_COLS))
     for it in items:
         it["lots"] = by_item.get(it["id"], [])
-    return I.price_index(items, at)
+    index = I.price_index(items, at)
+    for it in items:
+        k = (it.get("data") or {}).get("water_salt")
+        if k in W.SALTS and f"@{it['id']}" in index:
+            index.setdefault(W.SALTS[k].addition.lower(), index[f"@{it['id']}"])
+    return index
 
 
 class BookingError(Exception):
@@ -183,7 +191,7 @@ def _unit_cost(c, bid) -> float | None:
     row = BR._get_batch(c, bid)
     batch = BR._batch(row)
     try:
-        p = BR.B.production(batch, BR._events(c, bid), BR._prices(c), inv=BR._inv(c, batch))
+        p = BR.B.production(batch, BR._events(c, bid), BR._currency(c), inv=BR._inv(c, batch))
     except Exception:                                    # a cost is a nicety: the bottling is still booked
         return None
     return p["costs"].get("per_l_bottled")
@@ -346,9 +354,9 @@ CURRENCIES = ("€", "$", "£", "CHF", "¥")
 @bp.route("/api/inventory/currency", methods=["POST"])
 def inv_currency():
     """{currency, mode: convert | clear | keep, factor (convert: new per old)}:
-    the currency of all prices: the inventory (default and lot prices), the
-    price list, the price lists of the batches and the waters of the plans;
-    converted (times factor), cleared (no price) or kept as they are."""
+    the currency of all prices: the inventory (default and lot prices) and
+    the waters of the plans; converted (times factor), cleared (no price) or
+    kept as they are."""
     b = BR._body()
     cur = str(b.get("currency") or "").strip()[:5]
     mode = b.get("mode")
@@ -362,20 +370,14 @@ def inv_currency():
     conv = {"convert": lambda v: None if v is None else round(v * f, 6), "clear": lambda v: None,
             "keep": lambda v: v}[mode]
     factor = {"convert": f, "clear": None, "keep": 1.0}[mode]
-    n = {"items": 0, "lots": 0, "batches": 0, "plans": 0}
+    n = {"items": 0, "lots": 0, "plans": 0}
     with BR._conn() as c:
         if mode != "keep":
             for t, k in (("inv_items", "items"), ("inv_lots", "lots")):
                 for r in c.execute(f"SELECT id, price FROM {t} WHERE price IS NOT NULL AND {LIVE}").fetchall():
                     BR._update(c, t, r["id"], price=conv(r["price"]))
                     n[k] += 1
-        BR._meta_set(c, "prices", json.dumps(BR.C.rescale(BR._prices(c), factor, cur)))
-        for r in c.execute(f"SELECT id, settings FROM batches WHERE {LIVE}").fetchall():
-            st = json.loads(r["settings"] or "{}")
-            if isinstance(st, dict) and isinstance(st.get("prices"), dict):
-                BR._update(c, "batches", r["id"], settings=json.dumps({**st, "prices": BR.C.rescale(st["prices"],
-                                                                                                    factor, cur)}))
-                n["batches"] += 1
+        BR._meta_set(c, "currency", cur)
         if mode != "keep":
             for t in ("templates", "batches"):
                 for r in c.execute(f"SELECT id, plan FROM {t} WHERE {LIVE}").fetchall():
@@ -395,34 +397,14 @@ def inv_currency():
 def inventory():
     with BR._conn() as c:
         items, _, cfg = _load(c)
-        partners, prices = _partners(c), BR._prices(c)
+        partners, currency = _partners(c), BR._currency(c)
         planned = planned_need(c, items) if cfg["plan_need"] else {}
     return jsonify(BR.B._finite({
         "categories": I.categories(cfg), "units": I.UNITS, "warn_days": cfg["warn_days"],
-        "currency": prices["currency"], "items": items, "warnings": I.warnings(items),
+        "currency": currency, "items": items, "warnings": I.warnings(items),
         "shopping": I.shopping(items, planned), "plan_need": cfg["plan_need"], "partners": partners,
         "roles": I.ROLES, "contact_fields": I.CONTACT,
         "water_salts": [{"key": k, "name": s.addition, "formula": s.formula} for k, s in W.SALTS.items()]}))
-
-
-@bp.route("/api/inventory/prices")
-def inv_prices():
-    """The price list for the Prices page: per addition the unit it is planned
-    in (templates and batches; g if unknown) and the item of the same name."""
-    with BR._conn() as c:
-        prices = BR._prices(c)
-        units = {"Dry yeast": "g"}
-        for t in ("templates", "batches"):
-            for r in c.execute(f"SELECT plan FROM {t} WHERE {LIVE}"):
-                for a in (json.loads(r["plan"] or "{}").get("additions") or []):
-                    if isinstance(a, dict) and a.get("name") and a.get("unit"):
-                        units.setdefault(str(a["name"]), str(a["unit"]))
-        index = price_index(c, None)
-    items = {}
-    for x in prices["items"]:
-        hit = index.get(x["name"].strip().lower())
-        items[x["name"]] = {"id": hit["id"], "name": hit["name"], "unit": hit["unit"]} if hit else None
-    return jsonify(BR.B._finite({"prices": prices, "units": units, "items": items}))
 
 
 @bp.route("/api/batches/<int:bid>/stock")

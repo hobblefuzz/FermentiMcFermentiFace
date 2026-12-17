@@ -19,6 +19,12 @@ web server.
          kind "analysis": an analysis of the finished sake, not part of the
                   moromi course (sake/finishing.py)
          kind "tasting": taste profile, aromas, off-flavours, rating (sake/tasting.py)
+         kind "consume": consumables used for the batch (disinfectant, filter
+               paper …) {rows: [{inv_lot | lot_ref, qty}]} in the items' units
+
+Where an amount came from: lot rows [{inv_lot | lot_ref, qty}] (sake/inventory.py
+lot_rows): a rice lot's dry input (lots) and koji-kin (kin_lots), each extra
+of an addition (lots); several rows when one lot did not hold enough.
 
 Moromi day 1 is the logged addition of the Tomezoe stage, else its planned
 day. Once additions are logged, dissolution uses the water and dry rice
@@ -51,8 +57,8 @@ from . import rice as RICE
 from .analysis import DAY
 
 EVENT_KINDS = ("measurement", "note", "rice", "addition", "task", "press", "dilution", "step", "analysis",
-               "tasting")
-EVENT_KINDS_BEFORE_START = ("rice", "task")   # koji is made before day 0
+               "tasting", "consume")
+EVENT_KINDS_BEFORE_START = ("rice", "task", "consume")   # koji is made before day 0
 
 RICE_KINDS = ("kakemai", "koji")
 RICE_STAGES = {"kakemai": ("soaked", "steamed"), "koji": RICE.STAGES}
@@ -69,8 +75,9 @@ MEASUREMENT_FIELDS = ("brix", "flask_empty_g", "flask_water_g", "flask_sample_g"
 # stored all of them).
 WARN_DEFAULTS = P.WARN_DEFAULTS
 # moves: schedule anchors (stage name / "press") moved by hand -> unix time
-# prices: the batch's own price list (sake/costs.py); None = the current list
-BATCH_SETTINGS = {"tracker": "", "brix_offset": 0.0, "abv_offset": 0.0, "moves": {}, "prices": None}
+# (until schema 9 a batch kept its own price list here, "prices": dropped, the
+# costs come from the inventory)
+BATCH_SETTINGS = {"tracker": "", "brix_offset": 0.0, "abv_offset": 0.0, "moves": {}}
 
 MAX_OFFSET = 5.0
 
@@ -130,14 +137,20 @@ def clean_data(kind: str, data) -> dict:
                 out[t] = max(0.0, num(data[t]))
         if k == "koji" and K.link(data.get("run")):         # its stretch of the fermenter log
             out["run"] = K.link(data["run"])
-        out.update(INV.lot_link(data))                         # the rice from an inventory lot
+        rows = INV.entry_lots(data, out["input_g"])           # the rice from inventory lots
+        if rows:
+            out["lots"] = rows
         if k == "koji":                                       # the koji-kin used
-            out.update(INV.lot_link(data, "kin_lot", "kin_ref"))
             if num(data.get("kin_g")) is not None:
                 out["kin_g"] = max(0.0, num(data["kin_g"]))
+            rows = INV.entry_lots(data, out.get("kin_g"), "kin_lots", "kin_lot", "kin_ref")
+            if rows:
+                out["kin_lots"] = rows
         return out
     if kind == "task":
         return {"task": _text(data.get("task"), 20)}
+    if kind == "consume":
+        return {"rows": INV.lot_rows(data.get("rows"))}
     if kind == "step":
         return FN.clean_step(data)
     if kind == "analysis":
@@ -166,8 +179,9 @@ def clean_data(kind: str, data) -> dict:
         extras = []
         for x in data.get("extras") or []:
             if isinstance(x, dict) and _text(x.get("name")) and num(x.get("amount")) is not None:
+                rows = INV.entry_lots(x, num(x.get("amount")))          # the lots it came from
                 extras.append({"name": _text(x.get("name")), "amount": num(x.get("amount")),
-                               "unit": _text(x.get("unit"), 10) or "g", **INV.lot_link(x),
+                               "unit": _text(x.get("unit"), 10) or "g", **({"lots": rows} if rows else {}),
                                **({"item": P.link(x.get("item"))} if P.link(x.get("item")) else {})})
         out["extras"] = extras
         if INV.water_rows(data.get("water_from")):            # water from inventory lots (not tap water)
@@ -189,6 +203,8 @@ def check_event(kind: str, data: dict, note: str) -> str | None:
             return "enter the dry input weight"
     if kind == "task" and not data.get("task"):
         return "which task?"
+    if kind == "consume" and not data.get("rows"):
+        return "choose a lot and the amount used"
     if kind == "press" and not data.get("volume_l"):
         return "enter the volume pressed"
     if kind == "dilution" and not data.get("water_ml"):
@@ -228,8 +244,6 @@ def clean_settings(new, base=None) -> dict:
         mv = new.get("moves") if isinstance(new.get("moves"), dict) else {}
         out["moves"] = {str(k)[:60]: num(v) for k, v in mv.items() if num(v) is not None}
     out["moves"] = dict(out.get("moves") or {})
-    if "prices" in new:                      # None / {} = follow the current price list
-        out["prices"] = C.clean(new["prices"]) if new.get("prices") else None
     return out
 
 
@@ -259,8 +273,9 @@ def lot(ev: dict, targets: dict | None = None) -> dict:
         "latest_stage": latest, "latest_g": latest_g,
         # dry rice per gram of the lot as last weighed (rice.dry_equivalent)
         "dry_per_g": RICE.dry_equivalent(1.0, inp, nets) if inp else 1.0,
-        # from the inventory: the rice lot, the koji-kin (lot or an external lot number)
-        **{k: d[k] for k in ("inv_lot", "lot_ref", "kin_lot", "kin_ref", "kin_g") if k in d},
+        # from the inventory: the lots of the rice and of the koji-kin (or external lot numbers)
+        "lots": INV.entry_lots(d, inp), "kin_g": d.get("kin_g"),
+        "kin_lots": INV.entry_lots(d, d.get("kin_g"), "kin_lots", "kin_lot", "kin_ref"),
     }
 
 
@@ -390,45 +405,53 @@ def totals(batch: dict, adds: list[dict], lots_: list[dict]) -> dict:
             "extras": extras, "source": "logged + plan" if logged and planned else "logged" if logged else "plan"}
 
 
-def linked_rice(batch: dict, lots_: list[dict], t: dict) -> list[dict]:
-    """Rice not booked from a lot of a kind the plan links to an inventory
-    item: [{kind, amount (g), item (uid)}], priced at that item."""
+def _took(rows_: list[list[dict]], lot_item: dict | None) -> int | None:
+    """The item of the last inventory lot among lot rows (lot id -> item id)."""
+    for r in reversed([r for rows in rows_ for r in rows if r.get("inv_lot")]):
+        if (lot_item or {}).get(r["inv_lot"]):
+            return lot_item[r["inv_lot"]]
+    return None
+
+
+def linked_rice(batch: dict, lots_: list[dict], t: dict, lot_item: dict | None = None) -> list[dict]:
+    """Rice not booked from a lot, of a kind the plan links to an inventory
+    item, else of a kind the batch booked lots of: [{kind, amount (g), item
+    (uid) | item_id}], priced at that item."""
     out = []
     for kind in ("koji", "kakemai"):
         uid = batch["plan"]["links"]["koji_rice" if kind == "koji" else "kakemai"]
         got = [x for x in lots_ if x["kind"] == kind and x["input_g"]]
-        g = sum(x["input_g"] for x in got if not x.get("inv_lot")) if got else t[kind + "_g"]
-        if uid and g > 0:
-            out.append({"kind": kind, "amount": g, "item": uid})
+        g = sum(x["input_g"] - INV.from_lots(x["lots"]) for x in got) if got else t[kind + "_g"]
+        took = None if uid else (_took([x["lots"] for x in lots_ if x["kind"] == kind], lot_item)
+                                 or _took([x["lots"] for x in lots_], lot_item))
+        if (uid or took) and g > 0:
+            out.append({"kind": kind, "amount": g, **({"item": uid} if uid else {"item_id": took})})
     return out
 
 
-def koji_kin(batch: dict, lots_: list[dict]) -> dict | None:
+def koji_kin(batch: dict, lots_: list[dict], lot_item: dict | None = None) -> dict | None:
     """The koji-kin of a batch for the costs, not booked from a lot: as logged
     with the koji lots, else as planned (g per kg koji rice)."""
     logged = [x for x in lots_ if x["kind"] == "koji" and x.get("kin_g")]
     if logged:
-        g = sum(x["kin_g"] for x in logged if not x.get("kin_lot"))
+        g = sum(x["kin_g"] - INV.from_lots(x["kin_lots"]) for x in logged)
     else:
         g = batch["amounts"].get("koji_kin_g") or 0.0
-    if not g:
+    if g <= 1e-9:
         return None
     item = batch["plan"]["links"]["koji_kin"]
-    return {"name": "Koji-kin", "amount": g, "unit": "g", **({"item": item} if item else {})}
+    took = None if item else _took([x["kin_lots"] for x in lots_ if x["kind"] == "koji"], lot_item)
+    return {"name": "Koji-kin", "amount": g, "unit": "g", **({"item": item} if item else {}),
+            **({"item_id": took} if took else {})}
 
 
-def batch_prices(batch: dict, prices=None) -> dict:
-    """The batch's own price list, else the current one (prices)."""
-    own = clean_settings(batch.get("settings"))["prices"]
-    return own if own else C.clean(prices)
-
-
-def production(batch: dict, events: list[dict], prices=None, lots_=None, adds=None,
+def production(batch: dict, events: list[dict], currency: str = "€", lots_=None, adds=None,
                abv=None, abv_source=None, abv_last=None, inv=None) -> dict:
     """Yield (expected / pressed, dilution) and costs of a batch.
 
     abv: genshu ABV expected at pressing (forecast); abv_last: last measured.
-    inv: inventory prices by name (sake/inventory.py price_index).
+    inv: {items: inventory prices by name (sake/inventory.py price_index),
+    used: what the batch booked from lots (inventory_api.used)}.
     """
     if lots_ is None:
         lots_ = lots(batch, events)
@@ -446,20 +469,36 @@ def production(batch: dict, events: list[dict], prices=None, lots_=None, adds=No
         basis = "pressed"
     else:
         vol, dil, basis = y["expected"]["volume_l"], y["expected"]["water_l"] or 0.0, "expected"
-    prices_ = batch_prices(batch, prices)
     blend = (batch["plan"].get("water") or {}).get("price_l")
     bk = INV.booked_amounts(events)                       # from inventory lots: costed at the lot prices
-    extras = [x for x in t["extras"] if not x.get("inv_lot")]
-    kin = koji_kin(batch, lots_)
+    lot_item = {u["lot_id"]: u["item_id"] for u in (inv or {}).get("used") or []}
+    extras = []                                           # the parts not booked from lots
+    for x in t["extras"]:
+        rows = INV.entry_lots(x, x["amount"])
+        rest = (x["amount"] or 0) - INV.from_lots(rows)
+        if rest > 1e-9:
+            took = _took([rows], lot_item)
+            extras.append({**x, "amount": rest, **({"item_id": took} if took else {})})
+    kin = koji_kin(batch, lots_, lot_item)
     if kin:
         extras.append(kin)
     if inv is not None:
-        inv = {**inv, "rice": linked_rice(batch, lots_, t)}
-    costs = C.summary(prices_, max(0.0, t["rice_bought_g"] - bk["rice_g"]), max(0.0, t["water_ml"] - bk["water_ml"]),
-                      extras, max(0.0, dil - bk["dilution_ml"] / 1000), vol, vol + dil, blend, inv)
+        inv = {**inv, "rice": linked_rice(batch, lots_, t, lot_item)}
+    costs = C.summary(max(0.0, t["rice_bought_g"] - bk["rice_g"]), max(0.0, t["water_ml"] - bk["water_ml"]),
+                      extras, max(0.0, dil - bk["dilution_ml"] / 1000), vol, vol + dil, blend, inv, currency)
+    booked = {(u["event_id"], u["lot_id"]): u for u in (inv or {}).get("used") or []}
+
+    def label(e, r):                   # the item and lot a consumable row booked
+        u = booked.get((e.get("id"), r.get("inv_lot")))
+        return {**r, **({"name": u["name"], "code": u["code"], "unit": u["unit"], "item_id": u["item_id"],
+                         "cost": None if u["price"] is None else r["qty"] * u["price"] / C._per(u["unit"])}
+                        if u else {})}
     costs.update(volume_basis=basis, genshu_l=vol, final_l=vol + dil, dilution_l=dil,
-                 rice_lots=t["rice_lots"], amounts_source=t["source"], prices=prices_,
-                 prices_own=bool(clean_settings(batch.get("settings"))["prices"]))
+                 rice_lots=t["rice_lots"], amounts_source=t["source"],
+                 consumables=[{"id": e.get("id"), "ts": e["ts"], "note": e.get("note") or "",
+                               "rows": [label(e, r) for r in (e.get("data") or {}).get("rows") or []]}
+                              for e in sorted((e for e in events if e.get("kind") == "consume"),
+                                              key=lambda e: (e["ts"], e.get("id") or 0))])
     return {"yield": y, "costs": costs}
 
 
@@ -708,15 +747,15 @@ def end_forecast(batch: dict, events: list[dict]) -> float | None:
     return end["day"].value if end["day"] else None
 
 
-def analyze(batch: dict, events: list[dict], temps=None, now: float | None = None, prices=None,
+def analyze(batch: dict, events: list[dict], temps=None, now: float | None = None, currency: str = "€",
             reference: dict | None = None, inv=None) -> dict:
     """Everything the batch view shows: rows, forecast, temperatures, warnings,
     yield and costs.
 
     temps: moromi temperature as [(ts, °C)] from the linked tracker; without
-    it, temperatures entered with the measurements are used. prices: the
-    current price list (for a batch without its own); inv: inventory prices
-    by name (price_index). reference: the
+    it, temperatures entered with the measurements are used. currency: of
+    the inventory prices; inv: inventory prices by name (price_index) and
+    what the batch booked from lots (production). reference: the
     reference course of the plan (sake/reference.py, with its id).
     """
     plan = batch["plan"]
@@ -789,7 +828,7 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
         "additions": adds,
         "plan_vs_actual": plan_vs_actual(batch, adds),
         "minerals": minerals(batch, adds),
-        **production(batch, events, prices, lots_, adds, inv=inv,
+        **production(batch, events, currency, lots_, adds, inv=inv,
                      abv=end["abv"].value if end["abv"] else None,
                      abv_source="forecast",
                      abv_last=next((r.abv for r in reversed(rows) if not r.excluded and r.abv is not None), None)),

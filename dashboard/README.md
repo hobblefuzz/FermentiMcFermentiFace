@@ -65,8 +65,8 @@ the setpoints.
 - `data/integrations.json` — MQTT and InfluxDB settings with their passwords / tokens;
   not part of backups
 - `data/brewing.db` — recipe templates, sake batches, their rice lots, additions,
-  measurements and notes, reference courses, instrument settings, price list,
-  water sources and water target profiles
+  measurements and notes, reference courses, instrument settings, the inventory
+  (items, lots, movements, partners) and water target profiles
   - every record has a UUID, `created_by` / `updated_by` (empty until there are user profiles)
     and a deletion mark: deleting hides a record, it stays stored
   - `audit` table: append-only log of every insert, change and deletion with the old and new row
@@ -107,23 +107,39 @@ at `/mnt/fermbackup`, and tests it if the stick is plugged in.
 
 Page 💧 Water (`sake/water.py`, solver `sake/lp.py`):
 
-- water sources: analysis in mg/L (Ca, Mg, Na, K, Cl, SO4, HCO3, NO3, Fe, Mn, Si, pH),
-  price per L, bottle size or tap water; an empty value means unknown, not 0
+- waters: inventory items of the category Water: analysis in mg/L (Ca, Mg, Na, K, Cl, SO4,
+  HCO3, NO3, Fe, Mn, Si, pH), tap or bottled (bottle size), price per L from the item;
+  an empty value means unknown, not 0
 - target profiles: per value a lower and an upper side, each *must*, *should* (with an
-  optional tolerance in %) or *ignore*, plus a weight; built-in profile Okuda 2022
+  optional tolerance in %) or *ignore*; built-in profile Okuda 2022
   (read-only, can be duplicated); total hardness from Ca and Mg
 - salts: Epsom salt, gypsum, potassium sulfate, calcium chloride, magnesium chloride,
-  table salt, potassium chloride, baking soda; ticked = on hand; prices from the price list
+  table salt, potassium chloride, baking soda; selected at the top; price and stock from the
+  chemicals item linked to the salt (*+ to the inventory* creates one)
 - calculator: shares of the selected waters and salt doses for a volume, as two suggestions
-  - *Best values*: all must limits, then the smallest should misses (% of the limit × weight),
-    then the lowest price
-  - *Cheapest*: all must limits, then the lowest price
+  - *Best values*: all must limits, then as little water with unknown limited values as
+    possible, then the smallest should misses (% of the limit) ranked by the priority order
+    (↑ ↓ in the result; balanced 1.5×, strong 3× per rank, or strict), then the lowest price;
+    shares below 2 % left out where the result allows
+  - *Cheapest*: all must limits and the known values, then the lowest price
   - rounded to 10 ml and 0.01 g, evaluated after rounding: ✓ / ~ (tolerance) / ✕ / ? (unknown)
   - per value a note when it cannot be reached with the selected waters and salts
   - *Adjust by hand*: own amounts, evaluated live
 - *Apply* writes the blend into a template or planned batch: `plan.water` (sources, shares,
   price per L, profile) and the salts as additions per L of total water;
-  the costs then use the blend's price for the brewing water
+  the costs estimate the brewing water at the blend's price until water lots are booked
+
+## Costs
+
+- from the inventory only: what a batch booked from lots (rice, koji-kin, additions, water,
+  packaging, consumables) at the lot prices; an amount can come from several lots (lot rows,
+  the first-expired lot first, the next one for what a lot does not hold)
+- not booked yet (a planned batch, the rest without a lot): ≈ estimated at the price of the
+  inventory item the plan links, else of the item the batch booked lots of, else of the item
+  of the same name (its last lot received up to the start, else its default price); water at
+  the price of the planned blend; without either: no price
+- consumables (category Consumables: disinfectant, filter paper …) booked in the Costs tab
+- one currency for all prices (📦 Inventory → Prices & currency: convert, clear or keep)
 
 ## Water additions in the moromi
 
@@ -269,7 +285,6 @@ Grafana or Prometheus installations yet** — only against stand-ins in
 | GET | `/api/schedule.ics` | open tasks of all running batches as one calendar |
 | POST | `/api/sake/rice` | draft rice lot → net weights and gains |
 | GET/PUT | `/api/brewing/instruments` | calibration defaults, pycnometer flasks, tares for weighing rice |
-| GET/PUT | `/api/brewing/prices` | price list, copied into each new batch |
 | GET | `/api/brewing/status` | schema version of `brewing.db`, read-only state |
 | GET | `/api/brewing/audit` | change log, newest first: `?table=&id=` one record, `?batch=` a batch with its events, `?limit=` |
 | GET | `/api/backup` | backup state: last download / USB copy, USB stick status, reminder due, restore result |

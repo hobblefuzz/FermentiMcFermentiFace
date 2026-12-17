@@ -98,7 +98,7 @@ class Salt:
 
     @property
     def addition(self) -> str:
-        """Its name in a plan's additions and in the price list."""
+        """Its name in a plan's additions (and the costs: an item linked to the salt answers to it)."""
         return f"{self.name} {self.formula}"
 
 

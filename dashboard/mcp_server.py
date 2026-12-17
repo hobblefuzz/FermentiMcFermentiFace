@@ -281,9 +281,10 @@ def t_batch_costs(a):
     return clean({"batch": b["name"], "currency": c.get("currency"), "total": r(c.get("total")),
                   "per_l_genshu": r(c.get("per_l_genshu")), "per_l_bottled": r(c.get("per_l_bottled")),
                   "basis": c.get("volume_basis"), "genshu_l": r(c.get("genshu_l")),
-                  "without_price": c.get("missing"),
+                  "without_price": c.get("missing"), "estimated": r(c.get("estimated")),
                   "lines": [clean({"item": x["name"], "amount": r(x.get("amount"), 1), "unit": x.get("unit"),
-                                   "cost": r(x.get("cost")), "price_from": x.get("source")})
+                                   "cost": r(x.get("cost")), "price_from": x.get("source"),
+                                   "estimate": x.get("estimate") or None})
                             for x in c.get("lines", [])]})
 
 
@@ -460,7 +461,9 @@ TOOLS = [
     tool("batch_plan", "Batch plan",
          "The recipe of a batch: stages with day, kakemai, koji and water, additions, yeast, targets, brewing "
          "water blend; for a started batch also what was logged per stage vs. the plan.", BATCH, fn=t_batch_plan),
-    tool("batch_costs", "Batch costs", "Cost lines, total and price per litre of a batch.", BATCH, fn=t_batch_costs),
+    tool("batch_costs", "Batch costs", "Cost lines, total and price per litre of a batch, from the inventory: "
+         "price_from lot = booked from a lot; item / blend = estimated (not booked yet) at the inventory item's price or "
+         "the planned water blend; none = no price.", BATCH, fn=t_batch_costs),
     tool("fermenter_status", "Fermenter status",
          "The koji fermenter now: core and chamber temperature, humidity, heater and fans, running profile, setpoints.",
          fn=t_fermenter_status),

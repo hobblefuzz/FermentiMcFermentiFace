@@ -14,7 +14,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from sake import batch as B, costs as C, plan as P, pressing as PR, water as W  # noqa: E402
+from sake import batch as B, costs as C, inventory as I, plan as P, pressing as PR, water as W  # noqa: E402
 from test_sake import B261107, DAY, EXPECTED, START, ts  # noqa: E402
 
 try:
@@ -136,8 +136,8 @@ class BatchAnalysis(unittest.TestCase):
         d = B.clean_data("measurement", {"brix": "14,9", "sg": "1.04", "temp_c": "", "x": 1,
                                          "flask": " Pyk 1 ", "acidity": float("nan")})
         self.assertEqual(d, {"sg": 1.04, "flask": "Pyk 1"})
-        self.assertEqual(B.clean_settings({"brix_offset": 99}, {"tracker": "moromi"}),
-                         {"tracker": "moromi", "brix_offset": 5.0, "abv_offset": 0.0, "moves": {}, "prices": None})
+        self.assertEqual(B.clean_settings({"brix_offset": 99, "prices": {"rice_kg": 1}}, {"tracker": "moromi", "prices": {}}),
+                         {"tracker": "moromi", "brix_offset": 5.0, "abv_offset": 0.0, "moves": {}})   # no own price list
         s = B.clean_settings({"fast_above": "0.9", "molality_warn": "", "stall_below": -1})
         self.assertEqual((s["fast_above"], s["stall_below"]), (0.9, 0.0))
         self.assertNotIn("molality_warn", s)                       # not given: the plan's limit applies
@@ -340,8 +340,7 @@ class Api(unittest.TestCase):
         self.assertEqual(len(self.c.get(f"/api/batches/{bid}/events").get_json()), 6)
 
         b = self.c.put(f"/api/batches/{bid}", json={"settings": {"tracker": "", "abv_offset": 0.4}}).get_json()
-        self.assertEqual(b["settings"], {"tracker": "", "brix_offset": 0.0, "abv_offset": 0.4, "moves": {},
-                                        "prices": C.DEFAULT_PRICES})
+        self.assertEqual(b["settings"], {"tracker": "", "brix_offset": 0.0, "abv_offset": 0.4, "moves": {}})
         a = self.c.get(f"/api/batches/{bid}/analysis").get_json()
         self.assertIsNone(a["temp_source"])
         self.assertAlmostEqual(a["rows"][-1]["abv"], EXPECTED[5][4] + 0.4, places=9)
@@ -459,7 +458,7 @@ class SchemaAndAudit(unittest.TestCase):
         log = [dict(r) for r in c.execute("SELECT tbl, uid, action, old, new FROM audit WHERE uid='schema'")]
         self.assertEqual([(x["action"], json.loads(x["old"])["value"], json.loads(x["new"])["value"]) for x in log],
                          [("update", 3, 4), ("update", 4, 5), ("update", 5, 6), ("update", 6, 7),
-                          ("update", 7, 8)])
+                          ("update", 7, 8), ("update", 8, 9)])
         self.assertEqual(c.execute("SELECT COUNT(*) FROM audit WHERE tbl IN "
                                    "('templates', 'batches', 'batch_events', 'reference_curves')").fetchone()[0], 0)
         c.close()
@@ -467,7 +466,10 @@ class SchemaAndAudit(unittest.TestCase):
         t = self.c.post("/api/templates", json={"name": "D"}).get_json()
         self.assertEqual(t["id"], 4)
         self.assertEqual(len(t["uid"]), 36)
-        self.assertEqual(self.c.get("/api/brewing/prices").get_json()["rice_kg"], 5)
+        inv = self.c.get("/api/inventory").get_json()                   # the saved price list: an item
+        self.assertEqual([(x["name"], x["unit"], x["price"]) for x in inv["items"] if x["category"] == "rice"],
+                         [("Rice", "kg", 5)])
+        self.assertEqual(inv["currency"], "€")
         e = self.c.get("/api/batches/1/events").get_json()
         self.assertEqual(len({x["uid"] for x in e}), 2)
         n = len(os.listdir(self.tmp.name))
@@ -540,7 +542,7 @@ class SchemaAndAudit(unittest.TestCase):
         r = self.c.post("/api/batches", json={"name": "x"})
         self.assertEqual(r.status_code, 409)
         self.assertIn("read-only", r.get_json()["error"])
-        self.assertEqual(self.c.put("/api/brewing/prices", json={}).status_code, 409)
+        self.assertEqual(self.c.post("/api/inventory/currency", json={"currency": "$", "mode": "keep"}).status_code, 409)
         self.assertEqual(self.c.post("/api/sake/calc", json={}).status_code, 200)      # computing works
         self.assertEqual(sorted(os.listdir(self.tmp.name)), before)                    # no backup, no change
         self.brewing.READONLY = None
@@ -568,7 +570,7 @@ class WaterApi(unittest.TestCase):
         self.assertEqual(w["profiles"][0]["key"], "okuda2022")
         self.assertTrue(w["profiles"][0]["builtin"])
         self.assertEqual([x["key"] for x in w["salts"] if x["available"]], ["epsom"])
-        self.assertEqual({x["key"]: x["price_kg"] for x in w["salts"]}["epsom"], 55.0)   # from the price list
+        self.assertIsNone({x["key"]: x["price_kg"] for x in w["salts"]}["epsom"])     # no item: no price
         self.assertEqual(w["settings"]["order"][:2], ["hardness", "SO4"])
         self.assertEqual(w["settings"]["strength"], "balanced")
         dist = w["sources"][0]["id"]
@@ -655,6 +657,42 @@ class WaterApi(unittest.TestCase):
                                                   "Ca": 20.0, "Mg": 4.0})
         tap = rows["Tap"]                                                       # the linked item takes the analysis
         self.assertEqual((json.loads(tap["data"]), tap["price"]), ({"kind": "tap", "Ca": 60.0}, 0.005))
+
+    def test_migration_9_lot_rows_and_the_price_list(self):
+        """Schema 9: single lots become lot rows; a saved price list becomes inventory items."""
+        import brewing
+        plan = {"additions": [{"name": "Lactic acid 80 %", "unit": "ml", "amount": 3}]}
+        with brewing._conn() as c:
+            bid = brewing._insert(c, "batches", name="b", plan=json.dumps(plan), settings="{}")
+            ev = lambda kind, d: brewing._insert(c, "batch_events", batch_id=bid, ts=1, kind=kind, data=json.dumps(d))
+            r1 = ev("rice", {"kind": "koji", "input_g": 2000, "inv_lot": 7, "kin_g": 2, "kin_ref": "TK-1"})
+            r2 = ev("rice", {"kind": "kakemai", "input_g": 3000, "lot_ref": "bag"})
+            r3 = ev("rice", {"kind": "kakemai", "input_g": 1000})
+            a1 = ev("addition", {"stage": "Moto", "extras": [{"name": "Lactic acid 80 %", "amount": 3, "unit": "ml",
+                                                              "inv_lot": 9, "lot_ref": ""}, {"name": "Yeast", "amount": 1}]})
+            brewing._insert(c, "inv_items", category="chem", name="lactic acid 80 %", unit="ml", data="{}")
+            c.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('prices', ?)", (json.dumps({
+                "currency": "CHF", "rice_kg": 5, "water_l": 0.3,
+                "items": [{"name": "Lactic acid 80 %", "price": 40}, {"name": "Dry yeast", "price": "200"},
+                          {"name": "Yeast nutrient", "price": 90}, {"name": "Citric acid", "price": None}],
+                "fixed": [{"name": "Filter paper", "cost": 0.4}]}),))
+            brewing._m9(c)
+            data = {r["id"]: json.loads(r["data"]) for r in c.execute("SELECT id, data FROM batch_events")}
+            items = {r["name"]: (r["category"], r["unit"], r["price"], r["created_by"])
+                     for r in c.execute("SELECT * FROM inv_items WHERE deleted IS NULL AND category != 'water'")}
+            cur = c.execute("SELECT value FROM meta WHERE key='currency'").fetchone()[0]
+        self.assertEqual(data[r1], {"kind": "koji", "input_g": 2000, "kin_g": 2, "lots": [{"inv_lot": 7, "qty": 2000.0}],
+                                    "kin_lots": [{"lot_ref": "TK-1", "qty": 2.0}]})
+        self.assertEqual(data[r2]["lots"], [{"lot_ref": "bag", "qty": 3000.0}])
+        self.assertEqual(data[r3], {"kind": "kakemai", "input_g": 1000})              # no lot: no rows
+        self.assertEqual(data[a1]["extras"], [{"name": "Lactic acid 80 %", "amount": 3, "unit": "ml",
+                                               "lots": [{"inv_lot": 9, "qty": 3.0}]}, {"name": "Yeast", "amount": 1}])
+        self.assertEqual(cur, "CHF")
+        self.assertEqual(items, {"lactic acid 80 %": ("chem", "ml", None, None),         # the name exists: kept
+                                 "Dry yeast": ("micro", "g", 200.0, "migration"),
+                                 "Yeast nutrient": ("chem", "g", 90.0, "migration"),
+                                 "Filter paper": ("cons", "pcs", 0.4, "migration"),
+                                 "Rice": ("rice", "kg", 5.0, "migration")})            # waters exist: no "Water"
 
 
 class KojiRunTest(unittest.TestCase):
@@ -786,34 +824,41 @@ class ScheduleTest(unittest.TestCase):
 
 
 class YieldAndCosts(unittest.TestCase):
-    def test_planned_costs_are_the_spreadsheet(self):
+    def test_planned_costs_from_the_inventory(self):
         b = batch_261107()
         r = B.production(b, [])
         y, c = r["yield"], r["costs"]
         self.assertEqual((y["basis"], y["expected"]["abv_source"]), ("plan", "plan"))
         self.assertAlmostEqual(y["expected"]["water_l"], 4.6375 * (17 / 16 - 1))
-        cost = {ln["name"]: ln["cost"] for ln in c["lines"]}
-        self.assertAlmostEqual(cost["Rice (dry)"], 3.5 * 4.78)
-        self.assertAlmostEqual(cost["Water"], 4.55 * 0.29)
-        self.assertAlmostEqual(cost["Lactic acid 88 %"], 2.2022 * 0.0359)
-        self.assertIsNone(cost["Dry yeast"])                          # no price yet
-        self.assertEqual(c["missing"], ["Dry yeast"])
-        # spreadsheet sum D14 = 19.66 (without the filter paper listed below it)
-        self.assertAlmostEqual(c["total"] - 0.40, 19.6598, places=3)
+        self.assertEqual((c["total"], {x["source"] for x in c["lines"]}), (0, {"none"}))   # no inventory: no prices
+        # the spreadsheet's prices as inventory items: rice the plan links, acid by name; water: the planned blend
+        b["plan"]["links"].update(koji_rice="u-r", kakemai="u-r")
+        b["plan"]["water"] = {"price_l": 0.29}
+        items = [{"id": 1, "uid": "u-r", "name": "Yamada 60", "unit": "kg", "price": 4.78, "category": "rice", "lots": []},
+                 {"id": 2, "uid": "u-a", "name": "Lactic acid 88 %", "unit": "g", "price": 35.9, "category": "chem",
+                  "lots": []}]
+        c = B.production(b, [], "CHF", inv={"items": I.price_index(items, START), "used": []})["costs"]
+        ln = {x["name"]: x for x in c["lines"]}
+        self.assertAlmostEqual(ln["Yamada 60"]["cost"], 3.5 * 4.78)
+        self.assertAlmostEqual(ln["Water (planned blend)"]["cost"], 4.55 * 0.29)
+        self.assertAlmostEqual(ln["Lactic acid 88 %"]["cost"], 2.2022 * 0.0359)
+        self.assertEqual((ln["Yamada 60"]["source"], ln["Water (planned blend)"]["source"], ln["Lactic acid 88 %"]["source"]),
+                         ("item", "blend", "item"))
+        self.assertIsNone(ln["Dry yeast"]["cost"])                       # no item
+        self.assertIn("Dry yeast", c["missing"])
+        self.assertNotIn("Rice (dry)", ln)
+        total = 3.5 * 4.78 + 4.55 * 0.29 + 2.2022 * 0.0359
+        self.assertAlmostEqual(c["total"], total)
+        self.assertAlmostEqual(c["estimated"], total)                    # nothing booked yet: all estimated
+        self.assertEqual(c["currency"], "CHF")
         self.assertAlmostEqual(c["per_l_genshu"], c["total"] / 4.6375)
         # spreadsheet C22 with its 18 % genshu
         s = PR.summary(b["plan"], {"water_ml": 4550, "koji_g": 875, "kakemai_g": 2625, "rice_g": 3500}, 18, "x")
         self.assertAlmostEqual(s["expected"]["final_l"], 5.2171875)
-        own = batch_261107(prices={**C.DEFAULT_PRICES, "rice_kg": 5, "items": [{"name": "Dry yeast", "price": 200}]})
-        c2 = B.production(own, [], prices={"rice_kg": 1})["costs"]
-        self.assertTrue(c2["prices_own"])
-        cost = {ln["name"]: ln for ln in c2["lines"]}
-        self.assertAlmostEqual(cost["Rice (dry)"]["cost"], 17.5)
-        self.assertIsNone(cost["Lactic acid 88 %"]["cost"])
-        self.assertAlmostEqual(cost["Dry yeast"]["cost"], cost["Dry yeast"]["amount"] / 1000 * 200)
 
     def test_pressing_and_dilution(self):
         b = batch_261107()
+        b["plan"]["water"] = {"price_l": 0.29}                         # the dilution water: the planned blend
         evs = events_261107() + plan_additions(b["amounts"]) + [
             {"id": 400, "ts": START + 33 * DAY, "kind": "press", "note": "", "excluded": False,
              "data": {"volume_l": 3.0, "abv": 18.0, "kasu_g": 1800}},
@@ -847,13 +892,14 @@ class YieldAndCosts(unittest.TestCase):
         self.assertEqual(B.check_event("dilution", B.clean_data("dilution", {}), ""), "enter the water added")
         self.assertEqual(B.clean_data("press", {"volume_l": "4.2", "abv": 140, "kasu_g": -3}),
                          {"volume_l": 4.2, "kasu_g": 0.0})
-        p = C.clean({"rice_kg": "x", "items": [{"name": " A ", "price": "2"}, {"name": "A"}, {"price": 1}]})
-        self.assertEqual((p["rice_kg"], p["items"], p["water_l"]), (None, [{"name": "A", "price": 2.0}], 0.29))
-        self.assertEqual(B.clean_settings({"prices": {}})["prices"], None)
-        self.assertEqual(B.clean_settings({"prices": {"currency": "CHF"}})["prices"]["currency"], "CHF")
+        p = C.list_items({"rice_kg": "x", "items": [{"name": " A ", "price": "2"}, {"name": "a", "price": 3}, {"price": 1}],
+                          "fixed": [{"name": "Filter paper", "cost": "0,4"}]})        # a price list before schema 9
+        self.assertEqual((p["rice_kg"], p["items"], p["water_l"], p["fixed"], p["currency"]),
+                         (None, [{"name": "A", "price": 2.0}], None, [{"name": "Filter paper", "cost": 0.4}], "€"))
+        self.assertNotIn("prices", B.clean_settings({"prices": {"currency": "CHF"}}))
 
     @unittest.skipIf(flask is None, "needs Flask")
-    def test_price_list_and_yield_endpoints(self):
+    def test_yield_endpoints_and_consumables(self):
         import io
         import zipfile
         import brewing
@@ -863,15 +909,34 @@ class YieldAndCosts(unittest.TestCase):
         app = flask.Flask(__name__)
         app.register_blueprint(brewing.bp)
         c = app.test_client()
-        self.assertEqual(c.get("/api/brewing/prices").get_json(), C.DEFAULT_PRICES)
-        c.put("/api/brewing/prices", json={**C.DEFAULT_PRICES, "rice_kg": 6})
+        self.assertEqual(c.get("/api/brewing/prices").status_code, 404)           # no price list any more
         bid = c.post("/api/batches", json={"name": "x", "template_id": 1}).get_json()["id"]
-        c.put("/api/brewing/prices", json={**C.DEFAULT_PRICES, "rice_kg": 9})      # changed later
+        self.assertNotIn("prices", c.get(f"/api/batches/{bid}").get_json()["settings"])
         r = c.get(f"/api/batches/{bid}/yield").get_json()
-        self.assertEqual(r["costs"]["prices"]["rice_kg"], 6)                       # copied at creation
-        self.assertAlmostEqual(r["costs"]["lines"][0]["cost"], 3.5 * 6)
-        c.put(f"/api/batches/{bid}", json={"settings": {"prices": None}})
-        self.assertEqual(c.get(f"/api/batches/{bid}/yield").get_json()["costs"]["prices"]["rice_kg"], 9)
+        self.assertEqual((r["costs"]["currency"], r["costs"]["total"], r["costs"]["consumables"]), ("€", 0, []))
+        # consumables: an item of category cons, booked from its lot before the start
+        it = c.post("/api/inventory/items", json={"category": "cons", "name": "Filter paper", "data": {"kind": "filter"}}).get_json()
+        self.assertEqual(it["unit"], "pcs")
+        lot = c.post(f"/api/inventory/items/{it['id']}/lots", json={"code": "F1", "qty": 100, "price_total": 8}).get_json()["lots"][0]
+        self.assertEqual(c.post(f"/api/batches/{bid}/events", json={"kind": "consume", "data": {"rows": []}}).status_code, 400)
+        ev = c.post(f"/api/batches/{bid}/events", json={"kind": "consume", "note": "pressing",
+                                                       "data": {"rows": [{"inv_lot": lot["id"], "qty": 5}]}}).get_json()
+        stock = lambda: c.get(f"/api/inventory/items/{it['id']}").get_json()["state"]["stock"]
+        self.assertEqual(stock(), 95)
+        cs = c.get(f"/api/batches/{bid}/yield").get_json()["costs"]
+        ln = next(x for x in cs["lines"] if x["consumable"])
+        self.assertEqual((ln["name"], ln["source"], ln["estimate"]), ("Filter paper · lot F1", "lot", False))
+        self.assertAlmostEqual(ln["cost"], 0.4)
+        self.assertEqual([(r["name"], r["code"], r["unit"], r["qty"]) for r in cs["consumables"][0]["rows"]],
+                         [("Filter paper", "F1", "pcs", 5.0)])
+        self.assertAlmostEqual(cs["consumables"][0]["rows"][0]["cost"], 0.4)
+        c.put(f"/api/batches/{bid}/events/{ev['id']}", json={"kind": "consume", "data": {"rows": [{"inv_lot": lot["id"], "qty": 2}]}})
+        self.assertEqual(stock(), 98)
+        x = c.get(f"/api/batches/{bid}/export.json").get_json()             # exported as an external lot number
+        self.assertEqual(next(e for e in x["batches"][0]["events"] if e["kind"] == "consume")["data"]["rows"],
+                         [{"lot_ref": "Filter paper · F1", "qty": 2.0}])
+        c.delete(f"/api/batches/{bid}/events/{ev['id']}")
+        self.assertEqual(stock(), 100)
         r = c.post(f"/api/batches/{bid}/events", json={"kind": "press", "data": {"volume_l": 4}})
         self.assertEqual(r.status_code, 409)                                       # not started
         c.post(f"/api/batches/{bid}/start", json={"ts": START})

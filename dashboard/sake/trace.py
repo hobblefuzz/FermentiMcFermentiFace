@@ -1,9 +1,11 @@
 """Traceability (pro mode): what went into a batch, gaps, and balances.
 
-  inputs    one row per input of a batch, from its events: rice lots (dry
-            input) and their koji-kin, extras of the additions, water from
-            the inventory, packaging of the bottlings; each with the
-            inventory lot (lot_id) or the external lot number (ref)
+  inputs    one row per input of a batch and lot, from its events: rice
+            lots (dry input) and their koji-kin, extras of the additions,
+            water from the inventory, packaging of the bottlings,
+            consumables; each with the inventory lot (lot_id) or the
+            external lot number (ref); the part of an amount no lot row
+            names is a row without a lot
   gaps      inputs without a lot: what a trace back cannot follow
   balance   the sake of a batch from pressing to bottles (volumes), and of a
             lot: received or made, used, out, discarded, corrected, stock
@@ -16,14 +18,24 @@ The database queries are in trace_api.py.
 from __future__ import annotations
 
 from . import finishing as FN
+from . import inventory as INV
 
 KINDS = {"rice": "Rice", "koji-kin": "Koji-kin", "addition": "Addition", "water": "Water",
-         "dilution": "Dilution water", "packaging": "Packaging"}
+         "dilution": "Dilution water", "packaging": "Packaging", "consumable": "Consumable"}
 
 
 def _row(kind, e, what, amount, unit, d, lot_key="inv_lot", ref_key="lot_ref", **extra):
     return {"kind": kind, "event_id": e.get("id"), "ts": e["ts"], "what": what, "amount": amount, "unit": unit,
             "lot_id": d.get(lot_key), "ref": d.get(ref_key) or "", **extra}
+
+
+def _split(kind, e, what, total, unit, rows, **extra):
+    """A row per lot row, and one without a lot for the rest of the amount."""
+    out = [_row(kind, e, what, r["qty"], unit, r, **extra) for r in rows]
+    rest = INV.without_lot(total, rows)
+    if rest or not rows:
+        out.append(_row(kind, e, what, rest or total, unit, {}, **extra))
+    return out
 
 
 def inputs(events: list[dict]) -> list[dict]:
@@ -34,15 +46,16 @@ def inputs(events: list[dict]) -> list[dict]:
         if k == "rice":
             name = d.get("name") or ("Koji rice" if d.get("kind") == "koji" else "Kakemai")
             if d.get("input_g"):
-                out.append(_row("rice", e, f"{name} (dry)", d["input_g"], "g", d))
+                out += _split("rice", e, f"{name} (dry)", d["input_g"], "g", INV.entry_lots(d, d["input_g"]))
             if d.get("kind") == "koji" and d.get("kin_g"):
-                out.append(_row("koji-kin", e, f"Koji-kin for {name}", d["kin_g"], "g", d, "kin_lot", "kin_ref"))
+                out += _split("koji-kin", e, f"Koji-kin for {name}", d["kin_g"], "g",
+                              INV.entry_lots(d, d["kin_g"], "kin_lots", "kin_lot", "kin_ref"))
         elif k == "addition":
             stage = d.get("stage") or "addition"
             for x in d.get("extras") or []:
                 if x.get("amount"):
-                    out.append(_row("addition", e, x.get("name") or "Addition", x["amount"], x.get("unit") or "g", x,
-                                    stage=stage))
+                    out += _split("addition", e, x.get("name") or "Addition", x["amount"], x.get("unit") or "g",
+                                  INV.entry_lots(x, x["amount"]), stage=stage)
             for r in d.get("water_from") or []:
                 out.append(_row("water", e, "Water", r.get("ml"), "ml", r, stage=stage))
         elif k == "dilution":
@@ -51,6 +64,9 @@ def inputs(events: list[dict]) -> list[dict]:
         elif k == "step" and d.get("step") == "bottling":
             for r in d.get("pack") or []:
                 out.append(_row("packaging", e, "Packaging", r.get("qty"), None, r))
+        elif k == "consume":
+            for r in d.get("rows") or []:
+                out.append(_row("consumable", e, "Consumable", r.get("qty"), None, r))
     return out
 
 

@@ -102,6 +102,8 @@ def batch_trace(c, bid) -> dict | None:
     info = _lots_info(c, [r["lot_id"] for r in rows], partners)
     for r in rows:
         r["lot"] = info.get(r["lot_id"])
+        if r["kind"] == "consumable" and r["lot"]:          # consumables: named by their item
+            r.update(what=r["lot"]["item"], unit=r["lot"]["unit"])
     return {"batch": {k: b[k] for k in ("id", "name", "status", "started", "finished")}, "inputs": rows,
             "gaps": T.gaps(evs, rows), "products": _products(c, bid, partners), "balance": T.batch_balance(evs),
             "generated": time.time()}

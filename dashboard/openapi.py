@@ -53,7 +53,6 @@ S = SUMMARY = {
     "brewing.audit": "Change log, newest first (?table=&id=, ?batch=, ?limit=)",
     "brewing.instruments": {"GET": "Instruments: calibration defaults, pycnometer flasks, tares, titration setup",
                             "PUT": "Change the instruments"},
-    "brewing.prices": {"GET": "Price list (copied into each new batch)", "PUT": "Change the price list"},
     "brewing.calc": "Plan -> amounts in g / ml (computes only)",
     "brewing.rice_preview": "Draft rice lot -> net weights and gains (computes only)",
     "brewing.template_examples": "Starting points for a new template or batch (empty, examples)",
@@ -67,8 +66,10 @@ S = SUMMARY = {
     "brewing.batch_item": {"GET": "A batch: plan, amounts, settings", "PUT": "Change name, settings, plan (planned)",
                            "DELETE": "Delete a batch"},
     "brewing.batch_action": "start {ts} | finish | reopen | template {name}",
-    "brewing.events": {"GET": "Events of a batch (measurements, notes, additions, rice lots, tasks, pressing, dilution, steps after pressing, sake analyses, tastings)",
-                       "POST": "Log an event {kind, ts, data, note}"},
+    "brewing.events": {"GET": "Events of a batch (measurements, notes, additions, rice lots, tasks, pressing, dilution, steps after pressing, sake analyses, tastings, consumables)",
+                       "POST": "Log an event {kind, ts, data, note}; amounts from inventory lots as lot rows "
+                               "[{inv_lot | lot_ref, qty}]: rice data.lots / kin_lots, addition extras[].lots, "
+                               "kind consume data.rows (qty in the item's unit)"},
     "brewing.event_item": {"PUT": "Change an event", "DELETE": "Delete an event"},
     "brewing.analysis": "Evaluated measurements, forecast, reference, temperatures, plan vs. actual, warnings",
     "brewing.batch_yield": "Expected / pressed yield, dilution, costs",
@@ -95,7 +96,6 @@ S = SUMMARY = {
     "brewing.moves_csv": "All inventory movements as CSV for an ERP (?from=YYYY-MM-DD&to=…; ?point=1: decimal point)",
     "brewing.stock_csv": "Stock per lot as CSV for an ERP (?point=1: decimal point)",
     "brewing.batch_stock": "What the batch's plan takes against the inventory stock",
-    "brewing.inv_prices": "The price list with the unit its additions are planned in and the inventory item of the same name",
     "brewing.inventory": "Inventory: categories, items with lots and stock, warnings, shopping list, partners",
     "brewing.inv_currency": "Change the currency of all prices: {currency, mode: convert | clear | keep, factor}",
     "brewing.inv_settings": {"GET": "Inventory settings: extra fields, own categories, best-before warning days",

@@ -236,7 +236,7 @@
 
         ${p.water || (opts.water && !ro) ? `<section class="card"${tab("stages")}>
           <div class="card-head"><div class="htitle"><h2>Brewing water</h2>
-            <span class="help" data-tip="The blend of waters this recipe is planned with, from the water calculator. Its salts are in the additions above (per L of total water); its price per litre goes into the costs instead of the price list's water. Litres follow the total water of the plan.">?</span></div>
+            <span class="help" data-tip="The blend of waters this recipe is planned with, from the water calculator. Its salts are in the additions above (per L of total water); its price per litre (from the water items of the inventory) estimates the water costs until water lots are booked. Litres follow the total water of the plan.">?</span></div>
             ${opts.water && !ro ? '<div class="headbtns"><button data-water>💧 Water calculator</button></div>' : ""}</div>
           ${p.water ? `<div class="tablewrap"><table class="ptable">
             <thead><tr><th>Water</th><th>Share [%]</th><th>Amount [L]</th><th>Price [per L]</th></tr></thead>
@@ -244,7 +244,7 @@
               <td class="out" data-out="w.${i}"></td><td class="out">${w.price_l == null ? "–" : fx(w.price_l, 2)}</td></tr>`).join("")}</tbody>
           </table></div>
           <p class="hint">Target profile: ${esc(p.water.profile.name || "–")} · blend ${p.water.price_l == null ? "without a complete price" : `${fx(p.water.price_l, 3)} per L`}.</p>`
-          : '<p class="hint">No blend planned: the costs use the water price of the price list. The water calculator suggests a blend and its salts and writes them into this plan.</p>'}
+          : '<p class="hint">No blend planned: the water has no price in the costs until water lots are booked. The water calculator suggests a blend and its salts and writes them into this plan.</p>'}
         </section>` : ""}
 
         <section class="card"${tab("moromi")}>
@@ -1523,8 +1523,8 @@
   // ───────────────────────────────────────── inventory lots in the batch forms (inventory_api.py)
   // A rice lot, an extra of an addition or water can name an inventory lot (booked
   // when the event is saved) or an external lot number (nothing booked).
-  const INV_KEYS = ["inv_lot", "lot_ref", "kin_lot", "kin_ref", "kin_g"];
-  const invOf = x => Object.fromEntries(INV_KEYS.filter(k => x[k] != null && x[k] !== "").map(k => [k, x[k]]));
+  const INV_KEYS = ["lots", "kin_lots", "kin_g"];     // kept when a lot is saved by a quick weighing
+  const invOf = x => Object.fromEntries(INV_KEYS.filter(k => x[k] != null && x[k] !== "" && !(Array.isArray(x[k]) && !x[k].length)).map(k => [k, x[k]]));
   let INV = null;                                      // GET /api/inventory while a form is open; null = load again
   const loadInv = async () => {
     try { INV = await api("GET", "/api/inventory"); } catch (e) { INV = { items: [], categories: [] }; }
@@ -1551,8 +1551,7 @@
   // the koji-kin dose (g per kg koji rice) of the item a lot belongs to, else 0
   const kinDose = lid => { const it = lid && INV ? INV.items.find(x => x.lots.some(l => l.id === +lid)) : null;
                            return +((it && it.data) || {}).dose_g_kg || 0; };
-  const fefo = (want, name) => { const g = invChoices(want, null, name).find(x => x.it.name.toLowerCase() === (name || "").toLowerCase()); return g ? g.lots[0].id : null; };
-  const ADD_CATS = it => !["rice", "water", "pack"].includes(it.category) ? 1 : 0;      // extras: chemicals, cultures, own
+  const ADD_CATS = it => !["rice", "water", "pack", "cons", "product"].includes(it.category) ? 1 : 0;   // extras: chemicals, cultures, own
   const WATER = it => it.category === "water" ? 1 : 0;
   // water taken from inventory lots (not tap water): rows [{inv_lot | lot_ref, ml}]
   function waterRows(rows) {
@@ -1629,6 +1628,152 @@
       return g ? { inv_lot: g.lots[0].id, ml: Math.round(s.share * ml) } : null;
     }).filter(Boolean);
   }
+  // ── lot rows: where an amount comes from [{inv_lot | lot_ref, qty}] (sake/inventory.py lot_rows)
+  // The first row takes the first-expired lot of the preferred items (the plan's link, the name), the next
+  // rows what a lot does not hold, from the same item first. Typed amounts stop the automatic split.
+  const UF = { g: ["g", 1], kg: ["g", 1000], ml: ["ml", 1], L: ["ml", 1000] };
+  function convQty(q, from, to, dens) {               // an amount in unit `from` in unit `to`; null: not convertible
+    if (from === to) return q;
+    const a = UF[from], c = UF[to];
+    if (!a || !c) return null;
+    let base = q * a[1];
+    if (a[0] !== c[0]) { if (!(dens > 0)) return null; base = a[0] === "g" ? base / dens : base * dens; }
+    return base / c[1];
+  }
+  const lotInfo = lid => {                             // {it, lot} of an inventory lot
+    for (const it of INV ? INV.items : []) { const l = it.lots.find(x => x.id === +lid); if (l) return { it, lot: l }; }
+    return null;
+  };
+  const r3 = x => Math.round(x * 1000) / 1000;
+  // opt: {want(item) -> rank, prefer: [item ids], first: name, unit(), total(), rows, onChange}
+  function lotRows(box, opt) {
+    const own = {};                                    // what the saved entry booked: back in the lot while editing
+    (opt.rows || []).forEach(r => { if (r.inv_lot) own[r.inv_lot] = (own[r.inv_lot] || 0) + (+r.qty || 0); });
+    let rows = (opt.rows || []).map(r => ({ inv_lot: r.inv_lot || null, lot_ref: r.lot_ref || "", ext: !!r.lot_ref && !r.inv_lot,
+                                            qty: r.qty ?? null }));
+    const T0 = opt.total();
+    let auto = !rows.length || (rows.length === 1 && (rows[0].qty == null || Math.abs((+rows[0].qty || 0) - (T0 || 0)) < 1e-6));
+    const eps = () => Math.max(1e-6, (opt.total() || 0) * 1e-6);
+    const avail = lid => {                             // what a lot holds, in the entry's unit (null: unknown)
+      const x = lotInfo(lid);
+      if (!x) return null;
+      const q = convQty(x.lot.stock, x.it.unit, opt.unit(), +(x.it.data || {}).density || 0);
+      return q == null ? null : q + (own[lid] || 0);
+    };
+    const groups = sel => invChoices(it => (opt.prefer || []).includes(it.id) ? 3 : opt.want(it), sel, opt.first);
+    // the next lot for a row: the item of the row before, else a preferred item (linked, same name)
+    function nextLot(taken, after) {
+      const prev = after && lotInfo(after), pref = new Set(opt.prefer || []);
+      (INV ? INV.items : []).forEach(it => { if (opt.first && it.name.toLowerCase() === opt.first.toLowerCase()) pref.add(it.id); });
+      const cand = groups(null).flatMap(g => g.lots.map(l => ({ it: g.it, l })))
+        .filter(x => !taken.includes(x.l.id) && x.l.stock > 1e-9 && (prev ? x.it.id === prev.it.id || pref.has(x.it.id) : pref.has(x.it.id)));
+      cand.sort((a, b) => (prev ? (b.it.id === prev.it.id) - (a.it.id === prev.it.id) : 0));
+      return cand.length ? cand[0].l.id : null;
+    }
+    function split() {                                  // automatic: the chosen lots in order, then the next ones
+      const T = +opt.total() || 0, out = [];
+      let rest = T, i = 0;
+      while (rest > eps() && out.length < 8) {
+        let r = rows[i++];
+        if (!r) {
+          const lid = nextLot(out.map(x => x.inv_lot).filter(Boolean), out.length ? out[out.length - 1].inv_lot : null);
+          if (!lid && out.length) break;
+          r = { inv_lot: lid, lot_ref: "", ext: false };
+          if (!lid) break;
+        }
+        const av = r.inv_lot ? avail(r.inv_lot) : null;
+        if (r.inv_lot && av != null && av <= eps()) continue;      // used up: the next one
+        const q = av == null ? rest : Math.min(av, rest);
+        out.push({ ...r, qty: r3(q) });
+        rest -= q;
+      }
+      rows = out;
+    }
+    const opts = r => {
+      const g = groups(r.inv_lot);
+      return `<option value="">— no lot —</option>${g.map(x => `<optgroup label="${esc(x.it.name)}">${x.lots.map(l =>
+        `<option value="${l.id}"${l.id === r.inv_lot ? " selected" : ""}>${esc(l.code || "no lot code")} · ${invQty(l.stock + (own[l.id] ? convQty(own[l.id], opt.unit(), x.it.unit, +(x.it.data || {}).density || 0) || 0 : 0), x.it.unit)} left${l.best_before ? " · bb " + dmy(l.best_before) : ""}${l.blocked ? " · blocked" : ""}</option>`).join("")}</optgroup>`).join("")}
+        <option value="ext"${r.ext ? " selected" : ""}>✎ external lot number</option>`;
+    };
+    const fmt = q => `${+r3(q)} ${esc(opt.unit() || "")}`;
+    const avText = r => {                              // what the row's lot holds, a warning when it holds less
+      const av = r.inv_lot ? avail(r.inv_lot) : null;
+      if (av == null) return "";
+      const warn = (+r.qty || 0) > av + eps();
+      return `<span class="${warn ? "warnc" : "dim"}">${warn ? "⚠ only " : "of "}${fmt(av)}${warn ? " left" : ""}</span>`;
+    };
+    const sumText = () => {
+      const T = +opt.total() || 0, sum = rows.reduce((s, r) => s + (+r.qty || 0), 0);
+      if (!rows.length) return "";                     // not from the inventory
+      return T > 0 && sum < T - eps() ? `<span class="warnc">${fmt(T - sum)} without a lot</span>${auto && rows.length ? " (no further lot in stock)" : ""}`
+        : T > 0 && sum > T + eps() ? `<span class="warnc">${fmt(sum - T)} more than the amount</span>` : rows.length > 1 ? `✓ ${rows.length} lots` : "";
+    };
+    function render() {
+      if (auto) split();
+      box.innerHTML = `<div class="lrows">${rows.map((r, i) => `<div class="lrow" data-i="${i}"><select data-lrsel>${opts(r)}</select>
+            ${r.ext ? `<input class="txt" data-lrref maxlength="60" value="${esc(r.lot_ref)}" placeholder="lot no.">` : ""}
+            <input type="number" step="any" min="0" data-lrq value="${r.qty ?? ""}"><span class="dim">${esc(opt.unit() || "")}</span>
+            <span data-lrav>${avText(r)}</span>
+            <button class="x" type="button" data-lrdel title="Remove">✕</button></div>`).join("")}</div>
+        <div class="lrfoot"><button class="x" type="button" data-lradd>+ lot</button>
+          <button class="x" type="button" data-lrauto title="The first-expired lots, one after the other"${auto ? " hidden" : ""}>↺ split automatically</button>
+          <span class="sub" data-lrsum>${sumText()}</span></div>`;
+      box.querySelectorAll(".lrow").forEach(el => {
+        const r = rows[+el.dataset.i];
+        el.querySelector("[data-lrsel]").onchange = e => {
+          const v = e.target.value;
+          r.ext = v === "ext"; r.inv_lot = v && v !== "ext" ? +v : null;
+          if (!r.ext) r.lot_ref = "";
+          changed();
+        };
+        const ref = el.querySelector("[data-lrref]");
+        if (ref) ref.oninput = () => { r.lot_ref = ref.value; if (opt.onChange) opt.onChange(); };
+        el.querySelector("[data-lrq]").oninput = e => {
+          r.qty = e.target.value === "" ? null : +e.target.value;
+          auto = false;
+          foot();
+          if (opt.onChange) opt.onChange();
+        };
+        el.querySelector("[data-lrdel]").onclick = () => { rows.splice(+el.dataset.i, 1); auto = false; changed(); };
+      });
+      box.querySelector("[data-lradd]").onclick = () => {
+        if (!rows.length) {                            // the first row: the split follows the lot chosen
+          rows.push({ inv_lot: nextLot([], null), lot_ref: "", ext: false, qty: null }); auto = true; changed(); return;
+        }
+        const taken = rows.map(r => r.inv_lot).filter(Boolean);
+        const lid = nextLot(taken, rows.length ? rows[rows.length - 1].inv_lot : null);
+        const rest = Math.max(0, (+opt.total() || 0) - rows.reduce((s, r) => s + (+r.qty || 0), 0));
+        rows.push({ inv_lot: lid, lot_ref: "", ext: false, qty: rest ? r3(lid && avail(lid) != null ? Math.min(avail(lid), rest) : rest) : null });
+        auto = false; changed();
+      };
+      const ab = box.querySelector("[data-lrauto]");
+      if (ab) ab.onclick = () => { auto = true; rows = rows.filter(r => r.inv_lot || r.ext).slice(0, 1); changed(); };
+    }
+    const foot = () => {                               // hints and the sum line, the inputs stay (focus)
+      box.querySelectorAll(".lrow").forEach(el => { el.querySelector("[data-lrav]").innerHTML = avText(rows[+el.dataset.i]); });
+      const s = box.querySelector("[data-lrsum]");
+      if (s) s.innerHTML = sumText();
+      const ab = box.querySelector("[data-lrauto]");
+      if (ab) ab.hidden = auto;
+    };
+    const changed = () => { render(); if (opt.onChange) opt.onChange(); };
+    render();
+    return {
+      read: () => rows.filter(r => (r.inv_lot || (r.ext && r.lot_ref.trim())) && +r.qty > 0)
+        .map(r => r.inv_lot ? { inv_lot: r.inv_lot, qty: +r.qty } : { lot_ref: r.lot_ref.trim(), qty: +r.qty }),
+      refresh: () => { if (auto) render(); else foot(); },
+      seed: lid => { if (!rows.length && lid) { rows = [{ inv_lot: lid, lot_ref: "", ext: false, qty: null }]; auto = true; render(); } },
+    };
+  }
+
+  // 📦 after an entry whose amount comes from lots (titles: the lots)
+  const lotMark = rows => {
+    if (!rows || !rows.length) return "";
+    const t = rows.map(r => { const i = r.inv_lot ? lotInfo(r.inv_lot) : null;
+      return r.inv_lot ? (i ? `${i.it.name} · ${i.lot.code || "no lot code"}` : "inventory lot") : `${r.lot_ref} (external)`; }).join(", ");
+    return ` <span class="dim" title="${esc(t)}">📦${rows.length > 1 ? rows.length : ""}</span>`;
+  };
+
   // after saving an event: lots booked below zero
   function invAfter(r) {
     INV = null;
@@ -1765,8 +1910,7 @@
                 + `<th title="net weight and gain (target ${signed(r[st], 0)} %)">${STAGE_LBL[st]} [g]</th>`).join("")}
               <th title="Weighed into the moromi from this lot (Stages &amp; additions → From lot), out of the lot's last weight">Added [g]</th></tr></thead>
             <tbody>${lots.map(x => `<tr data-lot="${x.id}">
-              <td class="nm lname">${esc(x.name)}${x.inv_lot || x.lot_ref || x.kin_lot || x.kin_ref
-                ? ` <span class="dim" title="${x.inv_lot || x.kin_lot ? "booked from the inventory" : "external lot number"}${x.lot_ref ? ": " + esc(x.lot_ref) : ""}">📦</span>` : ""}</td><td>${x.kind}</td><td>${fmtDate(x.ts)}</td><td>${grams(x.input_g)}</td>
+              <td class="nm lname">${esc(x.name)}${lotMark([...(x.lots || []), ...(x.kin_lots || [])])}</td><td>${x.kind}</td><td>${fmtDate(x.ts)}</td><td>${grams(x.input_g)}</td>
               ${STAGES.map(st => (TIME[st] ? timeCell(x, st) : "") + cell(x, st)).join("")}
               <td${x.used_g ? ` title="${grams(x.used_g)} g of ${grams(x.latest_g)} g (${x.latest_stage || "dry"}) added · ${grams(Math.max(0, x.latest_g - x.used_g))} g left"` : ""}>${x.used_g ? grams(x.used_g) + ` <span class="dim">/ ${grams(x.latest_g)}</span>` : "–"}</td></tr>
               ${qtimer && qtimer.id === x.id ? timerRow(x) : ""}
@@ -1877,18 +2021,28 @@
       gross.focus({ preventScroll: true });
     }
 
-    // a new lot: the lots of the items the plan links (first-expired first), else those the batch took last;
-    // koji-kin by the plan's dosage per kg koji rice
+    // a new lot: the lots of the items the plan links (first-expired first), else of the item the batch took
+    // last (its next lot when that one is used up); koji-kin by the plan's dosage per kg koji rice
+    const lastLot = (k, kind) => {
+      const l = [...getLots()].reverse().find(l => (l[k] || []).some(r => r.inv_lot) && (!kind || l.kind === kind));
+      return l ? [...l[k]].reverse().find(r => r.inv_lot).inv_lot : null;
+    };
+    const itemOfLot = lid => { const i = lid ? lotInfo(lid) : null; return i ? i.it.id : null; };
+    const onlyItem = want => {                         // the first-expired lot when one item of the kind has stock
+      const g = invChoices(it => want(it) ? 1 : 0, null).filter(x => x.lots.some(l => l.stock > 1e-9));
+      return g.length === 1 ? fefoItem(g[0].it) : null;
+    };
     function suggestInv(x) {
-      const L = b.plan.links || {}, open_ = lid => invChoices(() => 1, null).some(g => g.lots.some(l => l.id === lid));
-      const lastOf = (k, kind) => [...getLots()].reverse().find(l => l[k] && (!kind || l.kind === kind));
+      const L = b.plan.links || {};
       const linked = itemOfUid(x.kind === "koji" ? L.koji_rice : L.kakemai);
-      const prev = lastOf("inv_lot", x.kind) || lastOf("inv_lot");
-      x.inv_lot = (linked && fefoItem(linked)) || (prev && open_(prev.inv_lot) ? prev.inv_lot : null);
+      const prev = lastLot("lots", x.kind) || lastLot("lots");
+      const lid = (linked && fefoItem(linked)) || prev || onlyItem(it => it.category === "rice");
+      x.lots = lid ? [{ inv_lot: lid, qty: null }] : [];
       if (x.kind === "koji") {
-        const kin = itemOfUid(L.koji_kin), kp = lastOf("kin_lot", "koji");
-        x.kin_lot = (kin && fefoItem(kin)) || (kp && open_(kp.kin_lot) ? kp.kin_lot : null);
-        const dose = +b.plan.rice.kin_g_per_kg || kinDose(x.kin_lot);
+        const kin = itemOfUid(L.koji_kin), kp = lastLot("kin_lots", "koji");
+        const kl = (kin && fefoItem(kin)) || kp || onlyItem(it => it.category === "micro" && (it.data || {}).kind === "koji_kin");
+        x.kin_lots = kl ? [{ inv_lot: kl, qty: null }] : [];
+        const dose = +b.plan.rice.kin_g_per_kg || kinDose(kl);
         if (dose && x.input_g) x.kin_g = +(dose * x.input_g / 1000).toFixed(2);
       }
       delete x.suggest;
@@ -1901,9 +2055,9 @@
       const x = lot || { kind: "kakemai", name: suggest("kakemai"), input_g: null, weights: {}, ts: Date.now() / 1000, note: "" };
       if (x.id == null && (!lot || lot.suggest)) suggestInv(x);
       form = { lot: x };
-      const fb = $("lForm"), isNew = x.id == null;
-      const riceG = invChoices(it => it.category === "rice" ? 1 : 0, x.inv_lot);
-      const kinG = invChoices(it => it.category === "micro" ? (it.data && it.data.kind === "koji_kin" ? 2 : 1) : 0, x.kin_lot);
+      const fb = $("lForm"), isNew = x.id == null, L = b.plan.links || {};
+      const prefer = (uid, rows) => [itemOfUid(uid), ...(rows || []).map(r => itemOfLot(r.inv_lot))]
+        .map(v => v && v.id != null ? v.id : v).filter(Boolean);
       fb.innerHTML = `
         <div class="mform">
           <div class="mgroups">
@@ -1915,14 +2069,12 @@
               <label>Dry input [g]<input type="number" step="1" id="lInput" value="${v(x.input_g)}"></label>
               <div class="sub">Only the dry input is needed now; add the weights later with a click in the table.</div>
             </div>
-            <div class="mgroup"><h3>From the inventory</h3>
-              ${riceG.length || x.inv_lot ? `<label>Rice lot${lotSelect("lInv", riceG, x.inv_lot)}</label>` : ""}
-              <label>${riceG.length ? "or lot no. (external)" : "Rice lot no."}<input class="txt" id="lRef" maxlength="60" value="${esc(x.lot_ref || "")}"></label>
+            <div class="mgroup mlots"><h3>From the inventory</h3>
+              <div class="lrlbl">Rice lots · dry input</div><div id="lRiceRows"></div>
               ${x.kind === "koji" ? `
-                ${kinG.length || x.kin_lot ? `<label>Koji-kin lot${lotSelect("lKin", kinG, x.kin_lot)}</label>` : ""}
                 <label>Koji-kin [g]<input type="number" step="0.01" min="0" id="lKinG" value="${v(x.kin_g)}"></label>
-                <label>${kinG.length ? "or koji-kin lot no. (external)" : "Koji-kin lot no."}<input class="txt" id="lKinRef" maxlength="60" value="${esc(x.kin_ref || "")}"></label>` : ""}
-              <div class="sub">A lot from the inventory is booked with the dry input${x.kind === "koji" ? " (and the koji-kin)" : ""}; an external lot number is only noted.</div>
+                <div class="lrlbl">Koji-kin lots</div><div id="lKinRows"></div>` : ""}
+              <div class="sub">Lots from the inventory are booked with the dry input${x.kind === "koji" ? " and the koji-kin" : ""}: the first-expired lot first, the next one for what it does not hold. An external lot number is only noted.</div>
               ${LOTS_HINT}
             </div>
           </div>
@@ -1937,6 +2089,14 @@
             ${isNew ? "" : '<button id="lDel" class="stop">Delete</button>'}</div>
         </div>`;
       const kind = () => fb.querySelector('input[name="lKind"]:checked').value;
+      const riceRows = lotRows($("lRiceRows"), { want: it => it.category === "rice" ? 1 : 0,
+        prefer: prefer(x.kind === "koji" ? L.koji_rice : L.kakemai, x.lots), unit: () => "g",
+        total: () => +$("lInput").value || 0, rows: x.lots, onChange: () => setDirty(true) });
+      $("lInput").addEventListener("input", () => riceRows.refresh());
+      const kinRows = $("lKinRows") ? lotRows($("lKinRows"), {
+        want: it => it.category === "micro" ? ((it.data || {}).kind === "koji_kin" ? 2 : 1) : 0,
+        prefer: prefer(L.koji_kin, x.kin_lots), unit: () => "g", total: () => +$("lKinG").value || 0, rows: x.kin_lots,
+        onChange: () => { setDirty(true); follow(); } }) : null;
       const data = () => {
         const weights = {};
         LOT_STAGES[kind()].forEach(st => {
@@ -1947,10 +2107,9 @@
                           ts: old && old.gross_g === +g.value && old.ts ? old.ts : Date.now() / 1000 };
         });
         const d = { kind: kind(), name: $("lName").value, input_g: $("lInput").value === "" ? null : +$("lInput").value, weights, run: x.run };
-        const val = id => $(id) ? $(id).value.trim() : "";
-        Object.assign(d, { inv_lot: val("lInv") || null, lot_ref: val("lRef") });
-        if ($("lKinG")) Object.assign(d, { kin_lot: val("lKin") || null, kin_ref: val("lKinRef"), kin_g: val("lKinG") === "" ? null : +val("lKinG") });
-        else if (x.kin_lot || x.kin_ref || x.kin_g != null) Object.assign(d, { kin_lot: x.kin_lot, kin_ref: x.kin_ref, kin_g: x.kin_g });
+        d.lots = riceRows.read();
+        if ($("lKinG")) Object.assign(d, { kin_g: $("lKinG").value === "" ? null : +$("lKinG").value, kin_lots: kinRows.read() });
+        else if ((x.kin_lots || []).length || x.kin_g != null) Object.assign(d, { kin_lots: x.kin_lots, kin_g: x.kin_g });
         readTime(fb, d);
         return d;
       };
@@ -1974,14 +2133,14 @@
                suggest: isNew }, true);
       });
       // koji-kin follows the dry input until typed: the plan's dose, else the dose of the koji-kin lot's item
-      const dose = () => +b.plan.rice.kin_g_per_kg || kinDose($("lKin") && $("lKin").value);
+      const dose = () => { const r = kinRows ? kinRows.read()[0] : null; return +b.plan.rice.kin_g_per_kg || kinDose(r && r.inv_lot); };
+      let follow = () => {};
       if ($("lKinG")) {
         const calc = () => +(dose() * (+$("lInput").value || 0) / 1000).toFixed(2) || "";
         let auto = !$("lKinG").value || Math.abs(+$("lKinG").value - (+calc() || 0)) < 0.006;
-        $("lKinG").addEventListener("input", () => { auto = false; });
-        const follow = () => { if (auto && dose()) $("lKinG").value = calc(); };
+        $("lKinG").addEventListener("input", () => { auto = false; kinRows.refresh(); });
+        follow = () => { if (auto && dose()) { $("lKinG").value = calc(); kinRows.refresh(); } };
         $("lInput").addEventListener("input", follow);
-        if ($("lKin")) $("lKin").addEventListener("change", follow);
       }
       const close = () => { form = null; fb.innerHTML = ""; setDirty(false); };
       $("lCancel").onclick = close;
@@ -2282,10 +2441,7 @@
         d = { stage: st || a.stage || "", water_ml: planned ? Math.round(planned.water_ml) : null,
               kakemai_lot: kl ? kl.id : null, kakemai_g: kl ? Math.round(remaining(kl)) : planned ? Math.round(planned.kakemai_g) : null,
               koji_lot: jl ? jl.id : null, koji_g: planned ? Math.round(planned.koji_g / (jl ? jl.dry_per_g : 1)) : null,
-              extras: planned ? planned.extras.map(e => {
-                const it = itemOfUid(e.item);
-                return { ...e, amount: +e.amount.toFixed(2), inv_lot: (it && fefoItem(it)) || fefo(ADD_CATS, e.name) };
-              }) : [],
+              extras: planned ? planned.extras.map(e => ({ ...e, amount: +e.amount.toFixed(2) })) : [],
               note: "" };
         d.water_from = plannedWater(b.plan, d.water_ml);
       }
@@ -2356,7 +2512,26 @@
         if (isNew) { open({ stage: $("aStage").value, ts: new Date($("aTs").value).getTime() / 1000 }, true); return; }
         $("aOtherL").hidden = names.includes($("aStage").value);
       };
-      $("aExAdd").onclick = () => { $("aEx").insertAdjacentHTML("beforeend", exRow({ name: "", amount: null, unit: "g", on: true }, $("aEx").children.length, false)); };
+      const exLots = new Map();                        // extra row -> its lot rows
+      const mountEx = (row, e) => {
+        const linked = itemOfUid(e.item), q = s => row.querySelector(s);
+        const lr = lotRows(q(".exlots"), { want: ADD_CATS, prefer: linked ? [linked.id] : [], first: e.name,
+          unit: () => q("[data-un]").value.trim() || "g", total: () => +q("[data-am]").value || 0, rows: e.lots || [],
+          onChange: () => setDirty(true) });
+        exLots.set(row, lr);
+        q("[data-am]").addEventListener("input", () => lr.refresh());
+        q("[data-un]").addEventListener("input", () => lr.refresh());
+      };
+      [...$("aEx").querySelectorAll(".exrow")].forEach((row, i) => mountEx(row, extras[i]));
+      $("aExAdd").onclick = () => {
+        $("aEx").insertAdjacentHTML("beforeend", exRow({ name: "", amount: null, unit: "g", on: true }, $("aEx").children.length, false));
+        const row = $("aEx").lastElementChild;
+        mountEx(row, { name: "", lots: [] });
+        row.querySelector("[data-nm]").addEventListener("change", () => {     // a name typed: its item's lots
+          const nm = row.querySelector("[data-nm]").value.trim();
+          mountEx(row, { name: nm, lots: [] });
+        });
+      };
       const payload = () => ({
         ts: new Date($("aTs").value).getTime() / 1000, kind: "addition", note: $("aNote").value,
         data: {
@@ -2365,8 +2540,7 @@
           koji_lot: $("aJLot").value, koji_g: $("aJG").value,
           extras: [...$("aEx").querySelectorAll(".exrow")].filter(r => r.querySelector("[data-on]").checked).map(r => ({
             name: r.querySelector("[data-nm]").value, amount: r.querySelector("[data-am]").value, unit: r.querySelector("[data-un]").value,
-            inv_lot: r.querySelector("[data-lot]") ? r.querySelector("[data-lot]").value || null : null,
-            lot_ref: r.querySelector("[data-ref]").value.trim(), item: r.querySelector("[data-item]").value || null })),
+            lots: exLots.has(r) ? exLots.get(r).read() : [], item: r.querySelector("[data-item]").value || null })),
           water_from: readWater($("aWF")),
         },
       });
@@ -2391,13 +2565,10 @@
     }
 
     function exRow(e, i, fromPlan) {
-      const linked = itemOfUid(e.item);
-      const groups = invChoices(it => linked && it.id === linked.id ? 2 : ADD_CATS(it), e.inv_lot, linked ? linked.name : e.name);
-      return `<div class="exrow"><input type="checkbox" data-on${e.on ? " checked" : ""}><input type="hidden" data-item value="${esc(e.item || "")}">
+      return `<div class="exrow"><div class="exhead"><input type="checkbox" data-on${e.on ? " checked" : ""}><input type="hidden" data-item value="${esc(e.item || "")}">
         <input class="txt nm" data-nm value="${esc(e.name)}"${fromPlan ? " readonly" : ""} placeholder="name">
-        <input type="number" step="any" data-am value="${e.amount ?? ""}"><input class="txt un" data-un value="${esc(e.unit || "g")}">
-        <span class="exlot">${groups.length || e.inv_lot ? lotSelect(null, groups, e.inv_lot, "data-lot") : ""}
-          <input class="txt" data-ref maxlength="60" value="${esc(e.lot_ref || "")}" placeholder="${groups.length ? "or lot no." : "lot no."}"></span></div>`;
+        <input type="number" step="any" data-am value="${e.amount ?? ""}"><input class="txt un" data-un value="${esc(e.unit || "g")}"></div>
+        <div class="exlots"></div></div>`;
     }
 
     // first plan stage without a logged addition
@@ -3026,54 +3197,19 @@
   const amountText = (v, unit) => v == null ? "" : unit === "g" ? (v >= 1000 ? `${fx(v / 1000, 2)} kg` : `${fx(v, v < 10 ? 2 : 0)} g`)
     : unit === "ml" ? (v >= 1000 ? `${fx(v / 1000, 2)} L` : `${fx(v, 0)} ml`) : `${fx(v, 2)} ${esc(unit)}`;
 
-  // editable price list (a batch's own copy or the list for new batches); edits P in place
-  function pricesEditor(el, P, onChange, names) {
-    const dl = "pl" + Math.random().toString(36).slice(2, 8);
-    const num = x => x == null ? "" : x;
-    function render() {
-      el.innerHTML = `
-        <div class="mgroups"><div class="mgroup"><h3>Basics</h3>
-          <div class="sub">Currency: <b>${esc(P.currency)}</b> (📦 Inventory → Prices)</div>
-          <label>Rice, dry [per kg]<input type="number" step="0.01" data-p="rice_kg" value="${num(P.rice_kg)}"></label>
-          <label>Water [per L]<input type="number" step="0.01" data-p="water_l" value="${num(P.water_l)}"></label>
-        </div></div>
-        <h3 class="subhead">Additions · price per kg (amounts in g) or per L (in ml), matched by name</h3>
-        <div class="tablewrap"><table class="ptable prices"><thead><tr><th>Name</th><th>Price</th><th></th></tr></thead>
-          <tbody>${P.items.map((x, i) => `<tr><td><input class="nm wide pname" list="${dl}" data-pi="${i}.name" value="${esc(x.name)}"></td>
-            <td><input type="number" step="0.01" data-pi="${i}.price" value="${num(x.price)}" style="width:90px"></td>
-            <td><button class="x" data-pidel="${i}" title="Remove">✕</button></td></tr>`).join("")
-            || '<tr><td colspan="3" class="hint">None yet.</td></tr>'}</tbody></table></div>
-        <datalist id="${dl}">${(names || []).map(n => `<option value="${esc(n)}">`).join("")}</datalist>
-        <div class="btns"><button data-piadd>+ Addition</button></div>
-        <h3 class="subhead">Per batch · disinfectant, filter paper, …</h3>
-        <div class="tablewrap"><table class="ptable prices"><thead><tr><th>Name</th><th>Cost</th><th></th></tr></thead>
-          <tbody>${P.fixed.map((x, i) => `<tr><td><input class="nm wide pname" data-pf="${i}.name" value="${esc(x.name)}"></td>
-            <td><input type="number" step="0.01" data-pf="${i}.cost" value="${num(x.cost)}" style="width:90px"></td>
-            <td><button class="x" data-pfdel="${i}" title="Remove">✕</button></td></tr>`).join("")
-            || '<tr><td colspan="3" class="hint">None yet.</td></tr>'}</tbody></table></div>
-        <div class="btns"><button data-pfadd>+ Item</button></div>`;
-      const val = (inp, key) => key === "name" || key === "currency" ? inp.value : (inp.value === "" ? null : +inp.value);
-      el.querySelectorAll("[data-p]").forEach(i => i.oninput = () => { P[i.dataset.p] = val(i, i.dataset.p); onChange(); });
-      [["pi", "items"], ["pf", "fixed"]].forEach(([k, list]) => {
-        el.querySelectorAll(`[data-${k}]`).forEach(i => i.oninput = () => {
-          const [n, key] = i.dataset[k].split("."); P[list][+n][key] = val(i, key); onChange(); });
-        el.querySelectorAll(`[data-${k}del]`).forEach(bt => bt.onclick = () => { P[list].splice(+bt.dataset[k + "del"], 1); onChange(); render(); });
-      });
-      el.querySelector("[data-piadd]").onclick = () => { P.items.push({ name: "", price: null }); onChange(); render(); };
-      el.querySelector("[data-pfadd]").onclick = () => { P.fixed.push({ name: "", cost: null }); onChange(); render(); };
-    }
-    render();
-  }
-
-  // where a cost line's price comes from (sake/costs.py source)
-  const priceSrc = (l, c) => `<span class="psrc">${l.source === "lot"
-    ? `📦 <a href="#inventory/${l.item_id}">booked${l.price_from === "lot" ? "" : ", item price"}</a>`
+  // where a cost line's price comes from (sake/costs.py source): booked lot, estimate (item, blend) or none
+  const priceSrc = l => `<span class="psrc">${l.source === "lot"
+    ? `📦 <a href="#inventory/${l.item_id}">${l.price_from === "lot" ? "lot " + esc(l.lot || "–") : "booked, item price"}</a>`
     : l.source === "item"
-    ? `📦 <a href="#inventory/${l.item_id}">${l.price_from === "lot" ? "lot " + esc(l.lot || "–") : "item price"}</a>`
-    : l.source === "blend" ? "water blend" : l.price == null ? "" : c.prices_own ? "batch prices" : "price list"}</span>`;
+    ? `≈ estimate · <a href="#inventory/${l.item_id}">${l.price_from === "lot" ? "last lot " + esc(l.lot || "–") : "item price"}</a>`
+    : l.source === "blend" ? "≈ estimate · water blend"
+    : l.key === "water" ? "book water lots or plan a blend (💧 Water)"
+    : l.key === "rice" ? "book rice lots (Rice &amp; Koji) or link a rice item in the plan"
+    : "book a lot, or link an inventory item in the plan"}</span>`;
 
   // pro mode: the trace of a batch (trace_api.py): inputs with their lots, gaps, product lots and buyers, balance
-  const TKIND = { rice: "Rice", "koji-kin": "Koji-kin", addition: "Addition", water: "Water", dilution: "Dilution water", packaging: "Packaging" };
+  const TKIND = { rice: "Rice", "koji-kin": "Koji-kin", addition: "Addition", water: "Water", dilution: "Dilution water", packaging: "Packaging",
+                  consumable: "Consumables" };
   async function traceCard(box, b) {
     const t = await api("GET", `/api/batches/${b.id}/trace`), B = t.balance;
     const q = (x, u) => x == null ? "–" : `${+Number(x).toFixed(u === "kg" || u === "L" ? 3 : Math.abs(x) < 10 ? 2 : 1)} ${u || ""}`;
@@ -3137,8 +3273,14 @@
   }
 
   // getData(): {yield, costs} (analysis or /yield); reload(): fetch again and re-render
+  const CONS = it => !["rice", "water", "product"].includes(it.category) ? (it.category === "cons" ? 2 : 1) : 0;
+  const COSTS_HELP = "Ingredients and consumables from the inventory. Booked: the amounts taken from lots, at the lot prices. "
+    + "Not booked yet (a planned batch, an entry without a lot): ≈ an estimate at the price of the inventory item the plan links "
+    + "or of the same name (its last lot received up to the start of the batch, else its default price); water at the price of "
+    + "the planned blend. Without either: no price. Per litre: the genshu, and the sake diluted to the bottling ABV (its water "
+    + "counted too) — expected until pressing is logged. Consumables (disinfectant, filter paper …): booked from their lots below.";
   function costsCard(box, b, getData, reload) {
-    let edit = null;                                   // working copy of the batch's prices
+    let form = null;                                   // the consumables entry being edited
     function render() {
       const data = getData();
       if (!data) return;
@@ -3147,48 +3289,85 @@
       const bott = y.dilution ? y.dilution.target_abv : y.bottling_abv, basis = c.volume_basis;
       const tile = (lbl, val, sub) => `<div class="stat"><div class="lbl">${lbl}</div><div class="val">${val}</div><div class="sub">${sub}</div></div>`;
       const src = c.amounts_source === "plan" ? "from the plan" : c.amounts_source === "logged" ? "as logged" : "as logged, else the plan";
-      const rice = c.rice_lots.length ? `rice: dry input of the ${c.rice_lots.join(" and ")} lots` : "";
+      const est = c.lines.filter(l => l.estimate).length, booked = c.lines.filter(l => l.source === "lot").length;
+      const price = l => l.price == null ? '<span class="warnc">no price</span>'
+        : `${fx(l.price, l.price < 0.1 ? 4 : 2)} ${cur}/${esc(l.price_unit)}`;
+      const consRows = c.consumables || [];
       box.innerHTML = `<section class="card">
         <div class="card-head"><div class="htitle"><h2>Costs</h2>
-          <span class="help" data-tip="Ingredients × prices, plus the per-batch items. Per litre: the genshu, and the sake diluted to the bottling ABV (its water counted too) — expected until pressing is logged. Prices: an inventory item of the same name (its last lot received up to the start of the batch, else its default price), else the price list — each batch keeps its own copy of it, made when the batch is created (📦 Inventory → Prices).">?</span></div></div>
+          <span class="help" data-tip="${esc(COSTS_HELP)}">?</span></div></div>
         <div class="stats">
-          ${tile("Total", money(c.total), c.missing.length ? `<span class="warnc">${c.missing.length} without a price</span>` : `${c.lines.length} items`)}
+          ${tile("Total", money(c.total), c.missing.length ? `<span class="warnc">${c.missing.length} without a price</span>`
+            : est ? `${money(c.estimated)} of it estimated` : booked ? "all booked from lots" : "")}
           ${tile("Per litre genshu", money(c.per_l_genshu), `${LTR(c.genshu_l)} ${basis}`)}
           ${tile(`Per litre at ${fx(bott, 1)} %`, money(c.per_l_bottled), `${LTR(c.final_l)} ${basis}`)}
         </div>
         <div class="tablewrap"><table class="list mtable costs">
           <thead><tr><th>Item</th><th>Amount</th><th>Price</th><th>Cost [${cur}]</th><th>Share [%]</th></tr></thead>
-          <tbody>${c.lines.map(l => `<tr><td class="nm">${esc(l.name)}</td><td>${amountText(l.amount, l.unit)}</td>
-            <td>${l.price == null ? '<span class="warnc">no price</span>' : `${fx(l.price, 2)} ${cur}/${esc(l.price_unit)}`}${priceSrc(l, c)}</td>
-            <td>${fx(l.cost, 2)}</td><td>${fx(l.share_pct, 0)}</td></tr>`).join("")}
-            ${c.dilution_l ? `<tr class="dimrow"><td class="nm">Water for the dilution</td><td>${amountText(c.dilution_l * 1000, "ml")}</td>
-              <td></td><td>${fx(c.dilution_cost, 2)}</td><td></td></tr>` : ""}</tbody>
+          <tbody>${c.lines.map(l => `<tr${l.estimate ? ' class="estrow"' : ""}><td class="nm">${esc(l.name)}${l.consumable ? ' <span class="dim">consumable</span>' : ""}</td>
+            <td>${amountText(l.amount, l.unit)}</td><td>${price(l)}${priceSrc(l)}</td>
+            <td>${l.cost == null ? "–" : (l.estimate ? "≈ " : "") + fx(l.cost, 2)}</td><td>${fx(l.share_pct, 0)}</td></tr>`).join("")
+            || '<tr><td colspan="5" class="hint">Nothing yet.</td></tr>'}
+            ${(c.dilution_lots || []).map(l => `<tr class="dimrow"><td class="nm">${esc(l.name)} <span class="dim">dilution</span></td>
+              <td>${amountText(l.amount, l.unit)}</td><td>${price(l)}${priceSrc(l)}</td><td>${l.cost == null ? "–" : (l.estimate ? "≈ " : "") + fx(l.cost, 2)}</td><td></td></tr>`).join("")}</tbody>
           <tfoot><tr><th class="nm">Total</th><th></th><th></th><th>${fx(c.total, 2)}</th><th></th></tr></tfoot>
         </table></div>
-        <p class="hint">Amounts ${src}${rice ? "; " + rice : ""}. Prices: ${c.lines.some(l => l.source === "item") ? "📦 inventory items of the same name, else " : ""}${c.prices_own ? "this batch's own" : "the current price list"}.
-          The water for the dilution only counts for the price per litre at ${fx(bott, 1)} %.</p>
-        <details class="bset" id="cpDet"${edit ? " open" : ""}><summary>Prices of this batch</summary>
-          <div id="cpEd"></div>
-          <div class="btns"><button id="cpSave" class="go">Save prices</button><button id="cpCopy">Copy the current price list</button></div>
-        </details>
+        <p class="hint">Amounts ${src}. 📦 booked from a lot · ≈ estimated (not booked yet). The water for the dilution only counts
+          for the price per litre at ${fx(bott, 1)} %.</p>
+        <h3 class="subhead">Consumables</h3>
+        ${consRows.length ? `<div class="tablewrap"><table class="list ccons"><thead><tr><th>Date</th><th>Used</th><th>Cost [${cur}]</th><th></th></tr></thead>
+          <tbody>${consRows.map(e => `<tr><td>${fmtDate(e.ts)}</td>
+            <td class="nm">${e.rows.map(r => `${r.item_id ? `<a href="#inventory/${r.item_id}">${esc(r.name)}</a>` : esc(r.lot_ref || "–")}${r.code ? ` <span class="dim">lot ${esc(r.code)}</span>` : ""} · ${fx(r.qty, r.qty < 10 ? 2 : 0)} ${esc(r.unit || "")}`).join("<br>")}${e.note ? `<div class="sub">${esc(e.note)}</div>` : ""}</td>
+            <td>${fx(e.rows.reduce((s, r) => s + (r.cost || 0), 0), 2)}</td>
+            <td><button class="x" data-cedit="${e.id}" title="Edit">✎</button></td></tr>`).join("")}</tbody></table></div>`
+          : '<p class="hint">Disinfectant, filter paper, gloves …: items of the inventory (category Consumables), booked here from their lots.</p>'}
+        <div id="cnForm"></div>
+        <div class="btns"><button id="cnAdd">+ Consumables</button></div>
       </section>`;
-      const det = $("cpDet");
-      const mount = () => {
-        if (!edit) edit = structuredClone(c.prices);
-        pricesEditor($("cpEd"), edit, () => setDirty(true), c.lines.filter(l => l.key === "item").map(l => l.name));
-      };
-      if (edit) mount();
-      det.ontoggle = () => { if (det.open && !$("cpEd").children.length) mount(); };
-      const put = async prices => {
+      $("cnAdd").onclick = () => openForm({ ts: Date.now() / 1000, rows: [], note: "" });
+      box.querySelectorAll("[data-cedit]").forEach(bt => bt.onclick = () => openForm(consRows.find(e => e.id === +bt.dataset.cedit)));
+      if (form) openForm(form);
+    }
+    async function openForm(e) {
+      if (!INV) await loadInv();
+      form = e;
+      const isNew = e.id == null, fb = $("cnForm");
+      const row = r => `<div class="wfrow">${lotSelect(null, invChoices(CONS, r.inv_lot), r.inv_lot, "data-clot")}
+        <input type="number" step="any" min="0" data-cqty value="${r.qty ?? ""}" placeholder="qty"><span class="dim" data-cunit></span>
+        <button class="x" type="button" data-cdel title="Remove">✕</button></div>`;
+      fb.innerHTML = `<div class="mform">
+          <label>Date<input type="datetime-local" id="cnTs" value="${localInput(e.ts)}"></label>
+          <div class="wfrows" id="cnRows">${(e.rows.length ? e.rows : [{}]).map(row).join("")}</div>
+          <button class="x" type="button" id="cnRow">+ row</button>
+          <div class="sub">Amounts in the unit the item is kept in. Not in the list: + Item in 📦 Inventory (category Consumables) with a lot.</div>
+          <label class="notes">Note<input class="txt" id="cnNote" value="${esc(e.note || "")}"></label>
+          <div class="btns"><button id="cnSave" class="go">Save</button><button id="cnCancel">Cancel</button>
+            ${isNew ? "" : '<button id="cnDel" class="stop">Delete</button>'}</div></div>`;
+      const wire = () => fb.querySelectorAll(".wfrow").forEach(r => {
+        const unit = () => { const i = lotInfo(r.querySelector("[data-clot]").value); r.querySelector("[data-cunit]").textContent = i ? i.it.unit : ""; };
+        r.querySelector("[data-clot]").onchange = () => { unit(); setDirty(true); };
+        r.querySelector("[data-cdel]").onclick = () => { r.remove(); setDirty(true); };
+        unit();
+      });
+      wire();
+      $("cnRow").onclick = () => { $("cnRows").insertAdjacentHTML("beforeend", row({})); wire(); };
+      const close = () => { form = null; fb.innerHTML = ""; setDirty(false); };
+      $("cnCancel").onclick = close;
+      $("cnSave").onclick = async () => {
+        const rows = [...fb.querySelectorAll(".wfrow")].map(r => ({ inv_lot: +r.querySelector("[data-clot]").value || null,
+          qty: +r.querySelector("[data-cqty]").value || 0 })).filter(r => r.inv_lot && r.qty > 0);
+        const body = { ts: new Date($("cnTs").value).getTime() / 1000, kind: "consume", data: { rows }, note: $("cnNote").value };
+        if (isNaN(body.ts)) { alert("Pick a date."); return; }
+        if (!rows.length) { alert("Choose a lot and the amount used."); return; }
         try {
-          const nb = await api("PUT", "/api/batches/" + b.id, { settings: { prices } });
-          b.settings = nb.settings; edit = null; setDirty(false); await reload();
-        } catch (e) { fail(e); }
+          invAfter(isNew ? await api("POST", `/api/batches/${b.id}/events`, body)
+            : await api("PUT", `/api/batches/${b.id}/events/${e.id}`, body));
+          close(); await reload();
+        } catch (err) { fail(err); }
       };
-      $("cpSave").onclick = () => { if (!edit) mount(); put(edit); };
-      $("cpCopy").onclick = async () => {
-        if (!confirm("Replace this batch's prices with the current price list?")) return;
-        try { await put(await api("GET", "/api/brewing/prices")); } catch (e) { fail(e); }
+      if ($("cnDel")) $("cnDel").onclick = async () => {
+        if (!confirm("Delete these consumables? Their lots get the amounts back.")) return;
+        try { await api("DELETE", `/api/batches/${b.id}/events/${e.id}`); INV = null; close(); await reload(); } catch (err) { fail(err); }
       };
     }
     render();
@@ -3722,7 +3901,7 @@
   }
 
   // helpers shared with water.js (loaded after this file)
-  window.brewingKit = { $, esc, fx, api, fail, fmtDate, setDirty, pricesEditor, flash };
+  window.brewingKit = { $, esc, fx, api, fail, fmtDate, setDirty, flash };
 
   // ───────────────────────────────────────── routing
   document.addEventListener("viewshown", e => {

@@ -638,7 +638,7 @@ body:not(.pro) .proonly { display:none !important; }
 #bTrace .ok { color:var(--rh); }
 .trq { display:block; max-width:420px; margin:.4rem 0 .8rem; }
 .trq input { width:100%; }
-#bTrace table a, #view-inventory .ivinfo a, #view-water table a, #view-water .sub a { color:var(--accent); }
+#bTrace table a, #view-inventory .ivinfo a, #view-water table a, #view-water .sub a, table.ccons a { color:var(--accent); }
 .cursel { display:flex; align-items:center; gap:8px; }
 .cursel select { width:auto; min-width:80px; }
 #cuBox .cuopt { display:flex; align-items:center; gap:8px; margin:6px 0; font-size:14px; }
@@ -649,3 +649,18 @@ body:not(.pro) .proonly { display:none !important; }
 .wrank b { min-width:1.2em; text-align:right; color:var(--muted, #8a8f98); font-weight:600; }
 .wrank button.x { padding:0 4px; }
 .wrank button.x[disabled] { opacity:.25; cursor:default; }
+.lrows { display:flex; flex-direction:column; gap:4px; }
+.lrow { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.lrow select { flex:1 1 180px; min-width:0; font-size:.8rem; }
+.exrow .lrow input[type=number] { width:80px; }
+.lrow input[type=number] { width:90px; }
+.lrow input.txt { width:120px; }
+.lrfoot { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:4px 0 8px; }
+.lrlbl { font-size:12px; color:var(--muted, #8a8f98); margin:6px 0 2px; }
+.exrow { display:block; border-top:1px solid var(--line, rgba(255,255,255,.08)); padding:6px 0; margin:0; }
+.exrow .exhead { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.exrow .exlots { margin-left:0; min-width:0; }
+.exrow .lrow select { flex:1 1 100%; width:100%; max-width:100%; }
+.lrow [data-lrav] { font-size:.75rem; }
+.costs tr.estrow td { color:var(--muted, #8a8f98); }
+.costs tr.estrow td.nm { color:inherit; }

@@ -10,7 +10,7 @@ Stored in data/brewing.db (SQLite), separate from the high-volume telemetry.
              additions, measurements, notes, tasks done, pressing, dilution
   reference_curves  reference courses: Baumé and ABV per moromi day ± SD
              (sake/reference.py); a plan names one (plan.reference)
-  meta       schema version, seeding flag, instrument settings, price list
+  meta       schema version, seeding flag, instrument settings, currency
   water_sources, water_profiles  brewing-water library (sake/water.py, schema 5):
              analyses of waters, target profiles with must / should limits;
              since schema 8 the waters are inventory items (category water),
@@ -65,7 +65,6 @@ Endpoints (JSON):
   POST /api/calc/quick                a sample without a batch: SG, Baumé, SMV, ABV, extract, san-do
   POST /api/calc/blend                {components, targets}: blend sake and water, open volumes solved
   GET  /api/calc/sources              pressed / analysed batches: tank volume, latest sake analysis
-  GET/PUT /api/brewing/prices         price list for new batches (sake/costs.py)
   GET  /api/brewing/status            schema version, read-only state
   GET  /api/brewing/audit             change log: ?table=&id=, ?batch=, ?limit=
   GET  /api/water                     values, sources (the inventory's water items), profiles
@@ -77,10 +76,9 @@ Endpoints (JSON):
   POST /api/water/apply               blend -> plan.water + salt additions of a template / planned batch
 
 PUT /api/batches/<id> also takes {settings: {tracker, brix_offset,
-abv_offset, warning limits, moves, prices}}, editable in every state; moves =
-schedule anchors moved by hand {stage | "press": unix time}; prices = the
-batch's own price list (copied from the current one when it is created;
-null = follow the current list).
+abv_offset, warning limits, moves}}, editable in every state; moves =
+schedule anchors moved by hand {stage | "press": unix time}. The costs of a
+batch come from the inventory (sake/costs.py).
 """
 
 from __future__ import annotations
@@ -102,6 +100,7 @@ from sake import batch as B
 from sake import calc as CALC
 from sake import costs as C
 from sake import export as X
+from sake import inventory as INV
 from sake import koji as K
 from sake import plan as P
 from sake import reference as RF
@@ -115,7 +114,7 @@ DEVICES = None   # () -> [device ids]: known trackers, set by init()
 RUNS = None      # () -> [{t0, t1, ongoing, steps}]: fermenter runs, set by init()
 SERIES = None    # (t0, t1) -> ([(ts, core, chamber, rh, heater)], steps): fermenter log
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 # Baseline = the layout of schema 3. init() creates it for a new database and
 # then applies the numbered migrations (MIGRATIONS) up to SCHEMA_VERSION, so a
@@ -317,7 +316,76 @@ def _m8(c):
                   (nm, src["price_l"], json.dumps(fields), src["note"], uid, now, now))
 
 
-MIGRATIONS = {4: _m4, 5: _m5, 6: _m6, 7: _m7, 8: _m8}      # version -> step from version - 1
+def _m9(c):
+    """Schema 9: the costs come from the inventory only.
+    - Lot rows: a rice lot, its koji-kin and each extra of an addition named
+      one lot (inv_lot / lot_ref, kin_lot / kin_ref); now a list of rows
+      [{inv_lot | lot_ref, qty}] (lots, kin_lots), so an amount can come from
+      several lots. The bookings stay as they are.
+    - The price list: a saved one (meta 'prices') becomes inventory items
+      with default prices where no item of the name exists (additions:
+      chemicals, yeast: cultures; per batch: consumables; rice and water
+      only without any item of their category); its currency is meta
+      'currency'. The price lists the batches kept are no longer read."""
+    for eid, kind, data in c.execute("SELECT id, kind, data FROM batch_events WHERE kind IN ('rice', 'addition')"
+                                     ).fetchall():
+        d = json.loads(data or "{}")
+        if not isinstance(d, dict):
+            continue
+        new = dict(d)
+        if kind == "rice":
+            for key, total, lk, rk in (("lots", "input_g", "inv_lot", "lot_ref"), ("kin_lots", "kin_g", "kin_lot", "kin_ref")):
+                rows = INV.entry_lots(new, new.get(total), key, lk, rk)
+                new.pop(lk, None)
+                new.pop(rk, None)
+                if rows:
+                    new[key] = rows
+        elif isinstance(new.get("extras"), list):
+            ex = []
+            for x in new["extras"]:
+                if isinstance(x, dict):
+                    rows = INV.entry_lots(x, x.get("amount"))
+                    x = {k: v for k, v in x.items() if k not in ("inv_lot", "lot_ref")}
+                    if rows:
+                        x["lots"] = rows
+                ex.append(x)
+            new["extras"] = ex
+        if new != d:
+            c.execute("UPDATE batch_events SET data=? WHERE id=?", (json.dumps(new), eid))
+    row = c.execute("SELECT value FROM meta WHERE key='prices'").fetchone()
+    if not row:
+        return
+    p = C.list_items(json.loads(row[0] or "{}"))
+    c.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('currency', ?)", (p["currency"],))
+    live = c.execute("SELECT category, name FROM inv_items WHERE deleted IS NULL").fetchall()
+    names, cats = {n.lower() for _, n in live}, {k for k, _ in live}
+    units = {}                                     # the unit the plans give an addition in
+    for (plan,) in c.execute("SELECT plan FROM templates WHERE deleted IS NULL UNION ALL "
+                             "SELECT plan FROM batches WHERE deleted IS NULL").fetchall():
+        for a in (json.loads(plan or "{}") or {}).get("additions") or []:
+            if isinstance(a, dict) and a.get("name") and a.get("unit") in ("g", "ml"):
+                units.setdefault(str(a["name"]).lower(), a["unit"])
+    now = time.time()
+
+    def add(category, name, unit, price, data=None):
+        if name.lower() in names:
+            return
+        names.add(name.lower())
+        c.execute("INSERT INTO inv_items (category, name, unit, price, data, note, uid, created, updated, created_by, "
+                  "updated_by) VALUES (?, ?, ?, ?, ?, 'from the price list', ?, ?, ?, 'migration', 'migration')",
+                  (category, name, unit, price, json.dumps(data or {}), _uid(), now, now))
+    for x in p["items"]:
+        yeast = "yeast" in x["name"].lower() and "nutrient" not in x["name"].lower()
+        add("micro" if yeast else "chem", x["name"], units.get(x["name"].lower(), "g"), x["price"])
+    for x in p["fixed"]:
+        add("cons", x["name"], "pcs", x["cost"])
+    if p["rice_kg"] is not None and "rice" not in cats:
+        add("rice", "Rice", "kg", p["rice_kg"])
+    if p["water_l"] is not None and "water" not in cats:
+        add("water", "Water", "L", p["water_l"], {"kind": "tap"})
+
+
+MIGRATIONS = {4: _m4, 5: _m5, 6: _m6, 7: _m7, 8: _m8, 9: _m9}      # version -> step from version - 1
 
 
 def _jrow(alias: str, cols: list[str]) -> str:
@@ -607,9 +675,9 @@ def instruments():
         return jsonify(_instruments(c))
 
 
-def _prices(c) -> dict:
-    row = c.execute("SELECT value FROM meta WHERE key='prices'").fetchone()
-    return C.clean(json.loads(row["value"]) if row else None)
+def _currency(c) -> str:
+    """The currency of all prices (inventory, costs): meta 'currency'."""
+    return _meta(c, "currency") or "€"
 
 
 def _inv(c, batch) -> dict:
@@ -617,14 +685,6 @@ def _inv(c, batch) -> dict:
     start) and what it booked from inventory lots."""
     return {"items": inventory_api.price_index(c, batch.get("started")),
             "used": inventory_api.used(c, batch["id"]) if batch.get("id") else []}
-
-
-@bp.route("/api/brewing/prices", methods=["GET", "PUT"])
-def prices():
-    with _conn() as c:
-        if request.method == "PUT":
-            _meta_set(c, "prices", json.dumps(C.clean(_body())))
-        return jsonify(_prices(c))
 
 
 def _default_tracker() -> str:
@@ -844,8 +904,7 @@ def batches():
             ins = _instruments(c)
             settings = B.clean_settings({"tracker": _default_tracker(),
                                          "brix_offset": ins["brix_offset"],
-                                         "abv_offset": ins["abv_offset"],
-                                         "prices": _prices(c)})
+                                         "abv_offset": ins["abv_offset"]})
             bid = _insert(c, "batches", name=name, template_id=b.get("template_id"),
                           plan=json.dumps(P.normalize(plan)), settings=json.dumps(settings))
             return jsonify(_batch(c.execute("SELECT * FROM batches WHERE id=?", (bid,)).fetchone()))
@@ -1113,9 +1172,9 @@ def analysis(bid):
         batch, err = _started(c, bid)
         if err:
             return err
-        evs, prices, ref, snap = _events(c, bid), _prices(c), _ref_for(c, batch["plan"]), _snapshots(c, bid)
+        evs, cur, ref, snap = _events(c, bid), _currency(c), _ref_for(c, batch["plan"]), _snapshots(c, bid)
         inv = _inv(c, batch)
-    return jsonify(B.analyze(batch, evs, _tracker_temps(batch, snap), now=time.time(), prices=prices, reference=ref,
+    return jsonify(B.analyze(batch, evs, _tracker_temps(batch, snap), now=time.time(), currency=cur, reference=ref,
                              inv=inv))
 
 
@@ -1125,13 +1184,13 @@ def batch_yield(bid):
         row = _get_batch(c, bid)
         if not row:
             return _err("no such batch", 404)
-        batch, evs, prices = _batch(row), _events(c, bid), _prices(c)
+        batch, evs, cur = _batch(row), _events(c, bid), _currency(c)
         ref, snap, inv = _ref_for(c, batch["plan"]), _snapshots(c, bid), _inv(c, batch)
     if batch["started"]:                 # with the forecast's ABV
-        an = B.analyze(batch, evs, _tracker_temps(batch, snap), now=time.time(), prices=prices, reference=ref,
+        an = B.analyze(batch, evs, _tracker_temps(batch, snap), now=time.time(), currency=cur, reference=ref,
                        inv=inv)
         return jsonify({"yield": an["yield"], "costs": an["costs"]})
-    return jsonify(B._finite(B.production(batch, evs, prices, inv=inv)))
+    return jsonify(B._finite(B.production(batch, evs, cur, inv=inv)))
 
 
 @bp.route("/api/batches/<int:bid>/preview", methods=["POST"])
@@ -1339,12 +1398,12 @@ def _export_parts(bid):
         row = _get_batch(c, bid)
         if not row:
             return None
-        batch, evs, prices, snap = _batch(row), _events(c, bid), _prices(c), _snapshots(c, bid)
+        batch, evs, cur, snap = _batch(row), _events(c, bid), _currency(c), _snapshots(c, bid)
         koji, ref = _koji(c, batch, evs, snap)["lots"], _ref_for(c, batch["plan"])
         inv = _inv(c, batch)
-    an = (B.analyze(batch, evs, _tracker_temps(batch, snap), now=time.time(), prices=prices, reference=ref, inv=inv)
+    an = (B.analyze(batch, evs, _tracker_temps(batch, snap), now=time.time(), currency=cur, reference=ref, inv=inv)
           if batch["started"] else None)
-    prod = an if an else B._finite(B.production(batch, evs, prices, inv=inv))
+    prod = an if an else B._finite(B.production(batch, evs, cur, inv=inv))
     return batch, an, B.lots(batch, evs), B.schedule(batch, evs), koji, prod
 
 
@@ -1440,12 +1499,16 @@ def _x_lots(c, data: dict) -> dict:
             if label:
                 d[ref_key] = label
         return d
-    d = ref(ref(data), "kin_lot", "kin_ref")
+
+    def rows(d, key):
+        if isinstance(d.get(key), list):
+            d[key] = [ref(x) for x in d[key] if isinstance(x, dict)]
+        return d
+    d = rows(rows(ref(ref(data), "kin_lot", "kin_ref"), "lots"), "kin_lots")
     if isinstance(d.get("extras"), list):
-        d["extras"] = [ref(x) if isinstance(x, dict) else x for x in d["extras"]]
-    for k in ("water_from", "pack"):
-        if isinstance(d.get(k), list):
-            d[k] = [ref(x) for x in d[k] if isinstance(x, dict)]
+        d["extras"] = [rows(ref(x), "lots") if isinstance(x, dict) else x for x in d["extras"]]
+    for k in ("water_from", "pack", "rows"):
+        rows(d, k)
     d.pop("kasu_item", None)                          # products of this inventory
     if isinstance(d.get("bottles"), list):
         d["bottles"] = [{k: v for k, v in x.items() if k != "inv_item"} if isinstance(x, dict) else x
@@ -1702,10 +1765,15 @@ def _x_batch_in(c, b: dict, i: int, plan_in, tmap: dict, notes: list) -> dict:
         data = dict(e["data"]) if isinstance(e.get("data"), dict) else {}
         for k in ("inv_lot", "kin_lot", "kasu_item"):    # lots and items of another inventory: not here
             data.pop(k, None)
-        for k in ("extras", "water_from", "pack", "bottles"):
+        strip = lambda r: {x: v for x, v in r.items() if x not in ("inv_lot", "inv_item")} if isinstance(r, dict) else r
+        for k in ("extras", "water_from", "pack", "bottles", "lots", "kin_lots", "rows"):
             if isinstance(data.get(k), list):
-                data[k] = [{x: v for x, v in r.items() if x not in ("inv_lot", "inv_item")} if isinstance(r, dict) else r
-                           for r in data[k]]
+                data[k] = [strip(r) for r in data[k]]
+        if isinstance(data.get("extras"), list):
+            data["extras"] = [{**x, "lots": [strip(r) for r in x["lots"]]}
+                              if isinstance(x, dict) and isinstance(x.get("lots"), list) else x for x in data["extras"]]
+        if e.get("kind") == "consume" and not INV.lot_rows(data.get("rows")):
+            continue                               # consumables of lots the file does not name
         if e.get("kind") == "addition":
             for k in ("kakemai_lot", "koji_lot"):
                 if k in data:
@@ -1813,12 +1881,14 @@ def _water_settings(c) -> dict:
 
 def _salt_prices(c) -> dict:
     """salt key -> price per kg: the inventory item linked to the salt (its
-    last lot price, else its default price), else the price list (by the
-    addition name)."""
-    items = {i["name"]: i["price"] for i in _prices(c)["items"]}
-    inv = inventory_api.salt_items(c)
-    return {k: inv[k]["price"] if k in inv and inv[k]["price"] is not None else items.get(s.addition)
-            for k, s in W.SALTS.items()}
+    last lot price, else its default price), else an item of the addition's
+    name kept in g or kg."""
+    inv, index = inventory_api.salt_items(c), inventory_api.price_index(c, None)
+    out = {}
+    for k, s in W.SALTS.items():
+        hit = INV.lookup(index, s.addition, "g") if k not in inv else None
+        out[k] = inv[k]["price"] if k in inv else hit["price"] if hit and not hit.get("convert") else None
+    return out
 
 
 def _wprofile(row) -> dict:
@@ -1839,7 +1909,7 @@ def water():
         sources = inventory_api.waters(c)
         profiles = _builtin_profiles() + [_wprofile(r) for r in c.execute(
             f"SELECT * FROM water_profiles WHERE {LIVE} ORDER BY name COLLATE NOCASE")]
-        currency = _prices(c)["currency"]
+        currency = _currency(c)
     salts = [{"key": k, "name": s.name, "formula": s.formula, "addition": s.addition, "note": s.note,
               "fractions": s.fractions, "max_g_l": s.max_g_l, "price_kg": prices[k], "item": inv.get(k),
               "available": k in st["salts"]} for k, s in W.SALTS.items()]
