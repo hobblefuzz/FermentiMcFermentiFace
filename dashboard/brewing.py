@@ -104,6 +104,7 @@ from sake import inventory as INV
 from sake import koji as K
 from sake import plan as P
 from sake import reference as RF
+from sake import schedule as S
 from sake import water as W
 
 bp = Blueprint("brewing", __name__)
@@ -114,7 +115,7 @@ DEVICES = None   # () -> [device ids]: known trackers, set by init()
 RUNS = None      # () -> [{t0, t1, ongoing, steps}]: fermenter runs, set by init()
 SERIES = None    # (t0, t1) -> ([(ts, core, chamber, rh, heater)], steps): fermenter log
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 # Baseline = the layout of schema 3. init() creates it for a new database and
 # then applies the numbered migrations (MIGRATIONS) up to SCHEMA_VERSION, so a
@@ -385,7 +386,34 @@ def _m9(c):
         add("water", "Water", "L", p["water_l"], {"kind": "tap"})
 
 
-MIGRATIONS = {4: _m4, 5: _m5, 6: _m6, 7: _m7, 8: _m8, 9: _m9}      # version -> step from version - 1
+def _m10(c):
+    """Schema 10: tasks of the schedule get an action (sake/schedule.py): the
+    stage's amounts task logs its addition, the end step the pressing, tasks
+    after it the steps (bottling, hiire, ori-biki, storage, filtration,
+    dilution), by their wording; tasks after pressing hang on the step before
+    them (same planned day). Templates and batches; ticks stay as they are."""
+    for table in ("templates", "batches"):
+        for rid, plan in c.execute(f"SELECT id, plan FROM {table}").fetchall():
+            p = json.loads(plan or "{}")
+            tasks = p.get("tasks") if isinstance(p, dict) else None
+            if not isinstance(tasks, list) or not tasks:
+                continue
+            tasks = [t for t in tasks if isinstance(t, dict) and t.get("id") and isinstance(t.get("anchor"), str)]
+            for t in tasks:
+                t["name"] = str(t.get("name") or "")
+                try:
+                    t["offset"] = float(t.get("offset") or 0)
+                except (TypeError, ValueError):
+                    t["offset"] = 0.0
+            stages = [s.get("name") for s in p.get("stages") or [] if isinstance(s, dict)]
+            end = (p.get("process") or {}).get("end_name") or "Pressing"
+            new = S.suggest_actions(tasks, stages, end)
+            if new != p["tasks"]:
+                p["tasks"] = new
+                c.execute(f"UPDATE {table} SET plan=? WHERE id=?", (json.dumps(p), rid))
+
+
+MIGRATIONS = {4: _m4, 5: _m5, 6: _m6, 7: _m7, 8: _m8, 9: _m9, 10: _m10}      # version -> step from version - 1
 
 
 def _jrow(alias: str, cols: list[str]) -> str:
@@ -1707,7 +1735,13 @@ def import_bundle(d, dry=False) -> dict:
                 p = dict(p) if isinstance(p, dict) else {}
                 p["reference"] = ref(p.get("reference"))
                 p["water"] = _x_water(c, p.get("water"))
-                return P.normalize(p)
+                old = isinstance(p.get("tasks"), list) and not any(isinstance(t, dict) and "action" in t for t in p["tasks"])
+                p = P.normalize(p)
+                if old:                         # a file from before schema 10: actions as the migration gives them
+                    p["tasks"] = S.suggest_actions(p["tasks"], [s["name"] for s in p["stages"]],
+                                                   (p.get("process") or {}).get("end_name") or "Pressing")
+                    p = P.normalize(p)
+                return p
 
             for i, t in enumerate(tpls_in):
                 name = str(t.get("name") or "").strip()[:100] or f"Imported template {i + 1}"

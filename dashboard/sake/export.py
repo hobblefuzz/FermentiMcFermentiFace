@@ -56,7 +56,8 @@ def measurement_rows(an: dict | None) -> list[list]:
 def schedule_rows(sched: dict) -> list[list]:
     rows = [["Date", "Day [d]", "Anchor", "Task", "Temperature", "Amounts", "Note", "Done"]]
     for t in sched["tasks"]:
-        rows.append([_dt(t["ts"]), _r(t["day"], 2), t["anchor"] + (f" {t['offset']:+g} d" if t["offset"] else ""),
+        anchor = t.get("anchor_label") or t["anchor"]               # a step after pressing: its name
+        rows.append([_dt(t["ts"]), _r(t["day"], 2), anchor + (f" {t['offset']:+g} d" if t["offset"] else ""),
                      t["name"], t["temp"], t["amounts_text"], t["note"], _dt(t["done_ts"])])
     return rows
 

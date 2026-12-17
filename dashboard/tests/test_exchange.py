@@ -153,6 +153,25 @@ class Exchange(unittest.TestCase):
         self.assertEqual(self.c.get("/api/templates/export.json?ids=x").status_code, 400)
         self.assertEqual(self.c.get("/api/templates/99/export.json").status_code, 404)
 
+    def test_older_files_get_task_actions(self):
+        """A file from before schema 10 (tasks without actions): actions by the wording, as the migration."""
+        self.make_batch()
+        x = self.c.get("/api/templates/1/export.json").get_json()
+        for t in x["templates"][0]["plan"]["tasks"]:
+            t.pop("action", None)
+            if t["anchor"].startswith("task:"):            # the old defaults hung on pressing
+                t["anchor"], t["offset"] = "press", {"hiire1": 14, "storage": 14}.get(t["id"], 56)
+        res = self.ok(self.c.post("/api/import", json=x))
+        tasks = {t["id"]: t for t in self.c.get(f"/api/templates/{res['templates'][0]['id']}").get_json()["plan"]["tasks"]}
+        self.assertEqual([(tasks[k]["action"], tasks[k]["anchor"], tasks[k]["offset"]) for k in ("hiire1", "storage", "t20")],
+                         [("step:hiire", "task:oribiki", 14), ("step:storage", "task:hiire1", 0),
+                          ("step:bottling", "task:storage", 42)])
+        # a file with actions keeps them as they are
+        x["templates"][0]["plan"]["tasks"] = [{"id": "a", "anchor": "press", "offset": 3, "name": "Bottle", "action": ""}]
+        res = self.ok(self.c.post("/api/import", json=x))
+        t = self.c.get(f"/api/templates/{res['templates'][0]['id']}").get_json()["plan"]["tasks"][0]
+        self.assertEqual((t["action"], t["anchor"]), ("", "press"))
+
     def test_files_that_cannot_be_imported(self):
         x = self.c.get("/api/templates/export.json").get_json()
         err = lambda body, code=400: self.ok(self.c.post("/api/import", data=body if isinstance(body, str)

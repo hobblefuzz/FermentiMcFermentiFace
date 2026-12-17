@@ -278,7 +278,7 @@ Grafana or Prometheus installations yet** — only against stand-ins in
 | PUT | `/api/batches/<id>/reference` | the reference course the batch is compared with (also after the start) |
 | GET | `/api/batches/<id>/koji` | koji lots with their fermenter run (chart data, key figures) and the detected runs |
 | GET | `/api/brewing/links` | which batch a tracker or a fermenter run belongs to |
-| GET | `/api/batches/<id>/schedule` | tasks with dates; stages logged or moved shift what follows |
+| GET | `/api/batches/<id>/schedule` | tasks with dates; stages and steps logged or moved shift what follows; a task with an action (addition, pressing, dilution, step) is done by its entry |
 | PUT | `/api/batches/<id>/tasks` | the batch's tasks (any status) |
 | GET | `/api/batches/<id>/yield` | expected / pressed yield, dilution to the bottling ABV, costs |
 | GET | `/api/batches/<id>/export.xlsx` · `export.csv` · `schedule.ics` | workbook · measurements · open tasks as calendar |

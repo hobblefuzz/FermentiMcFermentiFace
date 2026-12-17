@@ -112,9 +112,18 @@ def _tares(v) -> list:
 
 
 def clean_data(kind: str, data) -> dict:
-    """Payload of an event, type-checked; empty fields are dropped."""
+    """Payload of an event, type-checked; empty fields are dropped. Entries
+    that do a task of the schedule (addition, press, dilution, step) may name
+    it: data.task (sake/schedule.py)."""
     if not isinstance(data, dict):
         return {}
+    out = _clean_data(kind, data)
+    if kind in S.EVENT_KINDS and _text(data.get("task"), 20):
+        out["task"] = _text(data.get("task"), 20)
+    return out
+
+
+def _clean_data(kind: str, data: dict) -> dict:
     if kind == "measurement":
         out = {k: num(data.get(k)) for k in MEASUREMENT_FIELDS}
         out = {k: v for k, v in out.items() if v is not None}
@@ -903,4 +912,4 @@ def schedule(batch: dict, events: list[dict]) -> dict:
         d = end_forecast(batch, events)
         fc = {S.ANCHOR_PRESS: start + d * DAY} if d is not None else None
     return S.build(batch["plan"], batch["amounts"], start, logged if start else None,
-                   moves if start else None, done, fc)
+                   moves if start else None, done, fc, events)

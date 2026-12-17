@@ -458,14 +458,36 @@
   }
 
   // ───────────────────────────────────────── schedule (sake/schedule.py)
-  const TASKS_HELP = "Tasks hang on the start (day 0), a stage or pressing, with an offset in days. "
+  const TASKS_HELP = "Tasks hang on the start (day 0), a stage, pressing or a step after it, with an offset in days. "
     + "In a batch they move with their anchor: a stage logged later (an addition) or moved by hand shifts every later stage, "
-    + "pressing follows the pressing stage. Amounts: the planned amounts of the anchor stage, or the dry yeast.";
-  const ALBL = (n, p) => n === "start" ? "Start (day 0)" : n === "press" ? endName(p) : n;
+    + "pressing follows the pressing stage, a step after pressing takes the date it is logged. "
+    + "Logs: what doing the task means (the addition of its stage, pressing, dilution, a step such as hiire or bottling). "
+    + "Such a task has a Log button that opens the form; it is done when the entry is saved, also when the entry is made in its card. "
+    + "Amounts: the planned amounts of the anchor stage, or the dry yeast.";
+  // the name of an anchor: start, a stage, pressing, a step after pressing ("task:<id>", lbl: its name)
+  const ALBL = (n, p, lbl) => n === "start" ? "Start (day 0)" : n === "press" ? endName(p)
+    : n.startsWith("task:") ? (lbl || "a step") : n;
   const AMOUNT_OPTS = [["", "–"], ["stage", "stage amounts"], ["yeast", "dry yeast"]];
-  // planned day of an anchor in a plan (no shifts)
-  const anchorDay = (p, n) => {
+  // actions of tasks (sake/schedule.py ACTIONS): what logging the task means
+  const isMs = t => t.action === "dilution" || (t.action || "").startsWith("step:");
+  const actLbl = (a, p) => a === "addition" ? "Addition" : a === "press" ? endName(p) : a === "dilution" ? "Dilution"
+    : a.startsWith("step:") ? STEP_LBL[a.slice(5)] || "Step" : "";
+  // milestone id -> its name, numbered when a step comes more than once ("Hiire 1", "Hiire 2")
+  const msLabels = (T, p) => {
+    const ms = T.filter(isMs), out = {};
+    ms.forEach(t => { const same = ms.filter(x => x.action === t.action), l = actLbl(t.action, p);
+                      out[t.id] = same.length > 1 ? `${l} ${same.indexOf(t) + 1}` : l; });
+    return out;
+  };
+  // planned day of an anchor in a plan (no shifts); tasks: for "task:<id>" anchors
+  const anchorDay = (p, n, tasks, depth = 0) => {
     if (n === "start") return 0;
+    if (n.startsWith("task:")) {
+      const m = (tasks || p.tasks || []).find(t => t.id === n.slice(5));
+      if (!m || depth > 50) return null;
+      const d = anchorDay(p, m.anchor, tasks, depth + 1);
+      return d == null ? null : d + +m.offset;
+    }
     if (n === "press") {
       const t = p.stages.find(s => s.name === p.tome_stage);
       return t ? +t.day + +p.schedule.press_after_tome : null;
@@ -479,16 +501,36 @@
   function tasksEditor(el, tasks, getPlan, onChange, ro) {
     let T = tasks || [];
     const dis = ro ? " disabled" : "";
-    const dayOf = t => { const d = anchorDay(getPlan(), t.anchor); return d == null ? "–" : fx(d + +t.offset, 1); };
+    const dayOf = t => { const d = anchorDay(getPlan(), t.anchor, T); return d == null ? "–" : fx(d + +t.offset, 1); };
+    // does task t hang (through steps) on the task with id?
+    const hangsOn = (t, id, depth = 0) => {
+      if (!t.anchor.startsWith("task:") || depth > 50) return false;
+      const m = T.find(x => x.id === t.anchor.slice(5));
+      return !!m && (m.id === id || hangsOn(m, id, depth + 1));
+    };
+    // tasks on a step that is gone (or no step any more): on its anchor, at the same day
+    const unhook = () => {
+      for (let i = 0; i < 50; i++) {
+        const t = T.find(x => x.anchor.startsWith("task:") && !T.some(m => m.id === x.anchor.slice(5) && isMs(m)));
+        if (!t) return;
+        const m = T.find(x => x.id === t.anchor.slice(5));
+        if (m) { t.anchor = m.anchor; t.offset = +t.offset + +m.offset; } else t.anchor = "press";
+      }
+    };
     function render() {
-      const p = getPlan(), anchors = ["start", ...p.stages.map(x => x.name), "press"];
+      const p = getPlan(), stages = p.stages.map(x => x.name), base = ["start", ...stages, "press"];
+      const ml = msLabels(T, p);
+      const acts = t => [["", "–"], ...(stages.includes(t.anchor) ? [["addition", "addition of the stage"]] : []),
+        ["press", endName(p)], ["dilution", "Dilution"], ...Object.entries(STEP_LBL).map(([k, l]) => ["step:" + k, l])];
+      const anchors = t => [...base, ...T.filter(m => isMs(m) && m.id !== t.id && !hangsOn(m, t.id)).map(m => "task:" + m.id)];
       el.innerHTML = `<div class="tablewrap"><table class="ptable tasks">
-        <thead><tr><th>At</th><th>+ Days</th><th>Day [d]</th><th>Task</th><th>Temperature</th><th>Amounts</th><th>Note</th>${ro ? "" : '<th class="xcol"></th>'}</tr></thead>
+        <thead><tr><th>At</th><th>+ Days</th><th>Day [d]</th><th>Task</th><th>Logs</th><th>Temperature</th><th>Amounts</th><th>Note</th>${ro ? "" : '<th class="xcol"></th>'}</tr></thead>
         <tbody>${T.map((t, i) => `<tr data-i="${i}">
-          <td><select data-k="anchor"${dis}>${anchors.map(n => `<option value="${esc(n)}"${n === t.anchor ? " selected" : ""}>${esc(ALBL(n, p))}</option>`).join("")}</select></td>
+          <td><select data-k="anchor"${dis}>${anchors(t).map(n => `<option value="${esc(n)}"${n === t.anchor ? " selected" : ""}>${esc(ALBL(n, p, ml[n.slice(5)]))}</option>`).join("")}</select></td>
           <td><input type="number" step="0.5" data-k="offset" value="${t.offset}"${dis}></td>
           <td class="out" data-day>${dayOf(t)}</td>
           <td><textarea data-k="name" rows="2"${dis}>${esc(t.name)}</textarea></td>
+          <td><select data-k="action"${dis}>${acts(t).map(([k, l]) => `<option value="${k}"${k === (t.action || "") ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></td>
           <td><input data-k="temp" class="temp" value="${esc(t.temp)}"${dis}></td>
           <td><select data-k="amounts"${dis}>${AMOUNT_OPTS.map(([k, l]) => `<option value="${k}"${k === t.amounts ? " selected" : ""}>${l}</option>`).join("")}</select></td>
           <td><textarea data-k="note" rows="2"${dis}>${esc(t.note)}</textarea></td>
@@ -498,24 +540,30 @@
       el.querySelectorAll("tr[data-i]").forEach(tr => {
         const t = T[+tr.dataset.i];
         tr.querySelectorAll("[data-k]").forEach(inp => inp.addEventListener(inp.tagName === "SELECT" ? "change" : "input", () => {
-          t[inp.dataset.k] = inp.dataset.k === "offset" ? (inp.value === "" ? 0 : +inp.value) : inp.value;
-          tr.querySelector("[data-day]").textContent = dayOf(t);
+          const k = inp.dataset.k;
+          t[k] = k === "offset" ? (inp.value === "" ? 0 : +inp.value) : inp.value;
+          if (k === "anchor" && t.action === "addition" && !stages.includes(t.anchor)) t.action = "";
+          if (k === "anchor" || k === "action") { unhook(); onChange(T); render(); return; }   // other rows' choices change
+          if (k === "offset") el.querySelectorAll("tr[data-i]").forEach(r => { r.querySelector("[data-day]").textContent = dayOf(T[+r.dataset.i]); });
           onChange(T);
         }));
         const del = tr.querySelector("[data-del]");
-        if (del) del.onclick = () => { T.splice(+tr.dataset.i, 1); onChange(T); render(); };
+        if (del) del.onclick = () => {                  // tasks on it: on its anchor, at the same day
+          T.forEach(x => { if (x.anchor === "task:" + t.id) { x.anchor = t.anchor; x.offset = +x.offset + +t.offset; } });
+          T.splice(+tr.dataset.i, 1); unhook(); onChange(T); render();
+        };
       });
       const add = el.querySelector("[data-addtask]");
       if (add) add.onclick = () => {
         const last = T[T.length - 1];
         T.push({ id: "t" + Date.now().toString(36), anchor: last ? last.anchor : "start", offset: last ? last.offset : 0,
-                 name: "", temp: "", amounts: "", note: "" });
+                 name: "", temp: "", amounts: "", note: "", action: "" });
         onChange(T); render();
         el.querySelector("tr[data-i]:last-child textarea").focus();
       };
       const sort = el.querySelector("[data-sorttasks]");
       if (sort) sort.onclick = () => {
-        const p2 = getPlan(), d = t => (anchorDay(p2, t.anchor) ?? 1e9) + +t.offset;
+        const p2 = getPlan(), d = t => (anchorDay(p2, t.anchor, T) ?? 1e9) + +t.offset;
         T = T.map((t, i) => [t, i]).sort((x, y) => d(x[0]) - d(y[0]) || x[1] - y[1]).map(x => x[0]);
         onChange(T); render();
       };
@@ -524,9 +572,10 @@
     return { render, tasks: () => T };
   }
 
-  // the batch's schedule: tasks with dates, done ticks, moving stages / pressing
-  // forecast(): {day, source} of the pressing forecast (analysis), if any
-  function scheduleCard(box, b, forecast) {
+  // the batch's schedule: tasks with dates, done ticks, moving stages / pressing / steps
+  // forecast(): {day, source} of the pressing forecast (analysis), if any;
+  // logTask(task): opens the form of a task's action (started batches)
+  function scheduleCard(box, b, forecast, logTask) {
     let S = null, showEarlier = false, moving = null, editing = false;
     const started = !!b.started;
     const when = ts => { const d = new Date(ts * 1000), t = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -551,31 +600,38 @@
         const label = started ? when(a.ts) : `day ${fx(a.day, 0)}`;
         const can = started && a.source !== "logged";
         const fc = a.name === "press" && a.source !== "forecast" ? pressForecast() : null;
-        return `<span class="anc src-${a.source}${can ? " can" : ""}" data-a="${esc(a.name)}" title="${a.source === "logged" ? (a.name === "press" ? `${endName(b.plan).toLowerCase()} logged` : "logged as an addition")
+        return `<span class="anc src-${a.source}${can ? " can" : ""}${a.label ? " step" : ""}" data-a="${esc(a.name)}" title="${a.source === "logged" ? (a.name === "press" ? `${endName(b.plan).toLowerCase()} logged` : a.label ? "logged as a step" : "logged as an addition")
           : a.source === "moved" ? "moved by hand — click to change" : a.source === "forecast" ? "follows the forecast — click to move by hand"
           : a.source === "shifted" ? "follows an earlier delay — click to move" : "as planned — click to move"}">
-          <b>${esc(ALBL(a.name, b.plan))}</b> ${label}<small>${SRC[a.source]}${shift}</small>${fc ? `<small class="fc">· forecast ${when(fc)}</small>` : ""}</span>`;
+          <b>${esc(ALBL(a.name, b.plan, a.label))}</b> ${label}<small>${SRC[a.source]}${shift}</small>${fc ? `<small class="fc">· forecast ${when(fc)}</small>` : ""}</span>`;
       }).join("");
       const a = moving && S.anchors.find(x => x.name === moving);
       return `<div class="anchors">${items}</div>
-        ${a ? `<div class="moveform"><b>${esc(ALBL(a.name, b.plan))}</b> on
+        ${a ? `<div class="moveform"><b>${esc(ALBL(a.name, b.plan, a.label))}</b> on
           <input type="datetime-local" id="mvTs" value="${localInput(a.ts)}">
           <button class="go" id="mvSave">Move</button>
           ${a.name === "press" && !follows() && pressForecast() ? '<button id="mvFc">Use the forecast</button>' : ""}
           ${(b.settings.moves || {})[a.name] != null ? `<button id="mvReset">Back to the ${a.name === "press" && follows() ? "forecast" : "plan"}</button>` : ""}
           <button id="mvCancel">Cancel</button>
-          <span class="dim">Later stages and their tasks follow.</span></div>` : ""}`;
+          <span class="dim">${a.label ? "The tasks after it follow." : "Later stages and their tasks follow."}</span></div>` : ""}`;
     }
 
     function row(t, today) {
       const k = t.ts != null ? dayKey(t.ts) : null;
       const cls = t.done_ts ? "done" : k != null && k < today ? "past" : k === today ? "today" : "";
+      const act = t.action ? actLbl(t.action, b.plan) : "";
+      // a task with an action: logged by its entry (Log opens the form); ticks by hand stay possible to undo
+      const chk = t.done_by === "entry"
+        ? `<input type="checkbox" checked disabled title="${esc(act)} logged ${fmtDate(t.done_ts)}">`
+        : act && !t.done_ts && started && logTask
+          ? `<button class="tLog" title="Log the ${esc(act.toLowerCase())}: opens its form; the task is done when it is saved">Log</button>`
+          : `<input type="checkbox" class="tDone"${t.done_ts ? " checked" : ""} title="${t.done_ts ? "done " + fmtDate(t.done_ts) : "mark as done"}">`;
       return `<tr class="${cls}" data-t="${esc(t.id)}">
-        <td class="chk"><input type="checkbox" class="tDone"${t.done_ts ? " checked" : ""} title="${t.done_ts ? "done " + fmtDate(t.done_ts) : "mark as done"}"></td>
+        <td class="chk">${chk}</td>
         <td class="nm">${t.ts != null ? when(t.ts) : ""}<div class="dim">day ${fx(t.day, t.day % 1 ? 1 : 0)}</div></td>
         <td class="task">${esc(t.name)}${t.amounts_text ? `<div class="amt">${esc(t.amounts_text)}</div>` : ""}${t.note ? `<div class="dim">${esc(t.note)}</div>` : ""}</td>
         <td class="temp">${esc(t.temp)}</td>
-        <td class="nm"><span class="dim">${esc(ALBL(t.anchor, b.plan))}${t.offset ? ` ${t.offset > 0 ? "+" : "−"}${fx(Math.abs(t.offset), t.offset % 1 ? 1 : 0)} d` : ""}</span></td>
+        <td class="nm"><span class="dim">${esc(ALBL(t.anchor, b.plan, t.anchor_label))}${t.offset ? ` ${t.offset > 0 ? "+" : "−"}${fx(Math.abs(t.offset), t.offset % 1 ? 1 : 0)} d` : ""}</span>${act ? `<div class="tact" title="Done when this entry is logged">logs ${esc(act.toLowerCase())}</div>` : ""}</td>
       </tr>`;
     }
 
@@ -629,6 +685,7 @@
         if ($("mvFc")) $("mvFc").onclick = () => { $("mvTs").value = localInput(pressForecast()); };
         $("mvCancel").onclick = () => { moving = null; render(); };
       }
+      box.querySelectorAll("button.tLog").forEach(bt => bt.onclick = () => logTask(S.tasks.find(x => x.id === bt.closest("tr").dataset.t)));
       box.querySelectorAll("input.tDone").forEach(cb => cb.onchange = async () => {
         const t = S.tasks.find(x => x.id === cb.closest("tr").dataset.t);
         try {
@@ -730,7 +787,7 @@
   const PRO = (window.PREFS || {}).mode === "pro";               // System → Settings: traceability
   const LOTS_REQ = PRO && !!(window.PREFS || {}).lots_required;
   const LOTS_HINT = LOTS_REQ ? '<div class="sub warnc">Pro mode: each input needs a lot (from the inventory or its lot number).</div>' : "";
-  const BTABS = [["rice", "Rice & Koji"], ["stages", "Stages"], ["moromi", "Moromi"], ["sake", "Sake"], ["costs", "Costs"],
+  const BTABS = [["rice", "Rice & Koji"], ["stages", "Stages"], ["moromi", "Moromi"], ["product", "Product analysis"], ["costs", "Costs"],
                  ...(PRO ? [["trace", "Trace"]] : [])];
   const batchTabs = {};                               // batch id → last tab shown
   async function batchDetail(id, want) {
@@ -752,8 +809,9 @@
     }
     if (b.finished) meta += ` · finished ${fmtDate(b.finished)}`;
     const tabOk = t => BTABS.some(x => x[0] === t);
+    if (want === "sake") want = "product";             // the tab's name until the steps after pressing moved to Stages
     let tab = tabOk(want) ? want : tabOk(batchTabs[id]) ? batchTabs[id]
-      : planned ? "stages" : b.status === "finished" ? "sake" : "moromi";
+      : planned ? "stages" : b.status === "finished" ? "product" : "moromi";
     vb.innerHTML = `
       <section class="card">
         <div class="card-head">
@@ -808,8 +866,8 @@
       : `<div id="bEditor"></div>
         <section class="card" data-tab="moromi"><p class="hint">Measurements, course, forecast, analysis and ${esc(endName(b.plan).toLowerCase())}
           follow once the batch is started (▶ Start …).</p></section>
-        <section class="card" data-tab="sake"><p class="hint">${esc(endName(b.plan))}, the steps after it (ori-biki, filtration, hiire, storage, bottling)
-          and analyses of the sake follow once the batch is started (▶ Start …).</p></section>
+        <section class="card" data-tab="product"><p class="hint">The yield, analyses of the finished sake and tastings
+          follow once the batch is started (▶ Start …).</p></section>
         <div id="bLots" data-tab="rice"></div><div id="bKoji" data-tab="rice"></div>
         <div id="bSched" data-tab="stages"></div><div id="bStock" data-tab="costs"></div><div id="bCosts" data-tab="costs"></div>
         <div id="bTrace" data-tab="trace"></div>`}`;
@@ -1149,6 +1207,7 @@
         <div id="kojiBox" data-tab="rice"></div>
         <div id="addBox" data-tab="stages"></div>
         <div id="schedBox" data-tab="stages"></div>
+        <div id="finBox" data-tab="stages"></div>
         <section class="card" id="measCard" data-tab="moromi">
           <div class="card-head"><h2>Measurements</h2>
             <div class="headbtns">${colPicker()}<button id="mAdd" class="go">+ Measurement</button><button id="nAdd">+ Note</button></div></div>
@@ -1175,18 +1234,21 @@
             `<div><div class="ctitle">${t}</div><div class="chart-wrap"><canvas id="${id}"></canvas><div class="tip" id="${id}T" hidden></div></div></div>`).join("")}
           </div>${A.reference ? `<p class="hint">Dotted: the reference course "${esc(A.reference.name)}"; BMD with ±1 / ±2 SD.
             Dissolution and molality of the reference are computed from its Baumé and ABV, with this batch's rice and water.</p>` : ""}</section>` : ""}
-        <div id="yieldBox" data-tab="sake"></div>
-        <div id="finBox" data-tab="sake"></div>
-        <div id="anaBox" data-tab="sake"></div>
-        <div id="tasteBox" data-tab="sake"></div>
+        <div id="yieldBox" data-tab="product"></div>
+        <div id="anaBox" data-tab="product"></div>
+        <div id="tasteBox" data-tab="product"></div>
         <div id="costBox" data-tab="costs"></div>`;
       ac = additionsCard($("addBox"), b, A, load);
-      yieldCard($("yieldBox"), b, A, load);
-      finishCard($("finBox"), b, A, load);
+      yieldCard($("yieldBox"), b, A);
+      const fc = finishCard($("finBox"), b, A, load);
       sakeAnalysesCard($("anaBox"), b, A, ins, load);
       tastingsCard($("tasteBox"), b, A, load);
       costsCard($("costBox"), b, () => A, load);
-      scheduleCard($("schedBox"), b, () => ({ ...A.forecast.press, follows: A.forecast.end.follows })).load().catch(fail);
+      // a task with an action: its form (addition of the stage, pressing, dilution, step), naming the task
+      const logTask = t => t.action === "addition" ? ac.open(t.anchor, t.id)
+        : fc.open({ kind: t.action.startsWith("step:") ? "step" : t.action, task: t.id,
+                    data: t.action.startsWith("step:") ? { step: t.action.slice(5) } : undefined });
+      scheduleCard($("schedBox"), b, () => ({ ...A.forecast.press, follows: A.forecast.end.follows }), logTask).load().catch(fail);
       lotsCard($("lotBox"), b, ins, () => A.lots, load).render();
       kojiCard($("kojiBox"), b, () => A.lots, load).load().catch(fail);
       $("refSel").onchange = async () => {
@@ -2542,6 +2604,7 @@
             name: r.querySelector("[data-nm]").value, amount: r.querySelector("[data-am]").value, unit: r.querySelector("[data-un]").value,
             lots: exLots.has(r) ? exLots.get(r).read() : [], item: r.querySelector("[data-item]").value || null })),
           water_from: readWater($("aWF")),
+          ...(a.task ? { task: a.task } : {}),
         },
       });
       const close = () => { form = null; fb.innerHTML = ""; setDirty(false); };
@@ -2578,7 +2641,7 @@
     }
 
     render();
-    return { open: st => open({ stage: st ?? null }) };
+    return { open: (st, task) => open({ stage: st ?? null, ...(task ? { task } : {}) }) };
   }
 
   // ───────────────────────────────────────── pressing, yield, dilution (sake/pressing.py)
@@ -2589,14 +2652,11 @@
     + "The yield then shows against the plan, so you can adjust the template. "
     + "Dilution: water that brings the genshu to the bottling ABV; log it when added. Fermentation warnings end with pressing.";
 
-  function yieldCard(box, b, A, reload) {
-    let form = null;
+  function yieldCard(box, b, A) {
     const Y = A.yield, P = Y.pressed, D = Y.dilution, E = Y.expected;
     const endLow = endName(b.plan).toLowerCase();
     const grainLbl = Y.grain_g > 0 ? "rice + grain" : "rice";       // additions marked as grain (nuruk …)
-    const lastAbv = (() => { const r = [...A.rows].reverse().find(x => !x.excluded && x.abv != null); return r ? r.abv : null; })();
     const tile = (lbl, val, sub) => `<div class="stat"><div class="lbl">${lbl}</div><div class="val">${val}</div><div class="sub">${sub}</div></div>`;
-
     function tiles() {
       const t = [];
       if (!P) {
@@ -2619,35 +2679,19 @@
       return `<div class="stats">${t.join("")}</div>`;
     }
 
-    function table() {
-      if (!Y.events.length) return "";
-      return `<div class="tablewrap"><table class="list mtable ytable">
-        <thead><tr><th>Time</th><th>Logged</th><th>Amount</th><th>ABV [%]</th><th>Kasu [g]</th><th>Note</th></tr></thead>
-        <tbody>${Y.events.map(e => { const d = e.data || {}; const pr = e.kind === "press";
-          return `<tr data-ev="${e.id}"><td>${fmtDate(e.ts)}</td>
-            <td class="nm">${pr ? esc(endName(b.plan)) : `Dilution${d.target_abv ? ` to ${fx(d.target_abv, 1)} %` : ""}`}</td>
-            <td>${pr ? LTR(d.volume_l) : `${fx(d.water_ml, 0)} ml water`}</td><td>${fx(d.abv, 1)}</td>
-            <td>${pr ? fx(d.kasu_g, 0) : ""}</td><td class="nm">${esc(e.note || "")}</td></tr>`; }).join("")}</tbody></table></div>`;
-    }
+    box.innerHTML = `<section class="card">
+      <div class="card-head"><div class="htitle"><h2>Yield</h2><span class="help" data-tip="${esc(YIELD_HELP)}">?</span></div></div>
+      ${tiles()}
+      <p class="hint">${esc(endName(b.plan))} and dilution are logged under <a href="#batches/${b.id}/stages">Stages</a> → ${esc(endName(b.plan))} &amp; after.</p>
+    </section>`;
+  }
 
-    function render() {
-      box.innerHTML = `<section class="card">
-        <div class="card-head"><div class="htitle"><h2>${esc(endName(b.plan))} &amp; yield</h2><span class="help" data-tip="${esc(YIELD_HELP)}">?</span></div>
-          <div class="headbtns"><button id="yPress">+ ${esc(endName(b.plan))}</button>${P ? '<button id="yDil">+ Dilution</button>' : ""}</div></div>
-        <div id="yForm"></div>
-        ${tiles()}
-        ${table()}
-      </section>`;
-      $("yPress").onclick = () => open({ kind: "press" });
-      if ($("yDil")) $("yDil").onclick = () => open({ kind: "dilution" });
-      box.querySelectorAll("tr[data-ev]").forEach(tr => tr.onclick = () => open(Y.events.find(e => e.id === +tr.dataset.ev)));
-      if (form) open(form.ev, true);
-    }
-
-    function open(ev, keep) {
-      if (!INV) { loadInv().then(() => open(ev, keep)); return; }
-      form = { ev };
-      const fb = $("yForm"), isNew = ev.id == null, press = ev.kind === "press";
+  // the form for a pressing or a dilution (After the pressing, sake/pressing.py); ev.task: the schedule task it does
+  function pressForm(fb, b, A, ev, reload, onClose, keep) {
+    const Y = A.yield, P = Y.pressed, D = Y.dilution, endLow = endName(b.plan).toLowerCase();
+    const lastAbv = (() => { const r = [...A.rows].reverse().find(x => !x.excluded && x.abv != null); return r ? r.abv : null; })();
+    {
+      const isNew = ev.id == null, press = ev.kind === "press";
       const v = x => x == null ? "" : x;
       const x = isNew ? (press ? {} : { water_ml: D && D.open_l ? Math.round(D.open_l * 1000) : null,
                                        target_abv: D ? D.target_abv : Y.bottling_abv }) : ev.data || {};
@@ -2678,7 +2722,7 @@
       fb.querySelectorAll("input, textarea").forEach(el => el.addEventListener("input", () => { setDirty(true); calc(); }));
       if ($("yWF")) wireWater($("yWF"));
       calc();
-      const close = () => { form = null; fb.innerHTML = ""; setDirty(false); };
+      const close = () => { fb.innerHTML = ""; setDirty(false); onClose(); };
       $("yCancel").onclick = close;
       $("ySave").onclick = async () => {
         const ts = new Date($("yTs").value).getTime() / 1000;
@@ -2686,7 +2730,8 @@
         const kasuItem = $("yKasuItem") ? ($("yKasuItem").value === "new" ? "new" : +$("yKasuItem").value || null) : (x.kasu_item || null);
         const data = press ? { volume_l: $("yVol").value, abv: $("yAbv").value, kasu_g: $("yKasu").value, kasu_item: kasuItem }
           : { water_ml: $("yWater").value, target_abv: $("yTgt").value, abv: $("yAbv").value, water_from: readWater($("yWF")) };
-        const body = { ts, kind: ev.kind, data, note: $("yNote").value };
+        const task = ev.task || x.task;                  // the schedule task it does
+        const body = { ts, kind: ev.kind, data: { ...data, ...(task ? { task } : {}) }, note: $("yNote").value };
         try {
           invAfter(isNew ? await api("POST", `/api/batches/${b.id}/events`, body)
             : await api("PUT", `/api/batches/${b.id}/events/${ev.id}`, body));
@@ -2699,8 +2744,6 @@
       };
       if (!keep) fb.scrollIntoView({ behavior: "smooth", block: "start" });
     }
-
-    render();
   }
 
   // ───────────────────────────────────────── after pressing (sake/finishing.py)
@@ -2715,7 +2758,8 @@
   const FIN_HELP = "What happens to the sake after the pressing, in time order: ori-biki (racking off the sediment), "
     + "filtration, hiire (pasteurisation: temperature and how long it is held), storage, bottling. With each step you can enter "
     + "the volume left in the tank afterwards; the table shows it along the way, with the pressing and the dilution "
-    + "(entered above). Bottling takes the bottles (size × count) and an optional lot code; what is bottled leaves the tank. "
+    + "(logged here too; several pressings add up, e.g. free run and pressed). Tasks of the schedule with a step are done when "
+    + "it is logged, and the tasks after them follow its date. Bottling takes the bottles (size × count) and an optional lot code; what is bottled leaves the tank. "
     + "With the inventory: each bottle size can go into a product item as a lot (code: the lot code, else the batch's name; "
     + "price: the batch's costs per bottle), and the bottles, closures and labels used are booked from their lots.";
   const ANA_HELP = "Analyses of the finished sake (genshu, diluted, stored or bottled), apart from the moromi measurements: "
@@ -2754,30 +2798,34 @@
     }
 
     function table() {
-      if (!F.steps.length) return `<p class="hint">After the ${esc(endN.toLowerCase())}: ori-biki, filtration, hiire, storage and bottling, each with the volume left.</p>`;
+      if (!F.steps.length) return `<p class="hint">The ${esc(endN.toLowerCase())}, then ori-biki, filtration, hiire, storage, dilution and bottling, each with the volume left.
+        Tasks of the schedule with a step open their form here (Log).</p>`;
       return `<div class="tablewrap"><table class="list mtable ytable">
         <thead><tr><th>Time</th><th>Step</th><th>Details</th><th>In the tank [L]</th><th>Change [L]</th><th>Note</th></tr></thead>
         <tbody>${F.steps.map(x => {
           const d = x.data, lbl = x.kind === "press" ? esc(endN) : x.kind === "dilution" ? "Dilution" : esc(x.label);
           const det = x.kind === "press" ? `${LTR(d.volume_l)} pressed` : x.kind === "dilution" ? `${fx(d.water_ml, 0)} ml water` : stepDetails(d);
           const ch = x.change_l == null || Math.abs(x.change_l) < 0.005 ? "" : signed(x.change_l, 2);
-          return `<tr${x.kind === "step" ? ` data-st="${x.id}"` : ' class="dimrow" title="Entered in the card above"'}>
+          return `<tr data-st="${x.id}">
             <td>${fmtDate(x.ts)}</td><td class="nm">${lbl}</td><td class="nm">${det}</td>
             <td>${x.tank_l == null ? "–" : fx(x.tank_l, 2)}</td><td>${ch}</td><td class="nm">${esc(x.note)}</td></tr>`; }).join("")}</tbody></table></div>`;
     }
 
     function render() {
+      const pressed = !!A.yield.pressed;
       box.innerHTML = `<section class="card">
-        <div class="card-head"><div class="htitle"><h2>After the ${esc(endN.toLowerCase())}</h2><span class="help" data-tip="${esc(FIN_HELP)}">?</span></div>
-          <div class="headbtns"><button id="fsAdd">+ Step</button></div></div>
+        <div class="card-head"><div class="htitle"><h2>${esc(endN)} &amp; after</h2><span class="help" data-tip="${esc(FIN_HELP)}">?</span></div>
+          <div class="headbtns"><button id="fsPress">+ ${esc(endN)}</button>${pressed ? '<button id="fsDil">+ Dilution</button>' : ""}<button id="fsAdd">+ Step</button></div></div>
         <div id="fsForm"></div>
         ${tiles()}
         ${table()}
       </section>`;
-      $("fsAdd").onclick = () => open({ kind: "step", data: { step: F.steps.some(x => x.data.step === "oribiki") ? "hiire" : "oribiki" } });
+      $("fsPress").onclick = () => open({ kind: "press" });
+      if ($("fsDil")) $("fsDil").onclick = () => open({ kind: "dilution" });
+      if ($("fsAdd")) $("fsAdd").onclick = () => open({ kind: "step", data: { step: F.steps.some(x => x.data.step === "oribiki") ? "hiire" : "oribiki" } });
       box.querySelectorAll("tr[data-st]").forEach(tr => tr.onclick = () => {
         const x = F.steps.find(s => s.id === +tr.dataset.st);
-        open({ id: x.id, ts: x.ts, kind: "step", data: x.data, note: x.note });
+        open({ id: x.id, ts: x.ts, kind: x.kind, data: x.data, note: x.note });
       });
       if (form) open(form.ev, true);
     }
@@ -2785,6 +2833,10 @@
     function open(ev, keep) {
       if (!INV) { loadInv().then(() => open(ev, keep)); return; }
       form = { ev };
+      if (ev.kind === "press" || ev.kind === "dilution") {
+        pressForm($("fsForm"), b, A, ev, reload, () => { form = null; }, keep);
+        return;
+      }
       const fb = $("fsForm"), isNew = ev.id == null, d0 = ev.data || {};
       const v = x => x == null ? "" : x;
       let bottles = (d0.bottles || []).map(x => ({ ...x }));
@@ -2873,7 +2925,8 @@
                          vessel: val("fsVessel"), name: val("fsName"), lot: val("fsLot"),
                          bottles: st === "bottling" ? bottles.filter(x => x.size_ml && x.count) : undefined,
                          pack: st === "bottling" && $("fsPack") ? readPack($("fsPack")) : undefined };
-          const body = { ts, kind: "step", data, note: $("fsNote").value };
+          const task = ev.task || d0.task;                // the schedule task it does
+          const body = { ts, kind: "step", data: { ...data, ...(task ? { task } : {}) }, note: $("fsNote").value };
           try {
             invAfter(isNew ? await api("POST", `/api/batches/${b.id}/events`, body)
               : await api("PUT", `/api/batches/${b.id}/events/${ev.id}`, body));
@@ -2890,6 +2943,7 @@
     }
 
     render();
+    return { open };
   }
 
   // SMV / acidity map of the analyses (svg)

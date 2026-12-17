@@ -376,6 +376,12 @@ table.sched tr.today td:first-child { box-shadow:inset 3px 0 0 var(--accent); }
 table.sched tr.done td { opacity:.5; }
 table.sched tr.past:not(.done) td:first-child { box-shadow:inset 3px 0 0 var(--heat); }
 table.sched td.chk input { width:18px; height:18px; cursor:pointer; }
+table.sched td.chk input:disabled { cursor:default; }
+table.sched td.chk button.tLog { background:#1d3a5c; color:#cfe3ff; border:1px solid #2f5f8f; border-radius:6px;
+  padding:.15rem .45rem; font-size:.78rem; cursor:pointer; }
+table.sched td.chk button.tLog:hover { border-color:var(--accent); }
+table.sched .tact { font-size:.72rem; color:#5aa9ff; margin-top:.1rem; }
+.anc.step { border-style:dashed; } .anc.step.src-logged { border-style:solid; }
 table.sched tr.earlier td { text-align:left; }
 table.sched tr.earlier button { background:none; border:none; color:var(--dim); cursor:pointer; font-size:.85rem; padding:.2rem 0; }
 .tasksedit { margin-bottom:.9rem; }
@@ -469,7 +475,7 @@ table.wlim td input:disabled, table.wlim td select:disabled { opacity:.45; }
 #view-batches[data-tab="rice"] [data-tab]:not([data-tab="rice"]),
 #view-batches[data-tab="stages"] [data-tab]:not([data-tab="stages"]),
 #view-batches[data-tab="moromi"] [data-tab]:not([data-tab="moromi"]),
-#view-batches[data-tab="sake"] [data-tab]:not([data-tab="sake"]),
+#view-batches[data-tab="product"] [data-tab]:not([data-tab="product"]),
 #view-batches[data-tab="costs"] [data-tab]:not([data-tab="costs"]),
 #view-batches[data-tab="trace"] [data-tab]:not([data-tab="trace"]) { display:none; }
 
