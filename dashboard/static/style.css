@@ -382,6 +382,10 @@ table.sched td.chk button.tLog { background:#1d3a5c; color:#cfe3ff; border:1px s
 table.sched td.chk button.tLog:hover { border-color:var(--accent); }
 table.sched .tact { font-size:.72rem; color:#5aa9ff; margin-top:.1rem; }
 .anc.step { border-style:dashed; } .anc.step.src-logged { border-style:solid; }
+.hint.warn { color:#ffd7a3; }
+/* a stage without rice and water (a step): its computed amounts recede */
+tr.steprow td.out { color:var(--dim); }
+tr.steprow td:first-child input { font-style:italic; }
 table.sched tr.earlier td { text-align:left; }
 table.sched tr.earlier button { background:none; border:none; color:var(--dim); cursor:pointer; font-size:.85rem; padding:.2rem 0; }
 .tasksedit { margin-bottom:.9rem; }

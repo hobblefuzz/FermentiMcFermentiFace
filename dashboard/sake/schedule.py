@@ -1,21 +1,22 @@
 """Brewing schedule: the tasks of a plan placed on the calendar of a batch.
 
-A task hangs on an anchor: "start" (day 0), a stage of the plan, "press"
-(pressing), or "task:<id>": a step after pressing planned as a task (a
-milestone, see actions). Its day = the anchor's day + its offset in days.
+A task hangs on an anchor: "start" (day 0) or a stage of the plan. Stages are
+the fixed points of the process: additions of rice and water (Moto …
+Tomezoe) and steps without them (pressing, pasteurisation, bottling, any
+name). A task's day = the anchor's day + its offset in days.
 
-Anchors shift: a stage that is logged (an addition) or moved by hand takes
-that time, and every later stage still to come moves by the same delay.
-Pressing follows the pressing stage of the plan (tome_stage +
-schedule.press_after_tome) unless it is moved by hand. A milestone takes the
-time its step is logged (or moved by hand to), and the tasks on it follow.
+Actions: what logging a task means — the addition of its stage, pressing,
+dilution or a step after pressing (sake/finishing.py STEPS). A task with an
+action sits on its stage at +0 days; one task only logs the pressing, and
+its stage is the end step of the plan (its name and planned day).
 
-Actions: what logging a task means. "addition" (the addition of the stage
-the task hangs on), "press", "dilution", "step:<step>" (sake/finishing.py
-STEPS). A task with an action is done when its entry is logged: an entry
-names its task (data.task), else the entries of an action go to its tasks
-in planned order (additions: the first one of the stage, pressing: the
-first one). Ticking by hand (a "task" event) stays possible.
+Anchors shift: a stage takes the time it is logged (the entry of one of its
+tasks, or the first addition at it) or is moved to by hand; every later
+stage still to come moves by the same delay. The pressing stage can follow
+the forecast. A task with an action is done when its entry is logged: an
+entry names its task (data.task), else the entries of an action go to its
+tasks in planned order (additions: the first one of the stage, pressing:
+the first one). Ticking by hand (a "task" event) works once the batch runs.
 
 Days are counted from the start of the batch (day 0, may be fractional).
 The default tasks follow the sheet "Zeitplan" of the recipe spreadsheet.
@@ -26,20 +27,24 @@ from __future__ import annotations
 import re
 
 DAY = 86400.0
-ANCHOR_START, ANCHOR_PRESS = "start", "press"
-TASK_ANCHOR = "task:"                 # "task:<id>": a milestone task as the anchor
+ANCHOR_START = "start"
 AMOUNTS = ("", "stage", "yeast")      # what the task lists: nothing, the stage's amounts, the yeast
-STEP_LABELS = {"oribiki": "Ori-biki", "filtration": "Filtration", "hiire": "Hiire", "storage": "Storage",
-               "bottling": "Bottling", "other": "Other step"}          # as sake/finishing.py STEPS
+STEP_LABELS = {"oribiki": "Racking", "filtration": "Filtration", "hiire": "Pasteurisation", "storage": "Maturation",
+               "bottling": "Bottling"}                 # the steps of sake/finishing.py STEPS a task can log
 ACTIONS = {"": "", "addition": "Addition", "press": "Pressing", "dilution": "Dilution",
            **{f"step:{k}": v for k, v in STEP_LABELS.items()}}
 EVENT_KINDS = ("addition", "press", "dilution", "step")             # the entries that do tasks
+SHARES = ("rice_pct", "koji_pct", "water_pct")
 
 
-def is_milestone(t: dict) -> bool:
-    """Steps after pressing (and dilutions) carry tasks: they can be anchors."""
-    a = t.get("action") or ""
-    return a == "dilution" or a.startswith("step:")
+def is_step(stage: dict) -> bool:
+    """A stage without rice, koji or water: a step (pressing, bottling, …)."""
+    return not any(stage.get(k) for k in SHARES)
+
+
+def press_stage(tasks: list[dict]) -> str | None:
+    """The stage of the task that logs the pressing (the end step), else None."""
+    return next((t["anchor"] for t in tasks or [] if t.get("action") == "press"), None)
 
 
 def event_action(e: dict) -> str:
@@ -48,17 +53,6 @@ def event_action(e: dict) -> str:
         return "step:" + ((e.get("data") or {}).get("step") or "other")
     return e.get("kind") or ""
 
-
-def milestone_labels(tasks: list[dict]) -> dict:
-    """task id -> the name of a milestone: its step, numbered when the plan
-    has more than one ("Hiire 1", "Hiire 2")."""
-    ms = [t for t in tasks if is_milestone(t)]
-    out = {}
-    for t in ms:
-        same = [x for x in ms if x["action"] == t["action"]]
-        lbl = ACTIONS[t["action"]]
-        out[t["id"]] = f"{lbl} {same.index(t) + 1}" if len(same) > 1 else lbl
-    return out
 
 DEFAULT_TASKS = [
     {"anchor": "Moto", "offset": 0, "temp": "7 °C", "amounts": "stage", "action": "addition",
@@ -89,21 +83,21 @@ DEFAULT_TASKS = [
     {"anchor": "Tomezoe", "offset": 1, "temp": "10–15 °C",
      "name": "Cool to 10–15 °C: cold fermentation from now on.", "note": "Prevents off-flavours."},
     {"anchor": "Tomezoe", "offset": 2, "temp": "10 °C", "name": "Stir twice."},
-    {"anchor": "press", "offset": -5, "temp": "10 °C",
+    {"anchor": "Pressing", "offset": -5, "temp": "10 °C",
      "name": "Optional: add the remaining water (yodan) to lower the alcohol."},
-    {"anchor": "press", "offset": -2, "temp": "≤ 4 °C",
+    {"anchor": "Pressing", "offset": -2, "temp": "≤ 4 °C",
      "name": "Cold crash: cool to 4 °C at most.", "note": "Better settling, less oxidation when pressing."},
-    {"anchor": "press", "offset": 0, "temp": "4 °C", "action": "press",
+    {"anchor": "Pressing", "offset": 0, "temp": "4 °C", "action": "press",
      "name": "Joso (pressing): pour off the liquid; fill the mash into cloth bags and let it drip or press it (e.g. 12 h, turn the bags, 12 h more).",
      "note": "A little activity left uses up oxygen: better quality."},
-    {"id": "oribiki", "anchor": "press", "offset": 0, "temp": "10 °C", "action": "step:oribiki",
+    {"anchor": "Pressing", "offset": 0, "temp": "10 °C",
      "name": "Secondary fermentation: fill the sake to the brim into a carboy, keep at 10 °C; 2–7 days after it has finished rack it off the lees.",
      "note": "Optional: 2 g potassium metabisulfite per 20 L."},
-    {"id": "hiire1", "anchor": "task:oribiki", "offset": 14, "temp": "60–65 °C", "action": "step:hiire",
+    {"anchor": "Pasteurisation", "offset": 0, "temp": "60–65 °C", "action": "step:hiire",
      "name": "Pasteurisation 1: rack off the lees, pasteurise, cool.", "note": "Stops the residual fermentation and the enzymes."},
-    {"id": "storage", "anchor": "task:hiire1", "offset": 0, "temp": "as cold as possible", "action": "step:storage",
+    {"anchor": "Maturation", "offset": 0, "temp": "as cold as possible", "action": "step:storage",
      "name": "Clarify and age: fill the carboy to the top, keep it cold and dark; optional fining (bentonite) or filtering; age at least 6 weeks."},
-    {"anchor": "task:storage", "offset": 42, "temp": "60–65 °C", "action": "step:bottling",
+    {"anchor": "Bottling", "offset": 0, "temp": "60–65 °C", "action": "step:bottling",
      "name": "Bottling: fill airtight bottles, pasteurise again (60–65 °C, 30 min), store cool and dark.",
      "note": "Optional: 2 g potassium metabisulfite + 2 g vitamin C per 20 L; drink within 6 months."},
 ]
@@ -118,16 +112,16 @@ def _f(v, default=0.0):
 
 def normalize_tasks(tasks, stage_names: list[str]) -> list[dict]:
     """Clean tasks with unique ids. Without stored tasks the defaults are used,
-    as far as their anchors exist in the plan."""
+    as far as their stages exist in the plan. An action needs a stage (the
+    task then sits on it at +0 days); only the first pressing task counts."""
     default = tasks is None
     src = DEFAULT_TASKS if default else tasks
-    anchors = [ANCHOR_START, *stage_names, ANCHOR_PRESS]
-    out, ids = [], set()
+    anchors = [ANCHOR_START, *stage_names]
+    out, ids, pressed = [], set(), False
     for t in src if isinstance(src, list) else []:
         if not isinstance(t, dict):
             continue
-        a = t.get("anchor")
-        anchor = a if a in anchors or (isinstance(a, str) and a.startswith(TASK_ANCHOR)) else None
+        anchor = t.get("anchor") if t.get("anchor") in anchors else None
         if anchor is None:
             if default:
                 continue
@@ -140,25 +134,31 @@ def normalize_tasks(tasks, stage_names: list[str]) -> list[dict]:
             tid = f"t{n}"
         ids.add(tid)
         action = t.get("action") if t.get("action") in ACTIONS else ""
-        if action == "addition" and anchor not in stage_names:      # the addition of the stage it hangs on
+        if action and anchor not in stage_names:
             action = ""
-        out.append({"id": tid, "anchor": anchor[:60], "offset": _f(t.get("offset")),
+        if action == "press":
+            action, pressed = ("" if pressed else "press"), True
+        out.append({"id": tid, "anchor": anchor[:60], "offset": 0.0 if action else _f(t.get("offset")),
                     "name": str(t.get("name") or "").strip()[:500] or "Task",
                     "temp": str(t.get("temp") or "").strip()[:40],
                     "amounts": t.get("amounts") if t.get("amounts") in AMOUNTS else "",
                     "note": str(t.get("note") or "").strip()[:500], "action": action})
-    # a task anchor must name a milestone, without a loop; else the task hangs on pressing
-    by_id = {t["id"]: t for t in out}
-
-    def ok(t, seen):
-        if not t["anchor"].startswith(TASK_ANCHOR):
-            return True
-        m = by_id.get(t["anchor"][len(TASK_ANCHOR):])
-        return bool(m) and is_milestone(m) and m["id"] not in seen and ok(m, seen | {m["id"]})
-    for t in out:
-        if not ok(t, {t["id"]}):
-            t["anchor"] = ANCHOR_PRESS
     return out
+
+
+# ---------------------------------------------------------------- before schema 11
+# Pressing was an anchor of its own ("press", tome_stage + press_after_tome),
+# steps after it were tasks ("task:<id>" anchors). sake/plan.py upgrade()
+# turns them into stages; suggest_actions() gives files from before schema 10
+# their actions first.
+OLD_PRESS, OLD_TASK = "press", "task:"
+OLD_STEP_LABELS = {**STEP_LABELS, "other": "Other step"}
+
+
+def old_milestone(t: dict) -> bool:
+    """Before schema 11: steps after pressing (and dilutions) carried tasks."""
+    a = t.get("action") or ""
+    return a == "dilution" or a.startswith("step:")
 
 
 _PRESS_WORDS = ("joso", "press")
@@ -168,11 +168,11 @@ _STEP_WORDS = [("step:bottling", r"bottl|abfüll"), ("step:hiire", r"hiire|paste
 
 
 def suggest_actions(tasks: list[dict], stage_names: list[str], end_name: str = "Pressing") -> list[dict]:
-    """Actions for tasks written before there were any (schema 10), by their
-    wording: a stage's amounts task logs its addition, the end step logs the
-    pressing, tasks after it the steps (bottling, hiire, ori-biki, storage,
-    filtration, dilution). Tasks after pressing then hang on the step before
-    them, at the same planned day: a step logged later moves what follows."""
+    """Actions for tasks of the old model written before there were any
+    (schema 10), by their wording: a stage's amounts task logs its addition,
+    the end step logs the pressing, tasks after it the steps (bottling,
+    hiire, ori-biki, storage, filtration, dilution). Tasks after pressing
+    then hang on the step before them, at the same planned day."""
     out = [dict(t) for t in tasks]
     if any(t.get("action") for t in out):
         return out
@@ -184,22 +184,22 @@ def suggest_actions(tasks: list[dict], stage_names: list[str], end_name: str = "
             t["action"] = "addition"
             added.add(st)
     end = (end_name or "Pressing").lower()
-    press = next((t for t in out if t["anchor"] == ANCHOR_PRESS and not t["offset"]
+    press = next((t for t in out if t["anchor"] == OLD_PRESS and not t["offset"]
                   and t["name"].lower().startswith((end, *_PRESS_WORDS))), None)
     if press:
         press["action"] = "press"
     for t in out:
-        if t["anchor"] == ANCHOR_PRESS and t["offset"] >= 0 and t is not press and not t.get("action"):
+        if t["anchor"] == OLD_PRESS and t["offset"] >= 0 and t is not press and not t.get("action"):
             low = t["name"].lower()
             t["action"] = next((a for a, rx in _STEP_WORDS if re.search(rx, low)), "")
     # tasks after pressing on the last milestone up to their day (list order on the same day)
-    after = [(i, t) for i, t in enumerate(out) if t["anchor"] == ANCHOR_PRESS and t["offset"] > 0]
-    ms = [(i, t, t["offset"]) for i, t in enumerate(out) if t["anchor"] == ANCHOR_PRESS and is_milestone(t)]
+    after = [(i, t) for i, t in enumerate(out) if t["anchor"] == OLD_PRESS and t["offset"] > 0]
+    ms = [(i, t, t["offset"]) for i, t in enumerate(out) if t["anchor"] == OLD_PRESS and old_milestone(t)]
     for i, t in after:
         cand = [(o, j, m) for j, m, o in ms if m is not t and (o < t["offset"] or (o == t["offset"] and j < i))]
         if cand:
             o, _, m = max(cand, key=lambda x: (x[0], x[1]))
-            t["anchor"], t["offset"] = TASK_ANCHOR + m["id"], t["offset"] - o
+            t["anchor"], t["offset"] = OLD_TASK + m["id"], t["offset"] - o
     for t in out:
         t.setdefault("action", "")
     return out
@@ -207,39 +207,29 @@ def suggest_actions(tasks: list[dict], stage_names: list[str], end_name: str = "
 
 def anchors(plan: dict, logged: dict | None = None, moves: dict | None = None,
             forecast: dict | None = None) -> list[dict]:
-    """[{name, plan_day, day, source}] for start, the stages and pressing.
+    """[{name, plan_day, day, source, step}] for start and the stages.
 
-    logged / moves / forecast: {anchor: day} — logged stages (first addition)
-    and pressing, anchors moved by hand, pressing from the forecast (when the
-    plan lets it follow). source: "logged", "moved", "forecast", "shifted"
-    (follows an earlier delay) or "plan".
+    logged / moves / forecast: {stage: day} — logged stages, stages moved by
+    hand, the pressing stage from the forecast (when the plan lets it
+    follow). source: "logged", "moved", "forecast", "shifted" (follows an
+    earlier delay) or "plan". step: a stage without rice and water.
     """
     logged, moves, forecast = logged or {}, moves or {}, forecast or {}
-    out = [{"name": ANCHOR_START, "plan_day": 0.0, "day": 0.0, "source": "plan"}]
+    out = [{"name": ANCHOR_START, "plan_day": 0.0, "day": 0.0, "source": "plan", "step": False}]
     delay = 0.0
     for st in sorted(plan["stages"], key=lambda s: s["day"]):
-        pd = float(st["day"])
-        if st["name"] in logged:
-            day, src = logged[st["name"]], "logged"
-        elif st["name"] in moves:
-            day, src = moves[st["name"]], "moved"
+        pd, n = float(st["day"]), st["name"]
+        if n in logged:
+            day, src = logged[n], "logged"
+        elif n in moves:
+            day, src = moves[n], "moved"
+        elif n in forecast:
+            day, src = forecast[n], "forecast"
         else:
             day, src = pd + delay, ("shifted" if abs(delay) > 1e-9 else "plan")
-        if src != "shifted" and src != "plan":
+        if src not in ("shifted", "plan"):
             delay = day - pd
-        out.append({"name": st["name"], "plan_day": pd, "day": day, "source": src})
-    tome = next((a for a in out if a["name"] == plan.get("tome_stage")), None)
-    after = plan["schedule"]["press_after_tome"]
-    pd = (tome["plan_day"] + after) if tome else None
-    if ANCHOR_PRESS in logged:
-        out.append({"name": ANCHOR_PRESS, "plan_day": pd, "day": logged[ANCHOR_PRESS], "source": "logged"})
-    elif ANCHOR_PRESS in moves:
-        out.append({"name": ANCHOR_PRESS, "plan_day": pd, "day": moves[ANCHOR_PRESS], "source": "moved"})
-    elif ANCHOR_PRESS in forecast:
-        out.append({"name": ANCHOR_PRESS, "plan_day": pd, "day": forecast[ANCHOR_PRESS], "source": "forecast"})
-    elif tome:
-        out.append({"name": ANCHOR_PRESS, "plan_day": pd, "day": tome["day"] + after,
-                    "source": "plan" if tome["source"] == "plan" else "shifted"})
+        out.append({"name": n, "plan_day": pd, "day": day, "source": src, "step": is_step(st)})
     return out
 
 
@@ -307,86 +297,55 @@ def link_events(tasks: list[dict], plan_days: dict, events: list[dict] | None) -
     return out
 
 
-def build(plan: dict, amounts: dict, start_ts: float | None, logged: dict | None = None,
-          moves: dict | None = None, done: dict | None = None, forecast: dict | None = None,
-          events: list[dict] | None = None) -> dict:
+def build(plan: dict, amounts: dict, start_ts: float | None, moves: dict | None = None,
+          done: dict | None = None, forecast: dict | None = None, events: list[dict] | None = None) -> dict:
     """The schedule of a batch.
 
-    start_ts: day 0 (None for a batch not started: days only).
-    logged / moves / forecast: {anchor: ts}; done: {task id: (event id, ts)}
-    ticked by hand; events: the entries that do tasks with an action
-    (addition, press, dilution, step). Milestones (steps after pressing)
-    are anchors too ("task:<id>"), moved by hand under that name.
+    start_ts: day 0 (None for a batch not started: days only, nothing done).
+    moves / forecast: {stage: ts}; done: {task id: (event id, ts)} ticked by
+    hand; events: the entries that do tasks (addition, press, dilution,
+    step). A stage is logged by the entry of one of its tasks or the first
+    addition at it (the earliest counts).
     """
     to_day = (lambda ts: (ts - start_ts) / DAY) if start_ts is not None else None
-    lg, mv, fc = ({k: to_day(v) for k, v in (d or {}).items()} if to_day else {} for d in (logged, moves, forecast))
-    anc = anchors(plan, lg, mv, fc)
+    mv, fc = ({k: to_day(v) for k, v in (d or {}).items()} if to_day else {} for d in (moves, forecast))
+    plan_tasks = plan.get("tasks") or []
+    stage_day = {s["name"]: float(s["day"]) for s in plan["stages"]}
+    pday = {}
+    for t in plan_tasks:
+        base = 0.0 if t["anchor"] == ANCHOR_START else stage_day.get(t["anchor"])
+        pday[t["id"]] = None if base is None else base + t["offset"]
+    links = link_events(plan_tasks, pday, events) if to_day else {}
+    logged = {}
+    if to_day:
+        for e in events or []:
+            st = (e.get("data") or {}).get("stage") if e.get("kind") == "addition" else None
+            if st in stage_day:
+                logged[st] = min(logged.get(st, e["ts"]), e["ts"])
+        for t in plan_tasks:
+            e = links.get(t["id"])
+            if e and t["anchor"] in stage_day:
+                logged[t["anchor"]] = min(logged.get(t["anchor"], e["ts"]), e["ts"])
+    anc = anchors(plan, {k: to_day(v) for k, v in logged.items()}, mv, fc)
     at = {a["name"]: a for a in anc}
     ts = (lambda d: start_ts + d * DAY) if start_ts is not None else (lambda d: None)
-    plan_tasks = plan.get("tasks") or []
-    by_id = {t["id"]: t for t in plan_tasks}
-    labels = milestone_labels(plan_tasks)
-
-    def anchor_of(t):
-        a = t["anchor"]
-        return by_id.get(a[len(TASK_ANCHOR):]) if a.startswith(TASK_ANCHOR) else None
-
-    pday, memo = {}, {}
-
-    def plan_day(t, depth=0):                       # without anything logged or moved
-        if t["id"] not in pday:
-            m = anchor_of(t)
-            base = (plan_day(m, depth + 1) if m and depth < 50 else None) if t["anchor"].startswith(TASK_ANCHOR) \
-                else (at[t["anchor"]]["plan_day"] if t["anchor"] in at else None)
-            pday[t["id"]] = None if base is None else base + t["offset"]
-        return pday[t["id"]]
-    for t in plan_tasks:
-        plan_day(t)
-    links = link_events(plan_tasks, pday, events) if to_day else {}
-
-    def when(t, depth=0):                           # (day, source) of a task in this batch
-        if t["id"] in memo:
-            return memo[t["id"]]
-        key, e = TASK_ANCHOR + t["id"], links.get(t["id"])
-        if is_milestone(t) and e:
-            r = (to_day(e["ts"]), "logged")
-        elif is_milestone(t) and key in mv:
-            r = (mv[key], "moved")
-        else:
-            if t["anchor"].startswith(TASK_ANCHOR):
-                m = anchor_of(t)
-                d, src = when(m, depth + 1) if m and depth < 50 else (None, None)
-                r = (None if d is None else d + t["offset"], src)
-            else:
-                a = at.get(t["anchor"])
-                r = (None if not a or a["day"] is None else a["day"] + t["offset"], a["source"] if a else None)
-            if is_milestone(t) and r[1] in ("logged", "moved"):    # follows them: not logged itself
-                r = (r[0], "shifted")
-        memo[t["id"]] = r
-        return r
-    for t in plan_tasks:                            # milestones as anchors (after pressing)
-        if is_milestone(t):
-            d, src = when(t)
-            if d is not None:
-                anc.append({"name": TASK_ANCHOR + t["id"], "label": labels[t["id"]], "plan_day": pday[t["id"]],
-                            "day": d, "source": src})
+    press = press_stage(plan_tasks)
     for a in anc:
         a["ts"] = ts(a["day"])
-        a.setdefault("label", None)
+        a["logs"] = "press" if a["name"] == press else next(
+            (t["action"] for t in plan_tasks if t["anchor"] == a["name"] and t["action"]), "")
     tasks = []
     for t in plan_tasks:
-        day, src = when(t)
-        if day is None:
+        a = at.get(t["anchor"])
+        if not a:
             continue
-        e, ev = links.get(t["id"]), (done or {}).get(t["id"])
-        m = anchor_of(t)
-        tasks.append({**t, "day": day, "plan_day": pday[t["id"]], "ts": ts(day), "source": src,
+        day = a["day"] + t["offset"]
+        e, ev = links.get(t["id"]), (done or {}).get(t["id"]) if to_day else None
+        tasks.append({**t, "day": day, "plan_day": pday[t["id"]], "ts": ts(day), "source": a["source"],
                       "amounts_text": amounts_text(plan, amounts, t),
-                      "anchor_label": labels.get(m["id"]) if m else None,
-                      "label": labels.get(t["id"]),
                       "done_ts": e["ts"] if e else ev[1] if ev else None,
                       "done_event": e.get("id") if e else ev[0] if ev else None,
                       "done_by": "entry" if e else "tick" if ev else None,
                       "done_kind": e["kind"] if e else None})
     tasks.sort(key=lambda t: t["day"])        # stable: same day keeps the plan order
-    return {"anchors": anc, "tasks": tasks}
+    return {"anchors": anc, "tasks": tasks, "press": press}

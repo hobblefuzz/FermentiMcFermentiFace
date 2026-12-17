@@ -77,7 +77,7 @@ Endpoints (JSON):
 
 PUT /api/batches/<id> also takes {settings: {tracker, brix_offset,
 abv_offset, warning limits, moves}}, editable in every state; moves =
-schedule anchors moved by hand {stage | "press": unix time}. The costs of a
+stages of the schedule moved by hand {stage: unix time}. The costs of a
 batch come from the inventory (sake/costs.py).
 """
 
@@ -115,7 +115,7 @@ DEVICES = None   # () -> [device ids]: known trackers, set by init()
 RUNS = None      # () -> [{t0, t1, ongoing, steps}]: fermenter runs, set by init()
 SERIES = None    # (t0, t1) -> ([(ts, core, chamber, rh, heater)], steps): fermenter log
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 # Baseline = the layout of schema 3. init() creates it for a new database and
 # then applies the numbered migrations (MIGRATIONS) up to SCHEMA_VERSION, so a
@@ -395,25 +395,59 @@ def _m10(c):
     for table in ("templates", "batches"):
         for rid, plan in c.execute(f"SELECT id, plan FROM {table}").fetchall():
             p = json.loads(plan or "{}")
-            tasks = p.get("tasks") if isinstance(p, dict) else None
-            if not isinstance(tasks, list) or not tasks:
-                continue
-            tasks = [t for t in tasks if isinstance(t, dict) and t.get("id") and isinstance(t.get("anchor"), str)]
-            for t in tasks:
-                t["name"] = str(t.get("name") or "")
-                try:
-                    t["offset"] = float(t.get("offset") or 0)
-                except (TypeError, ValueError):
-                    t["offset"] = 0.0
-            stages = [s.get("name") for s in p.get("stages") or [] if isinstance(s, dict)]
-            end = (p.get("process") or {}).get("end_name") or "Pressing"
-            new = S.suggest_actions(tasks, stages, end)
-            if new != p["tasks"]:
+            new = _old_actions(p) if isinstance(p, dict) else None
+            if new is not None and new != p["tasks"]:
                 p["tasks"] = new
                 c.execute(f"UPDATE {table} SET plan=? WHERE id=?", (json.dumps(p), rid))
 
 
-MIGRATIONS = {4: _m4, 5: _m5, 6: _m6, 7: _m7, 8: _m8, 9: _m9, 10: _m10}      # version -> step from version - 1
+def _old_actions(p: dict) -> list | None:
+    """Tasks of a plan from before schema 10 (old model, raw) with the actions
+    their wording suggests (sake/schedule.py suggest_actions); None without tasks."""
+    tasks = p.get("tasks")
+    if not isinstance(tasks, list) or not tasks:
+        return None
+    tasks = [dict(t) for t in tasks if isinstance(t, dict) and isinstance(t.get("anchor"), str)]
+    ids = {str(t.get("id")) for t in tasks if t.get("id")}
+    for i, t in enumerate(tasks):
+        if not t.get("id"):
+            n = i + 1
+            while f"t{n}" in ids:
+                n += 1
+            t["id"] = f"t{n}"
+            ids.add(t["id"])
+        t["name"] = str(t.get("name") or "")
+        try:
+            t["offset"] = float(t.get("offset") or 0)
+        except (TypeError, ValueError):
+            t["offset"] = 0.0
+    stages = [s.get("name") for s in p.get("stages") or [] if isinstance(s, dict)]
+    end = (p.get("process") or {}).get("end_name") or "Pressing"
+    return S.suggest_actions(tasks, stages, end)
+
+
+def _m11(c):
+    """Schema 11: pressing and the steps after it become stages without rice
+    and water (sake/plan.py upgrade), the tasks hang on them at the same
+    planned days; anchors a batch moved by hand ("press", "task:<id>") are
+    now its stages. Templates and batches; logged entries and ticks stay."""
+    for table in ("templates", "batches"):
+        cols = "id, plan, settings" if table == "batches" else "id, plan, NULL"
+        for rid, plan, settings in c.execute(f"SELECT {cols} FROM {table}").fetchall():
+            p = json.loads(plan or "{}")
+            if not isinstance(p, dict):
+                continue
+            ren = P.upgrade(p)
+            if json.dumps(p) != plan:
+                c.execute(f"UPDATE {table} SET plan=? WHERE id=?", (json.dumps(p), rid))
+            s = json.loads(settings or "{}") if table == "batches" else {}
+            mv = s.get("moves") if isinstance(s, dict) else None
+            if isinstance(mv, dict) and any(k in ren for k in mv):
+                s["moves"] = {ren.get(k, k): v for k, v in mv.items()}
+                c.execute("UPDATE batches SET settings=? WHERE id=?", (json.dumps(s), rid))
+
+
+MIGRATIONS = {4: _m4, 5: _m5, 6: _m6, 7: _m7, 8: _m8, 9: _m9, 10: _m10, 11: _m11}   # version -> step from version - 1
 
 
 def _jrow(alias: str, cols: list[str]) -> str:
@@ -969,10 +1003,16 @@ def batch_item(bid):
                     return _err("the plan of a started batch is frozen; log deviations instead", 409)
                 new, old = P.normalize(b["plan"]), P.normalize(json.loads(row["plan"]))
                 new["rice"] = {**old["rice"], "kin_g_per_kg": new["rice"]["kin_g_per_kg"]}   # the rest via /rice
-                # tasks are set via /tasks; follow renamed stages (same position)
-                ren = {o["name"]: n["name"] for o, n in zip(old["stages"], new["stages"]) if o["name"] != n["name"]}
-                new["tasks"] = P.normalize({**new, "tasks": [{**t, "anchor": ren.get(t["anchor"], t["anchor"])}
-                                                             for t in old["tasks"]]})["tasks"]
+                # tasks are set via /tasks; follow renamed stages (same position, same
+                # count); tasks of a removed stage go to the start at the same day
+                ren = {o["name"]: n["name"] for o, n in zip(old["stages"], new["stages"])
+                       if o["name"] != n["name"]} if len(old["stages"]) == len(new["stages"]) else {}
+                names = {s["name"] for s in new["stages"]}
+                gone = {s["name"]: s["day"] for s in old["stages"] if s["name"] not in ren and s["name"] not in names}
+                tasks = [{**t, "anchor": S.ANCHOR_START, "offset": t["offset"] + gone[t["anchor"]], "action": ""}
+                         if t["anchor"] in gone else {**t, "anchor": ren.get(t["anchor"], t["anchor"])}
+                         for t in old["tasks"]]
+                new["tasks"] = P.normalize({**new, "tasks": tasks})["tasks"]
                 plan = json.dumps(new)
             settings = json.loads(row["settings"] or "{}")
             if "settings" in b:
@@ -1735,13 +1775,10 @@ def import_bundle(d, dry=False) -> dict:
                 p = dict(p) if isinstance(p, dict) else {}
                 p["reference"] = ref(p.get("reference"))
                 p["water"] = _x_water(c, p.get("water"))
-                old = isinstance(p.get("tasks"), list) and not any(isinstance(t, dict) and "action" in t for t in p["tasks"])
-                p = P.normalize(p)
-                if old:                         # a file from before schema 10: actions as the migration gives them
-                    p["tasks"] = S.suggest_actions(p["tasks"], [s["name"] for s in p["stages"]],
-                                                   (p.get("process") or {}).get("end_name") or "Pressing")
-                    p = P.normalize(p)
-                return p
+                if isinstance(p.get("tasks"), list) and p["tasks"] and \
+                        not any(isinstance(t, dict) and "action" in t for t in p["tasks"]):
+                    p["tasks"] = _old_actions(p)    # a file from before schema 10: actions as the migration gives them
+                return P.normalize(p)               # before schema 11: steps become stages (plan.upgrade)
 
             for i, t in enumerate(tpls_in):
                 name = str(t.get("name") or "").strip()[:100] or f"Imported template {i + 1}"
@@ -1774,12 +1811,14 @@ def _x_batch_in(c, b: dict, i: int, plan_in, tmap: dict, notes: list) -> dict:
         finished = None
     elif status == "finished" and finished is None:
         raise ValueError(f"{what}: finished, but without an end time")
+    ren = P.upgrade(json.loads(json.dumps(b["plan"]))) if isinstance(b.get("plan"), dict) else {}
     plan = plan_in(b.get("plan"))
     frozen = None
     if status != "planned":                        # the amounts as frozen at the start
         f = b.get("frozen")
         frozen = f if isinstance(f, dict) and {"stages", "sums"} <= set(f) else P.compute(plan)
     settings = B.clean_settings({**(b["settings"] if isinstance(b.get("settings"), dict) else {}), "tracker": ""})
+    settings["moves"] = {ren.get(k, k): v for k, v in settings["moves"].items()}     # before schema 11
     tref = b.get("template") if isinstance(b.get("template"), dict) else {}
     tid = tmap.get(str(tref.get("uid")))
     if tid is None and tref.get("uid"):
@@ -1808,6 +1847,8 @@ def _x_batch_in(c, b: dict, i: int, plan_in, tmap: dict, notes: list) -> dict:
                               if isinstance(x, dict) and isinstance(x.get("lots"), list) else x for x in data["extras"]]
         if e.get("kind") == "consume" and not INV.lot_rows(data.get("rows")):
             continue                               # consumables of lots the file does not name
+        if e.get("kind") == "task" and status == "planned":
+            continue                               # ticks before the start (allowed before schema 11)
         if e.get("kind") == "addition":
             for k in ("kakemai_lot", "koji_lot"):
                 if k in data:

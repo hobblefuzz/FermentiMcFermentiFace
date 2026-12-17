@@ -88,8 +88,14 @@
 
   // ───────────────────────────────────────── plan editor
   // Renders a plan into `root`. opts: { readonly, onChange(plan) }.
-  // the plan's name of the end step (pressing, filtering, …; sake/plan.py process)
-  const endName = p => (p && p.process && p.process.end_name) || "Pressing";
+  // the plan's end step (pressing, filtering, …): the stage of the task that logs the pressing (sake/plan.py end_name)
+  const pressTask = p => ((p && p.tasks) || []).find(t => t.action === "press");
+  const endName = p => { const t = pressTask(p); return t ? t.anchor : "Pressing"; };
+  const isStep = s => !(+s.rice_pct || +s.koji_pct || +s.water_pct);      // a stage without rice and water
+  const NO_PRESS = "No task logs the pressing: there is no pressing day for the forecast, and the steps after it "
+    + "do not follow the pressing. Choose Pressing under Logs in the schedule.";
+  // before saving / starting: a plan without a pressing task is allowed, but asked about
+  const pressOk = (p, what) => pressTask(p) || !(p.stages || []).length || confirm(`${NO_PRESS}\n\n${what} anyway?`);
   // warning limits (sake/plan.py WARN_DEFAULTS): plan process group and batch settings
   const LIMIT_FIELDS = [["stall_below", "Stall below [°Bé/day]", "0.05"], ["stall_only_above_be", "… only while Baumé above [°Bé]", "0.1"],
                         ["fast_above", "Very fast above [°Bé/day]", "0.05"],
@@ -100,12 +106,12 @@
   const courseText = (c, p) => `${c.end_criterion === "done" ? `fermentation done (drop below ${fx(c.done_below, 2)} °Bé/day)` : "target Baumé"}`
     + ` · ${esc(endName(p).toLowerCase())} ${c.end_follows_forecast ? "follows the forecast" : "as planned"}`;
   const COURSE_SUB = "Target: Baumé reaches the target SMV. Done: the forecast drop falls below the limit (brews without a target sweetness). "
-    + "Follows the forecast: the end step and its tasks move with it (also calendar, MQTT) until logged or moved by hand.";
+    + "Follows the forecast: the stage of the end step, its tasks and the stages after it move with it (also calendar, MQTT) until logged or moved by hand.";
   const ADDITIONS_HELP = "Acids, salts, nutrients … per stage. Dose per L of all water, per L of the stage's water, per kg of rice "
     + "or a fixed amount. Grain: the addition counts as grain added dry (e.g. nuruk in makgeolli) — in the dissolution and "
     + "the yield like rice, without water bound in it; only with unit g or kg. Logged additions count by the same name.";
-  const PROCESS_HELP = "How a batch of this plan runs. End step: the name of the last step (pressing, filtering, …) in the schedule, "
-    + "the forecast and the yield card. Forecast from moromi day: the forecast uses the measurements from this day on "
+  const PROCESS_HELP = "How a batch of this plan runs. The end step (pressing, filtering, …) is the stage whose task logs the pressing "
+    + "(Schedule → Logs); its name is used in the forecast and the yield card. Forecast from moromi day: the forecast uses the measurements from this day on "
     + "(moromi day 1 = the stage marked \"Day 1\"). End of the fermentation: " + COURSE_SUB + " "
     + "End of the fermentation and warning limits are what a new batch of this plan starts with; "
     + "a batch can change them under Measurements → Settings. 0 switches a warning off.";
@@ -165,13 +171,13 @@
 
         <section class="card"${tab("stages")}>
           <div class="card-head"><div class="htitle"><h2>Stages</h2>
-            <span class="help" data-tip="Shares of the total rice, koji rice and water per stage; each column has to add up to 100 %. Day = planned day after the start (day 0). The marked stage starts moromi day 1 (usually Tomezoe).">?</span></div></div>
+            <span class="help" data-tip="The fixed points of the process: additions of rice, koji and water (Moto … Tomezoe, Yodan) and steps without them (Joso, Hiire, Bottling, any name). Shares of the total rice, koji rice and water per stage; each column has to add up to 100 %; a step leaves them at 0. Day = planned day after the start (day 0). The marked stage starts moromi day 1 (usually Tomezoe). In the schedule, Take over stages gives each stage a row, where Logs says what it logs (an addition, the pressing, a step); the stage whose task logs the pressing is the end step.">?</span></div></div>
           <div class="tablewrap"><table class="ptable">
             <thead><tr><th>Stage</th><th>Day [d]</th><th>Rice [%]</th><th>Koji [%]</th><th>Water [%]</th>
               <th>Rice [g]</th><th>Koji [g]</th><th>Kakemai [g]</th><th>Water [ml]</th>
               <th title="Koji rice in % of the stage's rice">Koji-buai [%]</th><th title="Water in % of the stage's rice">Kumimizu [%]</th>
               <th title="Moromi day 1">Day 1</th>${ro ? "" : '<th class="xcol"></th>'}</tr></thead>
-            <tbody>${p.stages.map((s, i) => `<tr>
+            <tbody>${p.stages.map((s, i) => `<tr${isStep(s) ? ' class="steprow"' : ""}>
               <td>${inp(`stages.${i}.name`, s.name, ' class="nm"')}</td>
               <td>${numIn(`stages.${i}.day`, s.day, "1")}</td>
               <td>${numIn(`stages.${i}.rice_pct`, s.rice_pct, "0.5")}</td>
@@ -259,10 +265,10 @@
               <div class="sub">${ro && opts.batch ? "Change it in the Course card of the batch." : "Baumé and ABV per moromi day ± SD the batch is compared with (📈 References)."}</div>
             </div>
             <div class="mgroup"><h3 data-endname>${esc(endName(p))}</h3>
-              <label><span><span data-endname>${esc(endName(p))}</span> [days after moromi day 1]</span>${numIn("schedule.press_after_tome", p.schedule.press_after_tome, "1")}</label>
+              <div class="sub" data-out="press_when"></div>
               <label>Expected yield [%]${numIn("yield.pct", p.yield.pct, "1")}</label>
               <label>Bottling ABV [%]${numIn("yield.bottling_abv", p.yield.bottling_abv, "0.5")}</label>
-              <div class="sub"><span data-endname>${esc(endName(p))}</span> on moromi day <b data-out="press_mday"></b> = day <b data-out="press_day"></b> after the start (plan); the forecast's date is shown next to it. Expected genshu <b data-out="genshu"></b>.</div>
+              <div class="sub">Expected genshu <b data-out="genshu"></b>.</div>
             </div>
             <div class="mgroup"><h3>Analysis</h3>
               <label>Bound water [% of dry rice]${numIn("analysis.bound_water_pct", p.analysis.bound_water_pct, "1")}</label>
@@ -283,7 +289,6 @@
             <span class="help" data-tip="${esc(PROCESS_HELP)}">?</span></div></div>
           <div class="mgroups">
             <div class="mgroup"><h3>Course</h3>
-              <label>Name of the end step${inp("process.end_name", p.process.end_name, ' class="txt" maxlength="30" placeholder="Pressing"')}</label>
               <label>Forecast from moromi day${numIn("process.forecast_from_mday", p.process.forecast_from_mday, "1")}</label>
               <div class="sub">Moromi day 1 = the stage marked "Day 1"; the forecast uses the measurements from this day on.</div>
             </div>
@@ -324,7 +329,7 @@
         if (sel) sel.innerHTML = refOptions(list, p.reference);
       }).catch(() => {});
       if (!opts.batch) te = tasksEditor(root.querySelector("[data-tasks]"), p.tasks, () => p,
-        t => { p.tasks = t; changed(); }, ro);
+        t => { p.tasks = t; root.querySelectorAll("[data-endname]").forEach(x => { x.textContent = endName(p); }); changed(); }, ro);
       show(a);
     }
 
@@ -349,6 +354,7 @@
           if (/^stages\.\d+\.name$/.test(path)) {               // keep references to the stage
             const old = p.stages[+path.split(".")[1]].name;
             setPath(path, v);
+            root.querySelectorAll("[data-endname]").forEach(x => { x.textContent = endName(p); });
             if (p.tome_stage === old) p.tome_stage = v;
             if (p.yeast.stage === old) p.yeast.stage = v;
             p.additions.forEach(x => { if (x.stage === old) x.stage = v; });
@@ -362,7 +368,6 @@
           } else {
             setPath(path, v);
           }
-          if (path === "process.end_name") root.querySelectorAll("[data-endname]").forEach(x => { x.textContent = endName(p); });
           if (path === "links.yeast" && v && INV) {          // cfu/g (the lot's first) and pitch factor of the item
             const it = INV.items.find(x => x.uid === v), lot = it && fefoItem(it);
             const lt = lot && it.lots.find(l => l.id === lot), d = (it && it.data) || {};
@@ -377,7 +382,8 @@
             changed(); render(); return;
           }
           if (/^links\./.test(path) || /\.item$/.test(path)) { changed(); render(); return; }
-          if (te && (/^stages\./.test(path) || path === "tome_stage" || path === "schedule.press_after_tome" || path === "process.end_name")) {
+          if (/^stages\.\d+\.\w+_pct$/.test(path)) el.closest("tr").classList.toggle("steprow", isStep(p.stages[+path.split(".")[1]]));
+          if (te && (/^stages\./.test(path) || path === "tome_stage")) {
             clearTimeout(te._t); te._t = setTimeout(() => te.render(), 400);   // anchor names and days
           }
           changed();
@@ -385,6 +391,10 @@
       });
       root.querySelectorAll("[data-del]").forEach(b => b.onclick = () => {
         const [list, i] = b.dataset.del.split(".");
+        if (list === "stages") {                       // its tasks: on the start at the same day
+          const st = p.stages[+i];
+          (p.tasks || []).forEach(t => { if (t.anchor === st.name) Object.assign(t, { anchor: "start", offset: +t.offset + +st.day, action: "" }); });
+        }
         p[list].splice(+i, 1);
         changed(); render();
       });
@@ -419,8 +429,9 @@
     function show(am) {
       if (!am) return;
       const pr = root.querySelector('[data-out="problems"]');
-      pr.hidden = !am.problems.length;
-      pr.innerHTML = am.problems.map(x => `⚠ ${esc(x)}`).join("<br>");
+      const warn = pressTask(p) || !p.stages.length ? [] : [NO_PRESS];   // a question before saving, no problem
+      pr.hidden = !am.problems.length && !warn.length;
+      pr.innerHTML = am.problems.concat(warn).map(x => `⚠ ${esc(x)}`).join("<br>");
       root.querySelector('[data-out="totals"]').innerHTML =
         [["Dry rice", grams(am.rice_g) + " g"], ["Koji rice", grams(am.koji_g) + " g"],
          ["Kakemai", grams(am.kakemai_g) + " g"], ["Water", grams(am.water_ml) + " ml"],
@@ -428,9 +439,10 @@
          ...(am.grain_g > 0 ? [["Other grain", grams(am.grain_g) + " g"]] : [])]
           .map(([l, v]) => `<div class="stat"><div class="lbl">${l}</div><div class="val">${v}</div></div>`).join("");
       am.stages.forEach((s, i) => {
-        out(`st.${i}.rice_g`, grams(s.rice_g)); out(`st.${i}.koji_g`, grams(s.koji_g));
-        out(`st.${i}.kakemai_g`, grams(s.kakemai_g), s.kakemai_g < -1e-6);
-        out(`st.${i}.water_ml`, grams(s.water_ml));
+        const step = p.stages[i] && isStep(p.stages[i]), g = v => step ? "–" : grams(v);
+        out(`st.${i}.rice_g`, g(s.rice_g)); out(`st.${i}.koji_g`, g(s.koji_g));
+        out(`st.${i}.kakemai_g`, g(s.kakemai_g), s.kakemai_g < -1e-6);
+        out(`st.${i}.water_ml`, g(s.water_ml));
         out(`st.${i}.koji_buai`, s.koji_buai == null ? "–" : fx(s.koji_buai, 1) + " %");
         out(`st.${i}.kumimizu`, s.kumimizu == null ? "–" : fx(s.kumimizu, 1) + " %");
       });
@@ -446,8 +458,10 @@
       out("yeast", grams(am.yeast.dry_g) + " g");
       out("kin", am.koji_kin_g ? `${fx(am.koji_kin_g, 2)} g` : "–");
       out("target_be", fx(am.target_baume, 2) + " Bé");
-      out("press_day", am.press_day == null ? "–" : fx(am.press_day, 0));
-      out("press_mday", am.press_day == null ? "–" : fx(+p.schedule.press_after_tome + 1, 0));   // moromi day 1 = the marked stage
+      const pw = root.querySelector('[data-out="press_when"]');           // from the stage of the pressing task
+      if (pw) pw.innerHTML = am.press_day == null ? esc(NO_PRESS)
+        : `${esc(endName(p))}: day <b>${fx(am.press_day, 0)}</b> after the start = moromi day <b>${am.press_mday == null ? "–" : fx(am.press_mday, 0)}</b> `
+          + `(the day of its stage; change it under Stages). In a batch the forecast's date is shown next to it.`;
       const base = (am.water_ml + am.koji_g * 1.2 + am.kakemai_g * 1.4) / 1000;   // sake/pressing.py
       out("genshu", `${fx(base * p.yield.pct / 100, 2)} L`);
       (p.water ? p.water.sources : []).forEach((w, i) => out(`w.${i}`, fx(w.share * am.water_ml / 1000, 2)));
@@ -458,76 +472,52 @@
   }
 
   // ───────────────────────────────────────── schedule (sake/schedule.py)
-  const TASKS_HELP = "Tasks hang on the start (day 0), a stage, pressing or a step after it, with an offset in days. "
-    + "In a batch they move with their anchor: a stage logged later (an addition) or moved by hand shifts every later stage, "
-    + "pressing follows the pressing stage, a step after pressing takes the date it is logged. "
-    + "Logs: what doing the task means (the addition of its stage, pressing, dilution, a step such as hiire or bottling). "
-    + "Such a task has a Log button that opens the form; it is done when the entry is saved, also when the entry is made in its card. "
-    + "Amounts: the planned amounts of the anchor stage, or the dry yeast.";
-  // the name of an anchor: start, a stage, pressing, a step after pressing ("task:<id>", lbl: its name)
-  const ALBL = (n, p, lbl) => n === "start" ? "Start (day 0)" : n === "press" ? endName(p)
-    : n.startsWith("task:") ? (lbl || "a step") : n;
+  const TASKS_HELP = "Tasks hang on the start (day 0) or a stage, with an offset in days. Take over stages gives each stage "
+    + "without a task a row of its own. Logs: what doing the task means — the addition of its stage, the pressing (one task; its "
+    + "stage is the end step), dilution or a step (racking, filtration, pasteurisation, maturation, bottling); such a task sits on "
+    + "its stage at +0 days. In a batch it has a Log button that opens the form; it is done when the entry is saved, also when "
+    + "the entry is made in its card, and the stage takes that date. A stage logged later or moved by hand shifts every later "
+    + "stage and their tasks. Ticking by hand works once the batch runs. Amounts: the planned amounts of the stage, or the dry yeast.";
+  const ALBL = n => n === "start" ? "Start (day 0)" : n;            // the name of an anchor
   const AMOUNT_OPTS = [["", "–"], ["stage", "stage amounts"], ["yeast", "dry yeast"]];
+  // step kinds (sake/finishing.py STEPS); a task can log all but "other"
+  const STEP_LBL = { oribiki: "Racking", filtration: "Filtration", hiire: "Pasteurisation", storage: "Maturation",
+                     bottling: "Bottling", other: "Other step" };
   // actions of tasks (sake/schedule.py ACTIONS): what logging the task means
-  const isMs = t => t.action === "dilution" || (t.action || "").startsWith("step:");
-  const actLbl = (a, p) => a === "addition" ? "Addition" : a === "press" ? endName(p) : a === "dilution" ? "Dilution"
-    : a.startsWith("step:") ? STEP_LBL[a.slice(5)] || "Step" : "";
-  // milestone id -> its name, numbered when a step comes more than once ("Hiire 1", "Hiire 2")
-  const msLabels = (T, p) => {
-    const ms = T.filter(isMs), out = {};
-    ms.forEach(t => { const same = ms.filter(x => x.action === t.action), l = actLbl(t.action, p);
-                      out[t.id] = same.length > 1 ? `${l} ${same.indexOf(t) + 1}` : l; });
-    return out;
-  };
-  // planned day of an anchor in a plan (no shifts); tasks: for "task:<id>" anchors
-  const anchorDay = (p, n, tasks, depth = 0) => {
+  const ACTS = [["addition", "Addition"], ["press", "Pressing"], ["dilution", "Dilution"],
+    ...["oribiki", "filtration", "hiire", "storage", "bottling"].map(k => ["step:" + k, STEP_LBL[k]])];
+  const actLbl = a => (ACTS.find(x => x[0] === a) || [a, a.startsWith("step:") ? STEP_LBL[a.slice(5)] || "Step" : ""])[1];
+  // planned day of an anchor in a plan (no shifts)
+  const anchorDay = (p, n) => {
     if (n === "start") return 0;
-    if (n.startsWith("task:")) {
-      const m = (tasks || p.tasks || []).find(t => t.id === n.slice(5));
-      if (!m || depth > 50) return null;
-      const d = anchorDay(p, m.anchor, tasks, depth + 1);
-      return d == null ? null : d + +m.offset;
-    }
-    if (n === "press") {
-      const t = p.stages.find(s => s.name === p.tome_stage);
-      return t ? +t.day + +p.schedule.press_after_tome : null;
-    }
     const st = p.stages.find(s => s.name === n);
     return st ? +st.day : null;
   };
+  // what a stage logs, by its shares and name (Take over stages); pressing only while no task logs it
+  const SUGGEST = [["step:bottling", /bottl|abfüll/], ["step:hiire", /hiire|pasteur/], ["step:oribiki", /ori-?biki|rack/],
+                   ["step:storage", /matur|storage|lager|\bag(e|ing)\b/], ["step:filtration", /filt/], ["dilution", /dilut|verdünn|warimizu/]];
+  const suggestAct = (st, T) => {
+    if (!isStep(st)) return "addition";
+    const n = st.name.toLowerCase();
+    if (!T.some(t => t.action === "press") && /joso|jōsō|press|shibori/.test(n)) return "press";
+    return (SUGGEST.find(([, rx]) => rx.test(n)) || [""])[0];
+  };
 
-  // editable task list; getPlan() gives stages / pressing for the anchors
+  // editable task list; getPlan() gives the stages for the anchors
   // works on the given array (the plan editor renames anchors in it)
   function tasksEditor(el, tasks, getPlan, onChange, ro) {
     let T = tasks || [];
     const dis = ro ? " disabled" : "";
-    const dayOf = t => { const d = anchorDay(getPlan(), t.anchor, T); return d == null ? "–" : fx(d + +t.offset, 1); };
-    // does task t hang (through steps) on the task with id?
-    const hangsOn = (t, id, depth = 0) => {
-      if (!t.anchor.startsWith("task:") || depth > 50) return false;
-      const m = T.find(x => x.id === t.anchor.slice(5));
-      return !!m && (m.id === id || hangsOn(m, id, depth + 1));
-    };
-    // tasks on a step that is gone (or no step any more): on its anchor, at the same day
-    const unhook = () => {
-      for (let i = 0; i < 50; i++) {
-        const t = T.find(x => x.anchor.startsWith("task:") && !T.some(m => m.id === x.anchor.slice(5) && isMs(m)));
-        if (!t) return;
-        const m = T.find(x => x.id === t.anchor.slice(5));
-        if (m) { t.anchor = m.anchor; t.offset = +t.offset + +m.offset; } else t.anchor = "press";
-      }
-    };
+    const dayOf = t => { const d = anchorDay(getPlan(), t.anchor); return d == null ? "–" : fx(d + +t.offset, 1); };
     function render() {
-      const p = getPlan(), stages = p.stages.map(x => x.name), base = ["start", ...stages, "press"];
-      const ml = msLabels(T, p);
-      const acts = t => [["", "–"], ...(stages.includes(t.anchor) ? [["addition", "addition of the stage"]] : []),
-        ["press", endName(p)], ["dilution", "Dilution"], ...Object.entries(STEP_LBL).map(([k, l]) => ["step:" + k, l])];
-      const anchors = t => [...base, ...T.filter(m => isMs(m) && m.id !== t.id && !hangsOn(m, t.id)).map(m => "task:" + m.id)];
+      const p = getPlan(), stages = p.stages.map(x => x.name), anchors = ["start", ...stages];
+      const acts = t => [["", "–"], ...(stages.includes(t.anchor) ? ACTS : [])];
+      const missing = p.stages.filter(s => !T.some(t => t.anchor === s.name));
       el.innerHTML = `<div class="tablewrap"><table class="ptable tasks">
         <thead><tr><th>At</th><th>+ Days</th><th>Day [d]</th><th>Task</th><th>Logs</th><th>Temperature</th><th>Amounts</th><th>Note</th>${ro ? "" : '<th class="xcol"></th>'}</tr></thead>
         <tbody>${T.map((t, i) => `<tr data-i="${i}">
-          <td><select data-k="anchor"${dis}>${anchors(t).map(n => `<option value="${esc(n)}"${n === t.anchor ? " selected" : ""}>${esc(ALBL(n, p, ml[n.slice(5)]))}</option>`).join("")}</select></td>
-          <td><input type="number" step="0.5" data-k="offset" value="${t.offset}"${dis}></td>
+          <td><select data-k="anchor"${dis}>${anchors.map(n => `<option value="${esc(n)}"${n === t.anchor ? " selected" : ""}>${esc(ALBL(n))}</option>`).join("")}</select></td>
+          <td><input type="number" step="0.5" data-k="offset" value="${t.offset}"${t.action ? ' disabled title="A task that logs something sits on its stage at +0 days"' : dis}></td>
           <td class="out" data-day>${dayOf(t)}</td>
           <td><textarea data-k="name" rows="2"${dis}>${esc(t.name)}</textarea></td>
           <td><select data-k="action"${dis}>${acts(t).map(([k, l]) => `<option value="${k}"${k === (t.action || "") ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></td>
@@ -536,34 +526,47 @@
           <td><textarea data-k="note" rows="2"${dis}>${esc(t.note)}</textarea></td>
           ${ro ? "" : '<td class="xcol"><button class="x" data-del title="Remove task">✕</button></td>'}
         </tr>`).join("")}</tbody></table></div>
-        ${ro ? "" : '<div class="btns"><button data-addtask>+ Task</button><button data-sorttasks>Sort by day</button></div>'}`;
+        ${T.some(t => t.action === "press") || !p.stages.length ? "" : `<p class="hint warn">⚠ ${esc(NO_PRESS)}</p>`}
+        ${ro ? "" : `<div class="btns"><button data-addtask>+ Task</button>
+          ${missing.length ? `<button data-takestages title="A row for each stage without a task (${esc(missing.map(s => s.name).join(", "))}): named like the stage, at +0 days, Logs suggested">Take over stages</button>` : ""}
+          <button data-sorttasks>Sort by day</button></div>`}`;
       el.querySelectorAll("tr[data-i]").forEach(tr => {
         const t = T[+tr.dataset.i];
         tr.querySelectorAll("[data-k]").forEach(inp => inp.addEventListener(inp.tagName === "SELECT" ? "change" : "input", () => {
           const k = inp.dataset.k;
           t[k] = k === "offset" ? (inp.value === "" ? 0 : +inp.value) : inp.value;
-          if (k === "anchor" && t.action === "addition" && !stages.includes(t.anchor)) t.action = "";
-          if (k === "anchor" || k === "action") { unhook(); onChange(T); render(); return; }   // other rows' choices change
-          if (k === "offset") el.querySelectorAll("tr[data-i]").forEach(r => { r.querySelector("[data-day]").textContent = dayOf(T[+r.dataset.i]); });
+          if (k === "anchor" && !stages.includes(t.anchor)) t.action = "";
+          if (k === "action" && t.action) t.offset = 0;                  // on its stage at +0
+          if (k === "action" && t.action === "press") T.forEach(x => { if (x !== t && x.action === "press") x.action = ""; });
+          if (k === "anchor" || k === "action") { onChange(T); render(); return; }   // other rows' choices change
+          if (k === "offset") tr.querySelector("[data-day]").textContent = dayOf(t);
           onChange(T);
         }));
         const del = tr.querySelector("[data-del]");
-        if (del) del.onclick = () => {                  // tasks on it: on its anchor, at the same day
-          T.forEach(x => { if (x.anchor === "task:" + t.id) { x.anchor = t.anchor; x.offset = +x.offset + +t.offset; } });
-          T.splice(+tr.dataset.i, 1); unhook(); onChange(T); render();
-        };
+        if (del) del.onclick = () => { T.splice(+tr.dataset.i, 1); onChange(T); render(); };
       });
       const add = el.querySelector("[data-addtask]");
       if (add) add.onclick = () => {
         const last = T[T.length - 1];
-        T.push({ id: "t" + Date.now().toString(36), anchor: last ? last.anchor : "start", offset: last ? last.offset : 0,
+        T.push({ id: "t" + Date.now().toString(36), anchor: last ? last.anchor : "start", offset: last && !last.action ? last.offset : 0,
                  name: "", temp: "", amounts: "", note: "", action: "" });
         onChange(T); render();
         el.querySelector("tr[data-i]:last-child textarea").focus();
       };
+      const take = el.querySelector("[data-takestages]");
+      if (take) take.onclick = () => {                 // each new row after the tasks up to its day
+        const d = t => (anchorDay(p, t.anchor) ?? 1e9) + +t.offset;
+        missing.forEach((st, k) => {
+          const row = { id: "t" + Date.now().toString(36) + k, anchor: st.name, offset: 0, name: st.name, temp: "",
+                        amounts: isStep(st) ? "" : "stage", note: "", action: suggestAct(st, T) };
+          const at = T.findIndex(t => d(t) > +st.day);
+          T.splice(at < 0 ? T.length : at, 0, row);
+        });
+        onChange(T); render();
+      };
       const sort = el.querySelector("[data-sorttasks]");
       if (sort) sort.onclick = () => {
-        const p2 = getPlan(), d = t => (anchorDay(p2, t.anchor, T) ?? 1e9) + +t.offset;
+        const p2 = getPlan(), d = t => (anchorDay(p2, t.anchor) ?? 1e9) + +t.offset;
         T = T.map((t, i) => [t, i]).sort((x, y) => d(x[0]) - d(y[0]) || x[1] - y[1]).map(x => x[0]);
         onChange(T); render();
       };
@@ -595,35 +598,44 @@
     }
 
     function anchorsBar() {
+      const press = S.press;
+      const logged = a => a.logs === "press" ? `${endName(b.plan).toLowerCase()} logged`
+        : a.logs && a.logs !== "addition" ? `logged as ${actLbl(a.logs).toLowerCase()}` : "logged as an addition";
       const items = S.anchors.filter(a => a.name !== "start").map(a => {
         const shift = a.plan_day != null && Math.abs(a.day - a.plan_day) > 0.01 ? ` ${signed(a.day - a.plan_day, 1)} d` : "";
         const label = started ? when(a.ts) : `day ${fx(a.day, 0)}`;
         const can = started && a.source !== "logged";
-        const fc = a.name === "press" && a.source !== "forecast" ? pressForecast() : null;
-        return `<span class="anc src-${a.source}${can ? " can" : ""}${a.label ? " step" : ""}" data-a="${esc(a.name)}" title="${a.source === "logged" ? (a.name === "press" ? `${endName(b.plan).toLowerCase()} logged` : a.label ? "logged as a step" : "logged as an addition")
+        const fc = a.name === press && a.source !== "forecast" ? pressForecast() : null;
+        return `<span class="anc src-${a.source}${can ? " can" : ""}${a.step ? " step" : ""}" data-a="${esc(a.name)}" title="${a.source === "logged" ? logged(a)
           : a.source === "moved" ? "moved by hand — click to change" : a.source === "forecast" ? "follows the forecast — click to move by hand"
           : a.source === "shifted" ? "follows an earlier delay — click to move" : "as planned — click to move"}">
-          <b>${esc(ALBL(a.name, b.plan, a.label))}</b> ${label}<small>${SRC[a.source]}${shift}</small>${fc ? `<small class="fc">· forecast ${when(fc)}</small>` : ""}</span>`;
+          <b>${esc(ALBL(a.name))}</b> ${label}<small>${SRC[a.source]}${shift}</small>${fc ? `<small class="fc">· forecast ${when(fc)}</small>` : ""}</span>`;
       }).join("");
+      // the forecast puts the pressing before an addition still to come (e.g. Yodan): said, not moved
+      const pa = S.anchors.find(x => x.name === press);
+      const late = pa && pa.source === "forecast"
+        ? S.anchors.filter(x => x.name !== "start" && !x.step && x.source !== "logged" && x.day > pa.day) : [];
       const a = moving && S.anchors.find(x => x.name === moving);
       return `<div class="anchors">${items}</div>
-        ${a ? `<div class="moveform"><b>${esc(ALBL(a.name, b.plan, a.label))}</b> on
+        ${late.length ? `<p class="hint warn">⚠ The forecast puts ${esc(press)} before ${esc(late.map(x => x.name).join(", "))} (not logged yet): move one of them by hand if needed.</p>` : ""}
+        ${a ? `<div class="moveform"><b>${esc(ALBL(a.name))}</b> on
           <input type="datetime-local" id="mvTs" value="${localInput(a.ts)}">
           <button class="go" id="mvSave">Move</button>
-          ${a.name === "press" && !follows() && pressForecast() ? '<button id="mvFc">Use the forecast</button>' : ""}
-          ${(b.settings.moves || {})[a.name] != null ? `<button id="mvReset">Back to the ${a.name === "press" && follows() ? "forecast" : "plan"}</button>` : ""}
+          ${a.name === press && !follows() && pressForecast() ? '<button id="mvFc">Use the forecast</button>' : ""}
+          ${(b.settings.moves || {})[a.name] != null ? `<button id="mvReset">Back to the ${a.name === press && follows() ? "forecast" : "plan"}</button>` : ""}
           <button id="mvCancel">Cancel</button>
-          <span class="dim">${a.label ? "The tasks after it follow." : "Later stages and their tasks follow."}</span></div>` : ""}`;
+          <span class="dim">Later stages and their tasks follow.</span></div>` : ""}`;
     }
 
     function row(t, today) {
       const k = t.ts != null ? dayKey(t.ts) : null;
       const cls = t.done_ts ? "done" : k != null && k < today ? "past" : k === today ? "today" : "";
-      const act = t.action ? actLbl(t.action, b.plan) : "";
-      // a task with an action: logged by its entry (Log opens the form); ticks by hand stay possible to undo
-      const chk = t.done_by === "entry"
+      const act = t.action ? actLbl(t.action) : "";
+      // a task with an action: logged by its entry (Log opens the form); ticks by hand once the batch runs
+      const chk = !started ? ""
+        : t.done_by === "entry"
         ? `<input type="checkbox" checked disabled title="${esc(act)} logged ${fmtDate(t.done_ts)}">`
-        : act && !t.done_ts && started && logTask
+        : act && !t.done_ts && logTask
           ? `<button class="tLog" title="Log the ${esc(act.toLowerCase())}: opens its form; the task is done when it is saved">Log</button>`
           : `<input type="checkbox" class="tDone"${t.done_ts ? " checked" : ""} title="${t.done_ts ? "done " + fmtDate(t.done_ts) : "mark as done"}">`;
       return `<tr class="${cls}" data-t="${esc(t.id)}">
@@ -631,7 +643,7 @@
         <td class="nm">${t.ts != null ? when(t.ts) : ""}<div class="dim">day ${fx(t.day, t.day % 1 ? 1 : 0)}</div></td>
         <td class="task">${esc(t.name)}${t.amounts_text ? `<div class="amt">${esc(t.amounts_text)}</div>` : ""}${t.note ? `<div class="dim">${esc(t.note)}</div>` : ""}</td>
         <td class="temp">${esc(t.temp)}</td>
-        <td class="nm"><span class="dim">${esc(ALBL(t.anchor, b.plan, t.anchor_label))}${t.offset ? ` ${t.offset > 0 ? "+" : "−"}${fx(Math.abs(t.offset), t.offset % 1 ? 1 : 0)} d` : ""}</span>${act ? `<div class="tact" title="Done when this entry is logged">logs ${esc(act.toLowerCase())}</div>` : ""}</td>
+        <td class="nm"><span class="dim">${esc(ALBL(t.anchor))}${t.offset ? ` ${t.offset > 0 ? "+" : "−"}${fx(Math.abs(t.offset), t.offset % 1 ? 1 : 0)} d` : ""}</span>${act ? `<div class="tact" title="Done when this entry is logged">logs ${esc(act.toLowerCase())}</div>` : ""}</td>
       </tr>`;
     }
 
@@ -663,6 +675,7 @@
         const ed = tasksEditor($("sTasks"), structuredClone(b.plan.tasks), () => b.plan, () => setDirty(true), false);
         $("sCancel").onclick = () => { editing = false; setDirty(false); render(); };
         $("taskSave").onclick = async () => {
+          if (!pressOk({ ...b.plan, tasks: ed.tasks() }, "Save")) return;
           try {
             const nb = await api("PUT", `/api/batches/${b.id}/tasks`, { tasks: ed.tasks() });
             b.plan.tasks = nb.plan.tasks; editing = false; setDirty(false); await load();
@@ -923,6 +936,7 @@
       $("bStartGo").onclick = async () => {
         const ts = new Date($("bStartTs").value).getTime() / 1000;
         if (isNaN(ts)) { alert("Pick a start date and time."); return; }
+        if (!pressOk(b.plan, "Start")) return;
         try { await save(); await api("POST", `/api/batches/${id}/start`, { ts }); batchDetail(id); }
         catch (e) { fail(e); }
       };
@@ -1395,7 +1409,7 @@
       // logged additions as solid lines, stages not logged yet at their planned day
       const logged = new Map();
       A.additions.forEach(a => { if (!logged.has(a.stage)) logged.set(a.stage, a.day); });
-      const markers = !on("marks") ? [] : A.stages.map(st => logged.has(st.name)
+      const markers = !on("marks") ? [] : A.stages.filter(st => !st.step || logged.has(st.name)).map(st => logged.has(st.name)
         ? { x: logged.get(st.name), label: st.name, color: "rgba(230,233,238,.5)", dash: [1, 0] }
         : { x: st.day, label: st.name + " (plan)" });
       if (on("marks")) {
@@ -2494,7 +2508,7 @@
       const inPlan = names.includes(a.stage);
       // stage null = not chosen yet (take the next one due), "" = other
       const st = inPlan ? a.stage : isNew && a.stage == null ? nextStage() : null;
-      const planned = st ? pva.stages.find(r => r.name === st).planned : null;
+      const planned = st ? (pva.stages.find(r => r.name === st) || {}).planned || null : null;
       let d = a;
       if (isNew) {                                     // prefill from the plan and the lots
         const remaining = l => l.latest_g - l.used_g;
@@ -2558,7 +2572,7 @@
             + ` · from the measurement of ${fmtDate(N.ts)}`;
         }
         $("aWOut").innerHTML = wt;
-        const p = names.includes($("aStage").value) ? pva.stages.find(r => r.name === $("aStage").value).planned : null;
+        const p = (pva.stages.find(r => r.name === $("aStage").value) || {}).planned || null;
         [["aKLot", "aKG", "aKOut", "kakemai_g"], ["aJLot", "aJG", "aJOut", "koji_g"]].forEach(([ls, gs, os, key]) => {
           const l = lotOf(ls), g = $(gs).value === "" ? null : +$(gs).value;
           const dry = g == null ? null : g * (l ? l.dry_per_g : 1);
@@ -2747,19 +2761,17 @@
   }
 
   // ───────────────────────────────────────── after pressing (sake/finishing.py)
-  const STEP_LBL = { oribiki: "Ori-biki", filtration: "Filtration", hiire: "Hiire", storage: "Storage",
-                     bottling: "Bottling", other: "Other step" };
-  const STEP_HINT = { oribiki: "racking the clear sake off the sediment (ori)", filtration: "e.g. charcoal (sumi) or paper",
-                      hiire: "pasteurisation", storage: "maturing until bottling", bottling: "into bottles", other: "" };
+  const STEP_HINT = { oribiki: "ori-biki: the clear sake off the sediment (ori)", filtration: "e.g. charcoal (sumi) or paper",
+                      hiire: "hiire: heating against spoilage and enzymes", storage: "maturing until bottling", bottling: "into bottles", other: "" };
   const METHODS = { filtration: ["charcoal (sumi)", "paper", "cloth", "membrane"],
                     hiire: ["in the bottle", "heat exchanger", "pot / water bath"],
                     oribiki: ["siphon", "tap above the sediment"], storage: [], bottling: [], other: [] };
   const SAMPLE_LBL = { genshu: "Genshu", diluted: "Diluted", stored: "Stored", bottled: "Bottled" };
-  const FIN_HELP = "What happens to the sake after the pressing, in time order: ori-biki (racking off the sediment), "
-    + "filtration, hiire (pasteurisation: temperature and how long it is held), storage, bottling. With each step you can enter "
+  const FIN_HELP = "What happens to the sake after the pressing, in time order: racking (ori-biki, off the sediment), "
+    + "filtration, pasteurisation (hiire: temperature and how long it is held), maturation, bottling. With each step you can enter "
     + "the volume left in the tank afterwards; the table shows it along the way, with the pressing and the dilution "
-    + "(logged here too; several pressings add up, e.g. free run and pressed). Tasks of the schedule with a step are done when "
-    + "it is logged, and the tasks after them follow its date. Bottling takes the bottles (size × count) and an optional lot code; what is bottled leaves the tank. "
+    + "(logged here too; several pressings add up, e.g. free run and pressed). Tasks of the schedule that log a step are done when "
+    + "it is logged, its stage takes the date and the later stages follow. Bottling takes the bottles (size × count) and an optional lot code; what is bottled leaves the tank. "
     + "With the inventory: each bottle size can go into a product item as a lot (code: the lot code, else the batch's name; "
     + "price: the batch's costs per bottle), and the bottles, closures and labels used are booked from their lots.";
   const ANA_HELP = "Analyses of the finished sake (genshu, diluted, stored or bottled), apart from the moromi measurements: "
@@ -2798,8 +2810,8 @@
     }
 
     function table() {
-      if (!F.steps.length) return `<p class="hint">The ${esc(endN.toLowerCase())}, then ori-biki, filtration, hiire, storage, dilution and bottling, each with the volume left.
-        Tasks of the schedule with a step open their form here (Log).</p>`;
+      if (!F.steps.length) return `<p class="hint">The ${esc(endN.toLowerCase())}, then racking, filtration, pasteurisation, maturation, dilution and bottling, each with the volume left.
+        Tasks of the schedule that log a step open their form here (Log).</p>`;
       return `<div class="tablewrap"><table class="list mtable ytable">
         <thead><tr><th>Time</th><th>Step</th><th>Details</th><th>In the tank [L]</th><th>Change [L]</th><th>Note</th></tr></thead>
         <tbody>${F.steps.map(x => {
@@ -2868,7 +2880,7 @@
       const draw = st => {
         fb.innerHTML = `<div class="mform"><div class="mgroups"><div class="mgroup">
             <h3>${isNew ? "New step" : "Step"}</h3>
-            <label>Step<select id="fsStep">${Object.entries(STEP_LBL).map(([k, l]) => `<option value="${k}"${k === st ? " selected" : ""}>${l}</option>`).join("")}</select></label>
+            <label>Step<select id="fsStep">${Object.entries(STEP_LBL).filter(([k]) => k !== "other" || d0.step === "other").map(([k, l]) => `<option value="${k}"${k === st ? " selected" : ""}>${l}</option>`).join("")}</select></label>
             <div class="sub">${esc(STEP_HINT[st] || "")}</div>
             <label>Date &amp; time<input type="datetime-local" id="fsTs" value="${localInput(ev.ts || Date.now() / 1000)}"></label>
           </div><div class="mgroup"><h3>${STEP_LBL[st]}</h3>${fields(st)}</div></div>
@@ -3559,7 +3571,10 @@
       water: `template/${id}`, beforeWater: async () => { if (dirty) await save(); } });
     $("tName").oninput = () => setDirty(true);
     const save = async () => { await api("PUT", "/api/templates/" + id, { name: $("tName").value, plan: ed.plan() }); setDirty(false); };
-    $("tSave").onclick = async () => { try { await save(); flash($("tSave")); } catch (e) { fail(e); } };
+    $("tSave").onclick = async () => {
+      if (!pressOk(ed.plan(), "Save")) return;
+      try { await save(); flash($("tSave")); } catch (e) { fail(e); }
+    };
     $("tBatch").onclick = async () => {
       try {
         if (dirty) await save();

@@ -153,24 +153,42 @@ class Exchange(unittest.TestCase):
         self.assertEqual(self.c.get("/api/templates/export.json?ids=x").status_code, 400)
         self.assertEqual(self.c.get("/api/templates/99/export.json").status_code, 404)
 
-    def test_older_files_get_task_actions(self):
-        """A file from before schema 10 (tasks without actions): actions by the wording, as the migration."""
-        self.make_batch()
+    def test_older_files_are_converted(self):
+        """Files from before schema 10 (tasks without actions) and 11 (pressing and the steps after it as
+        anchors): converted as the migrations do; a batch's anchors moved by hand follow."""
+        bid = self.make_batch()
         x = self.c.get("/api/templates/1/export.json").get_json()
-        for t in x["templates"][0]["plan"]["tasks"]:
-            t.pop("action", None)
-            if t["anchor"].startswith("task:"):            # the old defaults hung on pressing
-                t["anchor"], t["offset"] = "press", {"hiire1": 14, "storage": 14}.get(t["id"], 56)
+        plan = x["templates"][0]["plan"]
+        plan["stages"] = [s for s in plan["stages"] if any(s[k] for k in ("rice_pct", "koji_pct", "water_pct"))]
+        plan["schedule"] = {"press_after_tome": 22}
+        plan["process"]["end_name"] = "Joso"
+        plan["tasks"] = [{"id": "a", "anchor": "Tomezoe", "offset": 0, "amounts": "stage", "name": "Tomezoe: add"},
+                         {"id": "b", "anchor": "press", "offset": -2, "name": "Cold crash"},
+                         {"id": "c", "anchor": "press", "offset": 0, "name": "Joso: press it"},
+                         {"id": "d", "anchor": "press", "offset": 14, "name": "Pasteurisation 1"},
+                         {"id": "e", "anchor": "press", "offset": 56, "name": "Bottling"}]
+        old = json.loads(json.dumps(plan))
         res = self.ok(self.c.post("/api/import", json=x))
-        tasks = {t["id"]: t for t in self.c.get(f"/api/templates/{res['templates'][0]['id']}").get_json()["plan"]["tasks"]}
-        self.assertEqual([(tasks[k]["action"], tasks[k]["anchor"], tasks[k]["offset"]) for k in ("hiire1", "storage", "t20")],
-                         [("step:hiire", "task:oribiki", 14), ("step:storage", "task:hiire1", 0),
-                          ("step:bottling", "task:storage", 42)])
-        # a file with actions keeps them as they are
-        x["templates"][0]["plan"]["tasks"] = [{"id": "a", "anchor": "press", "offset": 3, "name": "Bottle", "action": ""}]
+        p = self.c.get(f"/api/templates/{res['templates'][0]['id']}").get_json()["plan"]
+        tasks = {t["id"]: t for t in p["tasks"]}
+        self.assertEqual([(tasks[k]["action"], tasks[k]["anchor"], tasks[k]["offset"]) for k in "abcde"],
+                         [("addition", "Tomezoe", 0), ("", "Joso", -2), ("press", "Joso", 0),
+                          ("step:hiire", "Pasteurisation", 0), ("step:bottling", "Bottling", 0)])
+        self.assertEqual([(s["name"], s["day"]) for s in p["stages"]][-3:],
+                         [("Joso", 33), ("Pasteurisation", 47), ("Bottling", 89)])
+        self.assertFalse("schedule" in p or "end_name" in p["process"])
+        # a file with actions keeps them; without a pressing task the plan gets one
+        plan["tasks"] = [{"id": "a", "anchor": "press", "offset": 3, "name": "Bottle", "action": ""}]
         res = self.ok(self.c.post("/api/import", json=x))
-        t = self.c.get(f"/api/templates/{res['templates'][0]['id']}").get_json()["plan"]["tasks"][0]
-        self.assertEqual((t["action"], t["anchor"]), ("", "press"))
+        t = self.c.get(f"/api/templates/{res['templates'][0]['id']}").get_json()["plan"]["tasks"]
+        self.assertEqual([(x_["action"], x_["anchor"], x_["offset"]) for x_ in t], [("", "Joso", 3), ("press", "Joso", 0)])
+        # a batch moved its pressing by hand
+        y = self.c.get(f"/api/batches/{bid}/export.json").get_json()
+        y["batches"][0]["plan"] = old
+        y["batches"][0]["settings"]["moves"] = {"press": START + 30 * 86400, "Tomezoe": START + 12 * 86400}
+        res = self.ok(self.c.post("/api/import", json=y))
+        b = self.c.get(f"/api/batches/{res['batches'][0]['id']}").get_json()
+        self.assertEqual(b["settings"]["moves"], {"Joso": START + 30 * 86400, "Tomezoe": START + 12 * 86400})
 
     def test_files_that_cannot_be_imported(self):
         x = self.c.get("/api/templates/export.json").get_json()

@@ -10,6 +10,7 @@ import csv
 import datetime as dt
 import io
 
+from . import plan as P
 from . import rice as RICE
 from . import xlsx
 
@@ -56,7 +57,7 @@ def measurement_rows(an: dict | None) -> list[list]:
 def schedule_rows(sched: dict) -> list[list]:
     rows = [["Date", "Day [d]", "Anchor", "Task", "Temperature", "Amounts", "Note", "Done"]]
     for t in sched["tasks"]:
-        anchor = t.get("anchor_label") or t["anchor"]               # a step after pressing: its name
+        anchor = "Start" if t["anchor"] == "start" else t["anchor"]
         rows.append([_dt(t["ts"]), _r(t["day"], 2), anchor + (f" {t['offset']:+g} d" if t["offset"] else ""),
                      t["name"], t["temp"], t["amounts_text"], t["note"], _dt(t["done_ts"])])
     return rows
@@ -100,7 +101,7 @@ def sheets(batch: dict, an: dict | None, lots: list[dict], sched: dict, koji: li
     info = [["Batch", batch["name"]], ["Status", batch["status"]], ["Start (day 0)", _dt(batch["started"])],
             ["Finished", _dt(batch["finished"])], ["Target SMV", plan["targets"]["smv"]],
             ["Target ABV [%]", plan["targets"]["abv"]],
-            [f"{plan['process']['end_name']} [days after moromi day 1]", plan["schedule"]["press_after_tome"]],
+            [f"{P.end_name(plan)} on moromi day", _r(P.press_mday(plan), 1)],
             ["Forecast from moromi day", plan["process"]["forecast_from_mday"]],
             ["Tracker", st.get("tracker") or ""], ["Brix offset [°Bx]", st["brix_offset"]],
             ["ABV offset [%]", st["abv_offset"]], ["Notes", plan.get("notes") or ""]]
@@ -109,17 +110,18 @@ def sheets(batch: dict, an: dict | None, lots: list[dict], sched: dict, koji: li
                                            "follows": plan["process"]["end_follows_forecast"]}
     info.insert(8, ["End of the fermentation", (f"fermentation done (drop below {e['done_below']:g} °Bé/day)"
                                                 if e["criterion"] == "done" else "target Baumé")
-                    + (f"; {plan['process']['end_name'].lower()} follows the forecast" if e["follows"] else "")])
+                    + (f"; {P.end_name(plan).lower()} follows the forecast" if e["follows"] else "")])
     if an:
         f = an["forecast"]
         if an.get("reference"):
             info.append(["Reference course", an["reference"]["name"]])
-        info += [[f"Forecast: {plan['process']['end_name'].lower()} day", _r((f.get("press") or {}).get("day"), 1)],
+        info += [[f"Forecast: {P.end_name(plan).lower()} day", _r((f.get("press") or {}).get("day"), 1)],
                  ["Warnings", "\n".join(an.get("warnings") or [])]]
     out = [("Batch", [["Field", "Value"]] + info)]
 
     pl = [["Stage", "Day [d]", "Rice [%]", "Koji [%]", "Water [%]", "Rice [g]", "Koji [g]", "Kakemai [g]", "Water [ml]"]]
-    for s, a in zip(plan["stages"], am.get("stages", [])):
+    for s in plan["stages"]:
+        a = P.stage_amounts(am, s["name"])
         pl.append([s["name"], s["day"], s["rice_pct"], s["koji_pct"], s["water_pct"],
                    _r(a["rice_g"], 0), _r(a["koji_g"], 0), _r(a["kakemai_g"], 0), _r(a["water_ml"], 0)])
     pl += [[], ["Addition", "Amount", "Unit", "Stage", "Counts as grain"]]
@@ -171,11 +173,11 @@ def sheets(batch: dict, an: dict | None, lots: list[dict], sched: dict, koji: li
     if len(kr) > 1:
         out.append(("Koji runs", kr))
     if an and (an["finishing"]["steps"] or an["finishing"]["analyses"]):
-        out.append(("After pressing", finishing_rows(an["finishing"], plan["process"]["end_name"])))
+        out.append(("After pressing", finishing_rows(an["finishing"], P.end_name(plan))))
     if an and an["tastings"]["rows"]:
         out.append(("Tastings", tasting_rows(an["tastings"])))
     if prod:
-        out.append(("Yield & costs", yield_rows(prod, plan["process"]["end_name"])))
+        out.append(("Yield & costs", yield_rows(prod, P.end_name(plan))))
     return out
 
 

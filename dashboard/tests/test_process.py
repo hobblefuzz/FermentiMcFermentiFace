@@ -40,7 +40,7 @@ def batch(process=None, **settings):
 class PlanProcess(unittest.TestCase):
     def test_defaults(self):
         pr = P.normalize(None)["process"]
-        self.assertEqual(pr, {"end_name": "Pressing", "forecast_from_mday": 0.0, "end_criterion": "target",
+        self.assertEqual(pr, {"forecast_from_mday": 0.0, "end_criterion": "target",
                               "done_below": 0.1, "end_follows_forecast": False, **P.WARN_DEFAULTS})
         self.assertNotIn("regression_from_day", P.normalize(None)["analysis"])
 
@@ -58,12 +58,10 @@ class PlanProcess(unittest.TestCase):
     def test_clean(self):
         pr = P.normalize({"process": {"end_name": "  Filtering  ", "forecast_from_mday": "x", "stall_below": -3,
                                       "fast_above": 99, "stall_only_above_be": -50, "molality_warn": float("nan")}})["process"]
-        self.assertEqual(pr["end_name"], "Filtering")
+        self.assertNotIn("end_name", pr)                              # the end step: the stage of the pressing
         self.assertEqual(pr["forecast_from_mday"], 0.0)
         self.assertEqual((pr["stall_below"], pr["fast_above"], pr["stall_only_above_be"], pr["molality_warn"]),
                          (0.0, 20.0, -20.0, 4.5))
-        self.assertEqual(P.normalize({"process": {"end_name": " "}})["process"]["end_name"], "Pressing")
-        self.assertEqual(len(P.normalize({"process": {"end_name": "x" * 50}})["process"]["end_name"]), 30)
 
 
 class Limits(unittest.TestCase):
@@ -160,32 +158,37 @@ class EndCriterion(unittest.TestCase):
 
     def test_schedule_follows_the_forecast(self):
         b = batch_261107(end_criterion="done", end_follows_forecast=True)
-        b["plan"]["tasks"] = [{"id": "t1", "anchor": "press", "offset": -2, "name": "Cold crash", "temp": "",
-                               "amounts": "", "note": ""}]
+        b["plan"]["tasks"] = [{"id": "t1", "anchor": "Pressing", "offset": -2, "name": "Cold crash", "temp": "",
+                               "amounts": "", "note": "", "action": ""},
+                              {"id": "t2", "anchor": "Pressing", "offset": 0, "name": "Joso", "temp": "",
+                               "amounts": "", "note": "", "action": "press"},
+                              {"id": "t3", "anchor": "Bottling", "offset": 0, "name": "Bottle", "temp": "",
+                               "amounts": "", "note": "", "action": "step:bottling"}]
         ev = events_261107()
         day = B.end_forecast(b, ev)
         sc = B.schedule(b, ev)
-        pr = next(a for a in sc["anchors"] if a["name"] == "press")
-        self.assertEqual(pr["source"], "forecast")
-        self.assertAlmostEqual(pr["day"], day, places=6)
+        anc = {a["name"]: a for a in sc["anchors"]}
+        self.assertEqual((anc["Pressing"]["source"], anc["Bottling"]["source"]), ("forecast", "shifted"))
+        self.assertAlmostEqual(anc["Pressing"]["day"], day, places=6)
+        self.assertAlmostEqual(anc["Bottling"]["day"], day + 56, places=6)    # the steps after it follow
         self.assertAlmostEqual(sc["tasks"][0]["day"], day - 2, places=6)
         # moved by hand or logged wins; switched off: the plan
-        b["settings"]["moves"] = {"press": START + 30 * DAY}
-        pr = next(a for a in B.schedule(b, ev)["anchors"] if a["name"] == "press")
+        b["settings"]["moves"] = {"Pressing": START + 30 * DAY}
+        pr = next(a for a in B.schedule(b, ev)["anchors"] if a["name"] == "Pressing")
         self.assertEqual((pr["source"], pr["day"]), ("moved", 30.0))
         b["settings"]["moves"] = {}
         logged = ev + [{"id": 99, "ts": START + 29 * DAY, "kind": "press", "note": "", "excluded": False,
                         "data": {"volume_l": 10}}]
-        self.assertEqual(next(a for a in B.schedule(b, logged)["anchors"] if a["name"] == "press")["source"], "logged")
+        self.assertEqual(next(a for a in B.schedule(b, logged)["anchors"] if a["name"] == "Pressing")["source"], "logged")
         b["settings"]["end_follows_forecast"] = False
-        pr = next(a for a in B.schedule(b, ev)["anchors"] if a["name"] == "press")
+        pr = next(a for a in B.schedule(b, ev)["anchors"] if a["name"] == "Pressing")
         self.assertEqual((pr["source"], pr["day"]), ("plan", 33.0))
 
     def test_no_forecast_yet(self):
         b = batch_261107(end_follows_forecast=True)
         ev = events_261107()[:2]
         self.assertIsNone(B.end_forecast(b, ev))
-        self.assertEqual(next(a for a in B.schedule(b, ev)["anchors"] if a["name"] == "press")["source"], "plan")
+        self.assertEqual(next(a for a in B.schedule(b, ev)["anchors"] if a["name"] == "Pressing")["source"], "plan")
         self.assertIsNone(B.end_forecast({**b, "started": None}, events_261107()))
 
 
@@ -205,9 +208,9 @@ class Api(unittest.TestCase):
     def test_template_limits_reach_new_batches(self):
         tid = self.c.get("/api/templates").get_json()[0]["id"]
         t = self.c.get(f"/api/templates/{tid}").get_json()
-        t["plan"]["process"].update(end_name="Filtering", fast_above=3.0, forecast_from_mday=1)
+        t["plan"]["process"].update(fast_above=3.0, forecast_from_mday=1)
         t = self.c.put(f"/api/templates/{tid}", json={"name": t["name"], "plan": t["plan"]}).get_json()
-        self.assertEqual(t["plan"]["process"]["end_name"], "Filtering")
+        self.assertEqual(t["plan"]["process"]["forecast_from_mday"], 1.0)
         b = self.c.post("/api/batches", json={"name": "mk1", "template_id": tid}).get_json()
         self.assertNotIn("fast_above", b["settings"])                 # follows its plan
         self.assertEqual(b["plan"]["process"]["fast_above"], 3.0)
@@ -229,7 +232,8 @@ class Api(unittest.TestCase):
         self.assertEqual((a["forecast"]["end"]["criterion"], a["forecast"]["end"]["done_below"]), ("done", 0.05))
         self.assertEqual(a["course_defaults"], {"end_criterion": "target", "done_below": 0.1, "end_follows_forecast": False})
         s = self.c.get(f"/api/batches/{b['id']}/schedule").get_json()
-        self.assertEqual(next(x for x in s["anchors"] if x["name"] == "press")["source"], "plan")   # no measurements yet
+        self.assertEqual((next(x for x in s["anchors"] if x["name"] == s["press"])["source"], s["press"]),
+                         ("plan", "Pressing"))                        # no measurements yet
 
 
 if __name__ == "__main__":

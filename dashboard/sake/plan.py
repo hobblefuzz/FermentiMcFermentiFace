@@ -29,8 +29,8 @@ WARN_RANGE = {"stall_below": (0.0, 20.0), "stall_only_above_be": (-20.0, 20.0), 
 MDAY_RANGE = (-40.0, 120.0)
 # end of the fermentation (plan["process"]), a batch's settings can override it too:
 # "target" = Baumé reaches the target (from the target SMV); "done" = the forecast
-# drop falls below done_below °Bé/day. end_follows_forecast: the end step (pressing)
-# in the schedule moves with the forecast.
+# drop falls below done_below °Bé/day. end_follows_forecast: the stage of the
+# pressing (the end step) in the schedule moves with the forecast.
 END_CRITERIA = ("target", "done")
 COURSE_DEFAULTS = {"end_criterion": "target", "done_below": 0.1, "end_follows_forecast": False}
 DONE_RANGE = (0.01, 5.0)
@@ -46,6 +46,12 @@ DEFAULT_PLAN = {
         {"name": "Hatsuzoe", "day": 8, "rice_pct": 15, "koji_pct": 20, "water_pct": 14},
         {"name": "Nakazoe", "day": 10, "rice_pct": 30, "koji_pct": 30, "water_pct": 28},
         {"name": "Tomezoe", "day": 11, "rice_pct": 46, "koji_pct": 40, "water_pct": 50},
+        # steps: stages without rice and water; the task that logs the pressing
+        # makes its stage the end step (spreadsheet: 22 days after Tomezoe)
+        {"name": "Pressing", "day": 33, "rice_pct": 0, "koji_pct": 0, "water_pct": 0},
+        {"name": "Pasteurisation", "day": 47, "rice_pct": 0, "koji_pct": 0, "water_pct": 0},
+        {"name": "Maturation", "day": 47, "rice_pct": 0, "koji_pct": 0, "water_pct": 0},
+        {"name": "Bottling", "day": 89, "rice_pct": 0, "koji_pct": 0, "water_pct": 0},
     ],
     "tome_stage": "Tomezoe",          # moromi day 1 = the day of this stage
     "additions": [
@@ -55,17 +61,14 @@ DEFAULT_PLAN = {
     ],
     "yeast": {"factor": 4.0, "cells_per_g": 1e10, "stage": "Moto"},
     "targets": {"smv": 5.0, "abv": 17.0},
-    # Planning, not a target: pressing follows the fermentation. Counted from
-    # the Tomezoe stage, so a late Tomezoe shifts it (spreadsheet: 22 days).
-    "schedule": {"press_after_tome": 22.0},
     # Expected genshu in % of water + koji × 1.2 + kakemai × 1.4 (sake/pressing.py)
     # and the ABV it is diluted to for bottling (spreadsheet "Kostenkalkulation").
     "yield": {"pct": 50.0, "bottling_abv": 16.0},
     "analysis": {"bound_water_pct": 35.0},
-    # How the batch runs: the name of its last step (pressing, filtering, …),
-    # the moromi day from which the forecast uses the measurements, and the
-    # warning limits a batch of this plan starts with.
-    "process": {"end_name": "Pressing", "forecast_from_mday": 0.0, **COURSE_DEFAULTS, **WARN_DEFAULTS},
+    # How the batch runs: the moromi day from which the forecast uses the
+    # measurements, the end of the fermentation and the warning limits a batch
+    # of this plan starts with. (The end step: the stage of the pressing task.)
+    "process": {"forecast_from_mday": 0.0, **COURSE_DEFAULTS, **WARN_DEFAULTS},
     # Rice handling: guide values and the expected weight gain over the dry
     # input per stage in % (spreadsheet sheet "Reis", Koro sushi rice).
     "rice": {"soak_h": 5.0, "steam_min": 50.0,
@@ -91,11 +94,11 @@ MAKGEOLLI_TASKS = [
      "note": "The nuruk brings the enzymes and the yeast."},
     {"anchor": "Start", "offset": 1, "temp": "22–25 °C", "name": "Days 1–3: stir twice a day."},
     {"anchor": "Start", "offset": 3, "temp": "20–24 °C", "name": "Stop stirring; let it ferment, covered."},
-    {"anchor": "press", "offset": -1, "temp": "",
+    {"anchor": "Filtering", "offset": -1, "temp": "",
      "name": "Taste: the sweetness should be gone and the bubbling almost over."},
-    {"anchor": "press", "offset": 0, "temp": "", "action": "press",
+    {"anchor": "Filtering", "offset": 0, "temp": "", "action": "press",
      "name": "Filtering: pour the mash through a fine cloth and squeeze it out."},
-    {"anchor": "press", "offset": 0, "temp": "≤ 4 °C", "action": "step:bottling",
+    {"anchor": "Bottling", "offset": 0, "temp": "≤ 4 °C", "action": "step:bottling",
      "name": "Dilute to the bottling ABV, bottle, keep cold.",
      "note": "Unpasteurised makgeolli keeps fermenting: leave headspace, drink within a few weeks."},
 ]
@@ -107,15 +110,16 @@ EXAMPLES = {
     "makgeolli": {"name": "Makgeolli – single stage", "label": "Example: Makgeolli – single stage", "plan": {
         "size": {"mode": "rice", "vessel_l": 5.0, "rice_pct_of_vessel": 20.0, "rice_g": 1000.0},
         "koji_pct": 0.0, "water_pct": 150.0,
-        "stages": [{"name": "Start", "day": 0, "rice_pct": 100, "koji_pct": 100, "water_pct": 100}],
+        "stages": [{"name": "Start", "day": 0, "rice_pct": 100, "koji_pct": 100, "water_pct": 100},
+                   {"name": "Filtering", "day": 10, "rice_pct": 0, "koji_pct": 0, "water_pct": 0},
+                   {"name": "Bottling", "day": 10, "rice_pct": 0, "koji_pct": 0, "water_pct": 0}],
         "tome_stage": "Start",
         "additions": [{"name": "Nuruk", "dose": 100, "basis": "rice_total", "unit": "g", "stage": "Start",
                        "grain": True}],
         "yeast": {"factor": 0.0, "stage": "Start"},
         "targets": {"smv": 0.0, "abv": 14.0},
-        "schedule": {"press_after_tome": 10.0},
         "yield": {"pct": 60.0, "bottling_abv": 6.0},
-        "process": {"end_name": "Filtering", "forecast_from_mday": 1.0, "end_criterion": "done",
+        "process": {"forecast_from_mday": 1.0, "end_criterion": "done",
                     "done_below": 0.1, "end_follows_forecast": True, "fast_above": 0.0},
         "tasks": MAKGEOLLI_TASKS,
         "notes": "Example: single-stage makgeolli with nuruk (no koji rice, no dry yeast). "
@@ -157,6 +161,7 @@ def done_below(v, default: float = COURSE_DEFAULTS["done_below"]) -> float:
 def normalize(plan: dict | None) -> dict:
     """A complete, type-clean copy of a plan; missing parts come from DEFAULT_PLAN."""
     p = copy.deepcopy(plan or {})
+    upgrade(p)                                    # stored before schema 11: pressing and steps as stages
     d = DEFAULT_PLAN
     out = {}
 
@@ -198,14 +203,8 @@ def normalize(plan: dict | None) -> dict:
                      "item": link(a.get("item"))})          # the inventory item it is taken from
     out["additions"] = adds
 
-    sched = dict(p.get("schedule") or {})
-    old = (p.get("targets") or {}).get("press_day")      # plans before 2026-12: press day as a target
-    if "press_after_tome" not in sched and old is not None:
-        tome_day = next((s["day"] for s in stages if s["name"] == out["tome_stage"]), 0.0)
-        sched["press_after_tome"] = max(0.0, _f(old, 0.0) - tome_day)
-    p["schedule"] = sched
     out["process"] = _process(p, stages, out["tome_stage"])
-    for group in ("yeast", "targets", "analysis", "rice", "schedule", "yield"):
+    for group in ("yeast", "targets", "analysis", "rice", "yield"):
         g = {**d[group], **(p.get(group) or {})}
         out[group] = {k: (g[k] if k == "stage" else _f(g[k], d[group][k])) for k in d[group]}
     if out["yeast"]["stage"] not in names:
@@ -215,7 +214,7 @@ def normalize(plan: dict | None) -> dict:
     out["notes"] = str(p.get("notes") or "")
     out["reference"] = ref_id(p.get("reference"))
     out["water"] = W.clean_plan_water(p.get("water"))
-    # brewing schedule: tasks hung on start / a stage / pressing (sake/schedule.py)
+    # brewing schedule: tasks hung on start or a stage (sake/schedule.py)
     out["tasks"] = S.normalize_tasks(p.get("tasks"), names)
     return out
 
@@ -227,8 +226,7 @@ def _process(p: dict, stages: list[dict], tome: str | None) -> dict:
     if "forecast_from_mday" not in g and old is not None:
         tome_day = next((s["day"] for s in stages if s["name"] == tome), 0.0)
         g["forecast_from_mday"] = _f(old, 0.0) - tome_day + 1
-    out = {"end_name": str(g.get("end_name") or "").strip()[:30] or d["end_name"],
-           "forecast_from_mday": d["forecast_from_mday"]}
+    out = {"forecast_from_mday": d["forecast_from_mday"]}
     v = _f(g.get("forecast_from_mday"), d["forecast_from_mday"])
     if math.isfinite(v):
         out["forecast_from_mday"] = min(max(v, MDAY_RANGE[0]), MDAY_RANGE[1])
@@ -284,12 +282,151 @@ def ref_id(v) -> int | None:
     return int(x) if x.is_integer() and x > 0 else None
 
 
+def press_stage(plan: dict) -> dict | None:
+    """The stage of the task that logs the pressing: the end step, else None."""
+    name = S.press_stage(plan.get("tasks"))
+    return next((s for s in plan["stages"] if s["name"] == name), None)
+
+
+def end_name(plan: dict) -> str:
+    """The name of the end step (pressing, filtering, …): its stage's name."""
+    st = press_stage(plan)
+    return st["name"] if st else "Pressing"
+
+
 def press_day(plan: dict, tome_day: float | None = None) -> float | None:
-    """Planned pressing day (days after the start): Tomezoe + the planned
-    moromi duration; tome_day overrides the planned day of the Tomezoe stage."""
-    if tome_day is None:
-        tome_day = next((s["day"] for s in plan["stages"] if s["name"] == plan["tome_stage"]), None)
-    return None if tome_day is None else tome_day + plan["schedule"]["press_after_tome"]
+    """Planned pressing day (days after the start): the day of the pressing
+    stage; tome_day (Tomezoe as logged) shifts it by Tomezoe's delay."""
+    st = press_stage(plan)
+    if st is None:
+        return None
+    tome = next((s for s in plan["stages"] if s["name"] == plan["tome_stage"]), None)
+    shift = tome_day - tome["day"] if tome_day is not None and tome and tome["day"] <= st["day"] else 0.0
+    return st["day"] + shift
+
+
+def press_mday(plan: dict) -> float | None:
+    """The planned pressing day as moromi day (the tome stage = moromi day 1)."""
+    d = press_day(plan)
+    tome = next((s for s in plan["stages"] if s["name"] == plan["tome_stage"]), None)
+    return None if d is None or tome is None else d - tome["day"] + 1
+
+
+def stage_amounts(amounts: dict, name: str) -> dict:
+    """The computed amounts of a stage by its name (zero for a stage the
+    amounts do not have, e.g. a step added after a batch froze them)."""
+    return next((s for s in (amounts or {}).get("stages", []) if s.get("name") == name),
+                {"name": name, "rice_g": 0.0, "koji_g": 0.0, "kakemai_g": 0.0, "water_ml": 0.0,
+                 "kakemai_pct": 0.0, "koji_buai": None, "kumimizu": None})
+
+
+def upgrade(p: dict) -> dict:
+    """A plan stored before schema 11, in place: pressing was an anchor of its
+    own (tome_stage + schedule.press_after_tome, named process.end_name), the
+    steps after it tasks ("task:<id>" anchors, actions dilution / step:*).
+    Now each is a stage without rice and water at its planned day, and the
+    tasks hang on them at the same planned days; a plan without a pressing
+    task gets one. Returns {old anchor: stage} (for anchors a batch moved by
+    hand); {} for a plan of the new kind."""
+    sched = p.get("schedule") if isinstance(p.get("schedule"), dict) else {}
+    tg = p.get("targets") if isinstance(p.get("targets"), dict) else {}
+    tasks = p.get("tasks") if isinstance(p.get("tasks"), list) else None
+    old_anchor = lambda a: a == S.OLD_PRESS or (isinstance(a, str) and a.startswith(S.OLD_TASK))
+    if not ("press_after_tome" in sched or tg.get("press_day") is not None
+            or any(isinstance(t, dict) and old_anchor(t.get("anchor")) for t in tasks or [])):
+        return {}
+    if not isinstance(p.get("stages"), list):
+        p["stages"] = [s for s in copy.deepcopy(DEFAULT_PLAN["stages"]) if not S.is_step(s)]
+    stages = p["stages"] = [s for s in p["stages"] if isinstance(s, dict)]
+    day = {str(s.get("name") or ""): _f(s.get("day"), 0.0) for s in stages}
+    tome = p.get("tome_stage") if p.get("tome_stage") in day else (stages[-1].get("name") if stages else None)
+    tome_day = day.get(tome)
+    if "press_after_tome" in sched:
+        after = _f(sched["press_after_tome"], 22.0)
+    elif tg.get("press_day") is not None and tome_day is not None:       # before 2026-12: a target
+        after = max(0.0, _f(tg["press_day"], 0.0) - tome_day)
+    else:
+        after = 22.0
+    press_day_ = None if tome_day is None else tome_day + after
+    process = p.get("process") if isinstance(p.get("process"), dict) else {}
+    end = str(process.pop("end_name", "") or "").strip()[:30] or "Pressing"
+    p.pop("schedule", None)
+    tg.pop("press_day", None)
+
+    used = set(day)
+
+    def uniq(n):
+        base, k = n, 2
+        while n in used:
+            n, k = f"{base} ({k})", k + 1
+        used.add(n)
+        return n
+
+    def add_stage(name, d):
+        stages.append({"name": name, "day": d, "rice_pct": 0.0, "koji_pct": 0.0, "water_pct": 0.0})
+        return name
+
+    ren = {}
+    press = add_stage(uniq(end), press_day_) if press_day_ is not None else None
+    if press:
+        ren[S.OLD_PRESS] = press
+    if tasks is None:
+        return ren
+    tasks = p["tasks"] = [t for t in tasks if isinstance(t, dict)]
+    by_id = {str(t.get("id")): t for t in tasks if t.get("id")}
+
+    def pday(t, depth=0):                       # planned day in the old model
+        a = t.get("anchor")
+        if a == S.ANCHOR_START:
+            base = 0.0
+        elif a == S.OLD_PRESS:
+            base = press_day_
+        elif isinstance(a, str) and a.startswith(S.OLD_TASK):
+            m = by_id.get(a[len(S.OLD_TASK):])
+            base = pday(m, depth + 1) if m is not None and depth < 50 else None
+        else:
+            base = day.get(a)
+        return None if base is None else base + _f(t.get("offset"), 0.0)
+
+    ms = sorted(((pday(t), i, t) for i, t in enumerate(tasks) if S.old_milestone(t) and t.get("id")),
+                key=lambda x: (x[0] is None, x[0] or 0.0, x[1]))
+    count = {}
+    for _d, _i, t in ms:
+        count[t["action"]] = count.get(t["action"], 0) + 1
+    seen, own = {}, {}
+    for d, _i, t in ms:
+        if d is None:
+            continue
+        a = t["action"]
+        lbl = S.OLD_STEP_LABELS.get(a[5:], "Step") if a.startswith("step:") else "Dilution"
+        seen[a] = seen.get(a, 0) + 1
+        name = add_stage(uniq(f"{lbl} {seen[a]}" if count[a] > 1 else lbl), d)
+        ren[S.OLD_TASK + str(t["id"])] = own[id(t)] = name
+    pressed = False
+    for t in tasks:
+        a, act = t.get("anchor"), t.get("action") or ""
+        if id(t) in own:                        # a step: on its own stage
+            t["anchor"], t["offset"] = own[id(t)], 0.0
+            if act == "step:other":
+                t["action"] = ""
+            continue
+        if a == S.OLD_PRESS or (isinstance(a, str) and a.startswith(S.OLD_TASK)):
+            d = pday(t)
+            t["anchor"] = ren.get(a) or press or S.ANCHOR_START
+            if t["anchor"] == S.ANCHOR_START and d is not None:
+                t["offset"] = d
+        if act == "press":
+            if pressed or not press:
+                t["action"] = ""
+            else:
+                t["anchor"], t["offset"], pressed = press, 0.0, True
+    if press and not pressed:
+        n = 1
+        while f"t{n}" in by_id:
+            n += 1
+        tasks.append({"id": f"t{n}", "anchor": press, "offset": 0.0, "name": press, "temp": "",
+                      "amounts": "", "note": "", "action": "press"})
+    return ren
 
 
 def rice_g(plan: dict) -> float:
@@ -349,5 +486,11 @@ def compute(plan: dict) -> dict:
         "koji_kin_g": pa.koji_kg * p["rice"]["kin_g_per_kg"],
         "target_baume": -p["targets"]["smv"] / 10,
         "press_day": press_day(p),
+        "press_mday": press_mday(p),
+        "end_name": end_name(p),
         "problems": problems,
+        # not in the way of a start, but worth a question first
+        "warnings": [] if press_stage(p) or not p["stages"] else
+                    ["no task logs the pressing (Schedule → Logs): no pressing day for the forecast, "
+                     "and the steps after it do not follow the pressing"],
     }

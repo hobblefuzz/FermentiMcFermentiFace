@@ -27,7 +27,8 @@ from . import calc as CALC
 from . import inventory as INV
 from .numeric import xround
 
-STEPS = {"oribiki": "Ori-biki", "filtration": "Filtration", "hiire": "Hiire", "storage": "Storage",
+# step kinds (keys stored in entries; ori-biki = racking, hiire = pasteurisation, storage = maturation)
+STEPS = {"oribiki": "Racking", "filtration": "Filtration", "hiire": "Pasteurisation", "storage": "Maturation",
          "bottling": "Bottling", "other": "Other step"}
 SAMPLES = {"genshu": "Genshu (undiluted)", "diluted": "Diluted", "stored": "Stored", "bottled": "Bottled"}
 NUMS = ("brix", "sg", "flask_empty_g", "flask_water_g", "flask_sample_g", "abv", "smv",

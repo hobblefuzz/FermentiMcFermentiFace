@@ -45,11 +45,11 @@ class Examples(unittest.TestCase):
         self.assertEqual(a["problems"], [])
         self.assertEqual((a["rice_g"], a["koji_g"], a["water_ml"], a["grain_g"], a["yeast"]["dry_g"]),
                          (1000.0, 0.0, 1500.0, 100.0, 0.0))
-        self.assertEqual((p["tome_stage"], P.press_day(p)), ("Start", 10.0))
+        self.assertEqual((p["tome_stage"], P.press_day(p), a["warnings"]), ("Start", 10.0, []))
         pr = p["process"]
-        self.assertEqual((pr["end_name"], pr["end_criterion"], pr["end_follows_forecast"], pr["fast_above"]),
+        self.assertEqual((P.end_name(p), pr["end_criterion"], pr["end_follows_forecast"], pr["fast_above"]),
                          ("Filtering", "done", True, 0.0))
-        self.assertTrue(all(t["anchor"] in ("Start", "press") for t in p["tasks"]))
+        self.assertEqual({t["anchor"] for t in p["tasks"]}, {"Start", "Filtering", "Bottling"})
 
     def test_makgeolli_batch_runs(self):
         p = P.example("makgeolli")
@@ -65,9 +65,10 @@ class Examples(unittest.TestCase):
         f = a["forecast"]
         self.assertEqual(f["end"]["criterion"], "done")
         self.assertIsNotNone(f["end"]["day"])
-        press = next(x for x in B.schedule(b, ev)["anchors"] if x["name"] == "press")
-        self.assertEqual(press["source"], "forecast")
-        self.assertAlmostEqual(press["day"], f["end"]["day"]["value"], places=6)
+        anc = {x["name"]: x for x in B.schedule(b, ev)["anchors"]}
+        self.assertEqual((anc["Filtering"]["source"], anc["Bottling"]["source"]), ("forecast", "shifted"))
+        self.assertAlmostEqual(anc["Filtering"]["day"], f["end"]["day"]["value"], places=6)
+        self.assertAlmostEqual(anc["Bottling"]["day"], f["end"]["day"]["value"], places=6)
 
 
 @unittest.skipIf(flask is None, "Flask not installed")

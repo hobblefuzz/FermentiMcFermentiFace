@@ -54,12 +54,14 @@ class Plans(unittest.TestCase):
         self.assertEqual(p["additions"][0]["basis"], "water_total")
         self.assertEqual(p["additions"][0]["stage"], "A")
         self.assertEqual(p["targets"]["smv"], P.DEFAULT_PLAN["targets"]["smv"])
-        self.assertEqual(p["schedule"]["press_after_tome"], 22)
+        self.assertNotIn("schedule", p)
         self.assertNotIn("press_day", p["targets"])
-        old = P.normalize({"targets": {"press_day": 35}})            # stored before the change
-        self.assertEqual(old["schedule"]["press_after_tome"], 24)
-        self.assertEqual(P.press_day(old), 35)
-        self.assertEqual(P.compute(P.normalize(None))["press_day"], 33)
+        old = P.normalize({"targets": {"press_day": 35}})            # stored before 2026-12: a target
+        self.assertEqual((P.press_day(old), P.end_name(old), P.press_mday(old)), (35, "Pressing", 25))
+        am = P.compute(P.normalize(None))
+        self.assertEqual((am["press_day"], am["press_mday"], am["end_name"], am["warnings"]), (33, 23, "Pressing", []))
+        bare = P.compute(P.normalize({"tasks": []}))               # no pressing task: a question, no problem
+        self.assertEqual((bare["press_day"], len(bare["warnings"]), bare["problems"]), (None, 1, []))
 
     def test_problems(self):
         p = P.normalize(None)
@@ -255,6 +257,22 @@ class Api(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_planned_batch_stages_and_ticks(self):
+        """A removed stage: its tasks go to the start at the same day; no ticks before the start."""
+        tid = self.c.get("/api/templates").get_json()[0]["id"]
+        b = self.c.post("/api/batches", json={"name": "s", "template_id": tid}).get_json()
+        plan = b["plan"]
+        hiire = next(t for t in plan["tasks"] if t["action"] == "step:hiire")
+        plan["stages"] = [s for s in plan["stages"] if s["name"] != "Pasteurisation"]
+        b = self.c.put(f"/api/batches/{b['id']}", json={"plan": plan}).get_json()
+        t = next(x for x in b["plan"]["tasks"] if x["id"] == hiire["id"])
+        self.assertEqual((t["anchor"], t["offset"], t["action"]), ("start", 47.0, ""))
+        r = self.c.post(f"/api/batches/{b['id']}/events", json={"kind": "task", "data": {"task": t["id"]}, "ts": START})
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(self.c.post(f"/api/batches/{b['id']}/start", json={"ts": START}).status_code, 200)
+        r = self.c.post(f"/api/batches/{b['id']}/events", json={"kind": "task", "data": {"task": t["id"]}, "ts": START})
+        self.assertEqual(r.status_code, 200)
 
     def test_seeded_template_and_batch_lifecycle(self):
         tpls = self.c.get("/api/templates").get_json()
@@ -458,7 +476,7 @@ class SchemaAndAudit(unittest.TestCase):
         log = [dict(r) for r in c.execute("SELECT tbl, uid, action, old, new FROM audit WHERE uid='schema'")]
         self.assertEqual([(x["action"], json.loads(x["old"])["value"], json.loads(x["new"])["value"]) for x in log],
                          [("update", 3, 4), ("update", 4, 5), ("update", 5, 6), ("update", 6, 7),
-                          ("update", 7, 8), ("update", 8, 9), ("update", 9, 10)])
+                          ("update", 7, 8), ("update", 8, 9), ("update", 9, 10), ("update", 10, 11)])
         self.assertEqual(c.execute("SELECT COUNT(*) FROM audit WHERE tbl IN "
                                    "('templates', 'batches', 'batch_events', 'reference_curves')").fetchone()[0], 0)
         c.close()
@@ -680,6 +698,31 @@ class WaterApi(unittest.TestCase):
         self.assertEqual(tpl, got[bid])
         self.assertEqual(got[bid2], mine["tasks"])                                     # actions chosen: untouched
 
+    def test_migration_11_steps_as_stages(self):
+        """Schema 11: pressing and the steps after it become stages; a batch's moved anchors follow."""
+        import brewing
+        plan = {"stages": [{"name": "Tomezoe", "day": 11, "rice_pct": 100, "koji_pct": 100, "water_pct": 100}],
+                "tome_stage": "Tomezoe", "schedule": {"press_after_tome": 22}, "process": {"end_name": "Pressing"},
+                "tasks": [{"id": "t1", "anchor": "press", "offset": 0, "name": "Joso", "action": "press"},
+                          {"id": "t2", "anchor": "press", "offset": 0, "name": "Rack", "action": "step:oribiki"},
+                          {"id": "t3", "anchor": "task:t2", "offset": 14, "name": "Hiire", "action": "step:hiire"}]}
+        with brewing._conn() as c:
+            tid = brewing._insert(c, "templates", name="Old", plan=json.dumps(plan))
+            bid = brewing._insert(c, "batches", name="b", plan=json.dumps(plan), settings=json.dumps(
+                {"moves": {"press": 1000.0, "task:t3": 2000.0, "Tomezoe": 500.0}}))
+            brewing._m11(c)
+            tpl = json.loads(c.execute("SELECT plan FROM templates WHERE id=?", (tid,)).fetchone()[0])
+            b = c.execute("SELECT plan, settings FROM batches WHERE id=?", (bid,)).fetchone()
+            brewing._m11(c)                                                    # once only
+            again = c.execute("SELECT plan FROM batches WHERE id=?", (bid,)).fetchone()[0]
+        self.assertEqual([(s["name"], s["day"]) for s in tpl["stages"]],
+                         [("Tomezoe", 11), ("Pressing", 33), ("Racking", 33), ("Pasteurisation", 47)])
+        self.assertEqual([(t["anchor"], t["offset"]) for t in tpl["tasks"]],
+                         [("Pressing", 0), ("Racking", 0), ("Pasteurisation", 0)])
+        self.assertEqual(json.loads(b[0]), tpl)
+        self.assertEqual(json.loads(b[1])["moves"], {"Pressing": 1000.0, "Pasteurisation": 2000.0, "Tomezoe": 500.0})
+        self.assertEqual(again, b[0])
+
     def test_migration_9_lot_rows_and_the_price_list(self):
         """Schema 9: single lots become lot rows; a saved price list becomes inventory items."""
         import brewing
@@ -790,22 +833,23 @@ class ScheduleTest(unittest.TestCase):
         # stored tasks stay as they are, an unknown anchor falls back to the start
         q = P.normalize({**p, "tasks": [{"id": "a", "anchor": "Gone", "offset": 2, "name": "x"}]})
         self.assertEqual((q["tasks"][0]["anchor"], q["tasks"][0]["offset"]), ("start", 2.0))
-        # without stages the defaults keep only what still has an anchor
-        self.assertTrue(all(t["anchor"] in ("start", "press") or t["anchor"].startswith("task:")
-                            for t in P.normalize({"stages": []})["tasks"]))
+        # without stages the defaults keep only what still has an anchor: nothing
+        self.assertEqual(P.normalize({"stages": []})["tasks"], [])
         a = {x["name"]: x for x in S.anchors(p)}
-        self.assertEqual((a["Tomezoe"]["day"], a["press"]["day"], a["press"]["source"]), (11.0, 33.0, "plan"))
-        # Hatsuzoe logged 1.5 days late: Naka/Tome follow, pressing too
+        self.assertEqual((a["Tomezoe"]["day"], a["Tomezoe"]["step"], a["Pressing"]["day"], a["Pressing"]["source"],
+                          a["Pressing"]["step"]), (11.0, False, 33.0, "plan", True))
+        # Hatsuzoe logged 1.5 days late: Naka/Tome follow, pressing and the steps after it too
         a = {x["name"]: x for x in S.anchors(p, logged={"Hatsuzoe": 9.5})}
-        self.assertEqual((a["Hatsuzoe"]["source"], a["Nakazoe"]["day"], a["Nakazoe"]["source"], a["press"]["day"]),
-                         ("logged", 11.5, "shifted", 34.5))
+        self.assertEqual((a["Hatsuzoe"]["source"], a["Nakazoe"]["day"], a["Nakazoe"]["source"], a["Pressing"]["day"],
+                          a["Bottling"]["day"]), ("logged", 11.5, "shifted", 34.5, 90.5))
         # Nakazoe moved back to its plan day: Tomezoe follows the move, not the late Hatsuzoe
-        a = {x["name"]: x for x in S.anchors(p, logged={"Hatsuzoe": 9.5}, moves={"Nakazoe": 10.0, "press": 40.0})}
-        self.assertEqual((a["Tomezoe"]["day"], a["press"]["day"], a["press"]["source"]), (11.0, 40.0, "moved"))
+        a = {x["name"]: x for x in S.anchors(p, logged={"Hatsuzoe": 9.5}, moves={"Nakazoe": 10.0, "Pressing": 40.0})}
+        self.assertEqual((a["Tomezoe"]["day"], a["Pressing"]["day"], a["Pressing"]["source"], a["Bottling"]["day"]),
+                         (11.0, 40.0, "moved", 96.0))
 
     def test_batch_schedule_done_and_amounts(self):
         p = self.plan()
-        b = {"plan": p, "amounts": P.compute(p), "settings": {"moves": {"press": START + 40 * DAY}}, "started": START}
+        b = {"plan": p, "amounts": P.compute(p), "settings": {"moves": {"Pressing": START + 40 * DAY}}, "started": START}
         hatsu = next(t for t in p["tasks"] if t["anchor"] == "Hatsuzoe" and t["offset"] == 0)
         evs = [{"id": 1, "ts": START + 9 * DAY, "kind": "addition", "data": {"stage": "Hatsuzoe", "water_ml": 600}},
                {"id": 2, "ts": START + 9.2 * DAY, "kind": "task", "data": {"task": hatsu["id"]}}]
@@ -818,56 +862,98 @@ class ScheduleTest(unittest.TestCase):
         self.assertIn("Kakemai 350 g", t["amounts_text"])
         moto = s["tasks"][0]
         self.assertIn("Lactic acid 88 %", moto["amounts_text"])
-        press = [x for x in s["tasks"] if x["anchor"] == "press" and x["offset"] == 0]
-        self.assertEqual(press[0]["day"], 40.0)
+        press = [x for x in s["tasks"] if x["action"] == "press"]
+        self.assertEqual((press[0]["day"], press[0]["source"], s["press"]), (40.0, "moved", "Pressing"))
         self.assertEqual([x["day"] for x in s["tasks"]], sorted(x["day"] for x in s["tasks"]))
-        # a planned batch: days only
-        s = B.schedule({**b, "started": None}, [])
+        # a planned batch: days only, nothing done (no ticks before the start)
+        s = B.schedule({**b, "started": None}, evs)
         self.assertIsNone(s["tasks"][0]["ts"])
-        self.assertEqual(next(x for x in s["anchors"] if x["name"] == "press")["day"], 33.0)
+        self.assertTrue(all(x["done_ts"] is None for x in s["tasks"]))
+        self.assertEqual(next(x for x in s["anchors"] if x["name"] == "Pressing")["day"], 33.0)
+        self.assertNotIn("task", B.EVENT_KINDS_BEFORE_START)
 
-    def test_steps_after_pressing_as_milestones(self):
-        """Tasks with a step: done when the step is logged; the tasks on them follow its time."""
+    def test_steps_are_stages(self):
+        """Steps after pressing are stages: their task is done when the step is logged; later stages follow."""
         from sake import schedule as S
         p = self.plan()
         b = {"plan": p, "amounts": P.compute(p), "settings": {}, "started": START}
         by = lambda s: {x["id"]: x for x in s["tasks"]}
-        t = by(B.schedule(b, []))
-        self.assertEqual((t["oribiki"]["day"], t["hiire1"]["day"], t["storage"]["day"], t["t20"]["day"]), (33, 47, 47, 89))
-        self.assertEqual((t["hiire1"]["anchor_label"], t["t20"]["label"]), ("Ori-biki", "Bottling"))
-        anc = {a["name"]: a for a in B.schedule(b, [])["anchors"]}
-        self.assertEqual((anc["task:hiire1"]["label"], anc["task:hiire1"]["day"]), ("Hiire", 47.0))
+        tk = {t["action"]: t["id"] for t in p["tasks"] if t["action"] not in ("", "addition")}
+        sec = next(t["id"] for t in p["tasks"] if t["name"].startswith("Secondary"))
+        s = B.schedule(b, [])
+        t = by(s)
+        self.assertEqual([t[tk[k]]["day"] for k in ("press", "step:hiire", "step:storage", "step:bottling")],
+                         [33, 47, 47, 89])
+        anc = {a["name"]: a for a in s["anchors"]}
+        self.assertEqual((anc["Pasteurisation"]["day"], anc["Pasteurisation"]["logs"], anc["Pasteurisation"]["step"],
+                          anc["Pressing"]["logs"], anc["Tomezoe"]["logs"], s["press"]),
+                         (47.0, "step:hiire", True, "press", "addition", "Pressing"))
         press = {"id": 1, "ts": START + 30 * DAY, "kind": "press", "data": {"volume_l": 4}}
         hiire = {"id": 2, "ts": START + 50 * DAY, "kind": "step", "data": {"step": "hiire", "temp_c": 63}}
         t = by(B.schedule(b, [press, hiire]))
-        self.assertEqual((t["t16"]["done_event"], t["t16"]["day"]), (1, 30))          # Joso: the pressing
-        self.assertIsNone(t["oribiki"]["done_ts"])                                    # no ori-biki logged
-        self.assertEqual((t["hiire1"]["done_event"], t["hiire1"]["day"], t["hiire1"]["source"]), (2, 50, "logged"))
-        self.assertEqual((t["storage"]["day"], t["storage"]["source"], t["t20"]["day"], t["t20"]["source"]),
-                         (50, "shifted", 92, "shifted"))                             # 3 d later, follows the hiire
-        self.assertEqual(t["oribiki"]["source"], "shifted")                           # follows the pressing
-        self.assertEqual(t["oribiki"]["day"], 30)                                     # follows the pressing
+        self.assertEqual((t[tk["press"]]["done_event"], t[tk["press"]]["day"]), (1, 30))     # Joso: the pressing
+        self.assertEqual((t[sec]["day"], t[sec]["source"], t[sec]["done_ts"]), (30, "logged", None))   # on its stage
+        self.assertEqual((t[tk["step:hiire"]]["done_event"], t[tk["step:hiire"]]["day"], t[tk["step:hiire"]]["source"]),
+                         (2, 50, "logged"))
+        self.assertEqual((t[tk["step:storage"]]["day"], t[tk["step:storage"]]["source"], t[tk["step:bottling"]]["day"]),
+                         (50, "shifted", 92))                                          # 3 d later, follows the hiire
         # a second hiire goes to no task (only one planned); naming the task links it
         h2 = {"id": 3, "ts": START + 52 * DAY, "kind": "step", "data": {"step": "hiire"}}
-        self.assertEqual(by(B.schedule(b, [press, hiire, h2]))["hiire1"]["done_event"], 2)
-        h2["data"]["task"] = "hiire1"
-        self.assertEqual(by(B.schedule(b, [press, hiire, h2]))["hiire1"]["done_event"], 3)
-        h2["data"]["task"] = "t20"                                                    # not a hiire task: ignored
-        self.assertEqual(by(B.schedule(b, [press, hiire, h2]))["t20"]["done_ts"], None)
-        # a milestone moved by hand
-        b["settings"] = {"moves": {"task:storage": START + 60 * DAY}}
+        self.assertEqual(by(B.schedule(b, [press, hiire, h2]))[tk["step:hiire"]]["done_event"], 2)
+        h2["data"]["task"] = tk["step:hiire"]
+        self.assertEqual(by(B.schedule(b, [press, hiire, h2]))[tk["step:hiire"]]["done_event"], 3)
+        h2["data"]["task"] = tk["step:bottling"]                                       # not a hiire task: ignored
+        self.assertIsNone(by(B.schedule(b, [press, hiire, h2]))[tk["step:bottling"]]["done_ts"])
+        # an addition at a step logs it too (e.g. sulfite at the pasteurisation)
+        sulf = {"id": 4, "ts": START + 45 * DAY, "kind": "addition", "data": {"stage": "Pasteurisation"}}
+        self.assertEqual(by(B.schedule(b, [press, sulf]))[tk["step:storage"]]["day"], 45)
+        # a stage moved by hand
+        b["settings"] = {"moves": {"Maturation": START + 60 * DAY}}
         t = by(B.schedule(b, [press]))
-        self.assertEqual((t["storage"]["day"], t["storage"]["source"], t["t20"]["day"]), (60, "moved", 102))
+        self.assertEqual((t[tk["step:storage"]]["day"], t[tk["step:storage"]]["source"], t[tk["step:bottling"]]["day"]),
+                         (60, "moved", 102))
         # entries name their task
-        self.assertEqual(B.clean_data("step", {"step": "hiire", "task": " hiire1 "})["task"], "hiire1")
+        self.assertEqual(B.clean_data("step", {"step": "hiire", "task": " h1 "})["task"], "h1")
         self.assertNotIn("task", B.clean_data("measurement", {"brix": 9, "task": "x"}))
-        # a task anchor must name a milestone, without loops: else pressing
-        q = S.normalize_tasks([{"id": "a", "anchor": "task:b", "action": "step:hiire", "name": "x"},
-                               {"id": "b", "anchor": "task:a", "action": "step:storage", "name": "y"},
-                               {"id": "c", "anchor": "task:d", "name": "z"}, {"id": "d", "anchor": "start", "name": "w"},
-                               {"id": "e", "anchor": "start", "action": "addition", "name": "v"}], [])
-        self.assertEqual([x["anchor"] for x in q], ["press", "task:a", "press", "start", "start"])
-        self.assertEqual(q[4]["action"], "")                                          # addition: on a stage only
+        # an action needs a stage and sits on it at +0; one task logs the pressing
+        q = S.normalize_tasks([{"id": "a", "anchor": "start", "action": "addition", "name": "v"},
+                               {"id": "b", "anchor": "P", "offset": 3, "action": "press", "name": "x"},
+                               {"id": "c", "anchor": "P", "action": "press", "name": "y"},
+                               {"id": "d", "anchor": "task:b", "offset": 2, "name": "z"},
+                               {"id": "e", "anchor": "P", "action": "step:other", "name": "w"}], ["P"])
+        self.assertEqual([(x["anchor"], x["action"], x["offset"]) for x in q],
+                         [("start", "", 0.0), ("P", "press", 0.0), ("P", "", 0.0), ("start", "", 2.0), ("P", "", 0.0)])
+
+    def test_upgrade_to_steps_as_stages(self):
+        """Schema 11: pressing (an anchor of its own) and the steps (task anchors) become stages, same days."""
+        old = {"stages": [{"name": "Moto", "day": 0, "rice_pct": 100, "koji_pct": 100, "water_pct": 100},
+                          {"name": "Pressing", "day": 5}],                 # a stage of that name already
+               "tome_stage": "Moto", "schedule": {"press_after_tome": 20}, "process": {"end_name": "Joso"},
+               "tasks": [{"id": "a", "anchor": "press", "offset": -2, "name": "Cold crash", "action": ""},
+                         {"id": "b", "anchor": "press", "offset": 0, "name": "Joso", "action": "press"},
+                         {"id": "c", "anchor": "press", "offset": 3, "name": "Rack", "action": "step:oribiki"},
+                         {"id": "d", "anchor": "task:c", "offset": 10, "name": "Hiire", "action": "step:hiire"},
+                         {"id": "e", "anchor": "task:d", "offset": 1, "name": "Taste", "action": ""},
+                         {"id": "f", "anchor": "task:d", "offset": 30, "name": "Hiire again", "action": "step:hiire"},
+                         {"id": "g", "anchor": "task:f", "offset": 0, "name": "Something", "action": "step:other"}]}
+        p = json.loads(json.dumps(old))
+        ren = P.upgrade(p)
+        self.assertEqual(ren, {"press": "Joso", "task:c": "Racking", "task:d": "Pasteurisation 1",
+                               "task:f": "Pasteurisation 2", "task:g": "Other step"})
+        self.assertEqual([(s["name"], s["day"]) for s in p["stages"]],
+                         [("Moto", 0), ("Pressing", 5), ("Joso", 20), ("Racking", 23), ("Pasteurisation 1", 33),
+                          ("Pasteurisation 2", 63), ("Other step", 63)])
+        self.assertEqual([(t["anchor"], t["offset"], t["action"]) for t in p["tasks"]],
+                         [("Joso", -2, ""), ("Joso", 0, "press"), ("Racking", 0, "step:oribiki"),
+                          ("Pasteurisation 1", 0, "step:hiire"), ("Pasteurisation 1", 1, ""),
+                          ("Pasteurisation 2", 0, "step:hiire"), ("Other step", 0, "")])
+        self.assertFalse({"schedule"} & set(p) or "end_name" in p["process"])
+        n = P.normalize(old)                                                  # the same through normalize
+        self.assertEqual((P.press_day(n), P.end_name(n), P.upgrade(json.loads(json.dumps(n)))), (20, "Joso", {}))
+        # without a pressing task: one is added, so the plan keeps its pressing day
+        q = P.normalize({"stages": [{"name": "A", "day": 0, "rice_pct": 100, "koji_pct": 100, "water_pct": 100}],
+                         "schedule": {"press_after_tome": 9}, "tasks": [{"id": "x", "anchor": "A", "name": "y"}]})
+        self.assertEqual((P.press_day(q), P.end_name(q), [t["action"] for t in q["tasks"]]), (9, "Pressing", ["", "press"]))
 
     def test_actions_from_the_wording(self):
         """Schema 10: tasks written before actions get them by their wording; after pressing they chain."""
@@ -974,7 +1060,7 @@ class YieldAndCosts(unittest.TestCase):
         self.assertEqual(a["forecast"]["press"]["source"], "logged")
         self.assertAlmostEqual(a["forecast"]["press"]["day"], 33)
         self.assertEqual(a["warnings"], [])                             # fermentation warnings end
-        press = [x for x in B.schedule(b, evs)["anchors"] if x["name"] == "press"][0]
+        press = [x for x in B.schedule(b, evs)["anchors"] if x["name"] == "Pressing"][0]
         self.assertEqual(press["source"], "logged")
         self.assertAlmostEqual(press["day"], 33)
 

@@ -79,8 +79,10 @@ S = SUMMARY = {
     "brewing.batch_reference": "The reference course of a batch {reference}",
     "brewing.batch_koji": "Koji lots with their fermenter run",
     "brewing.links": "Which batch a tracker or a fermenter run belongs to",
-    "brewing.batch_schedule": "Tasks with dates. A task's action (addition, press, dilution, step:<step>) is done by "
-                              "its entry (done_by entry; an entry names it with data.task), else by a tick",
+    "brewing.batch_schedule": "Tasks with dates on the stages of the plan (additions and steps such as pressing); "
+                              "logged or moved stages shift what follows. A task's action (addition, press, dilution, "
+                              "step:<step>) is done by its entry (done_by entry; an entry names it with data.task), "
+                              "else by a tick once the batch runs",
     "brewing.batch_tasks": "Change the tasks of a batch",
     "brewing.batch_export": "Export: xlsx (workbook), csv (measurements) or json (exchange file to import elsewhere)",
     "brewing.templates_export": "All templates (?ids=1,2: these) as an exchange file",

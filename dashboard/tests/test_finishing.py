@@ -46,7 +46,7 @@ class Steps(unittest.TestCase):
                ev(6, 5 * H, "step", {"step": "bottling", "volume_l": 1.5})]
         s = FN.summary(evs)
         self.assertEqual([(x["kind"], x["label"]) for x in s["steps"]],
-                         [("press", "Press"), ("step", "Ori-biki"), ("dilution", "Dilution"), ("step", "Hiire"),
+                         [("press", "Press"), ("step", "Racking"), ("dilution", "Dilution"), ("step", "Pasteurisation"),
                           ("step", "Bottling"), ("step", "Bottling")])
         tank = [None if x["tank_l"] is None else round(x["tank_l"], 2) for x in s["steps"]]
         self.assertEqual(tank, [20.0, 19.0, 21.0, 21.0, 10.56, 9.06])
@@ -102,13 +102,13 @@ class Api(unittest.TestCase):
         a = c.get(f"/api/batches/{bid}/analysis").get_json()
         self.assertEqual(len(a["rows"]), 1)                               # analyses stay out of the moromi course
         f = a["finishing"]
-        self.assertEqual((f["tank_l"], [x["label"] for x in f["steps"]]), (9.5, ["Press", "Ori-biki"]))
+        self.assertEqual((f["tank_l"], [x["label"] for x in f["steps"]]), (9.5, ["Press", "Racking"]))
         self.assertEqual((f["analyses"][0]["sample"], f["analyses"][0]["smv_source"], f["latest"]["acidity"]["value"]),
                          ("genshu", "calculated", 1.8))
         from sake import export as X
         sh = dict(X.sheets(c.get(f"/api/batches/{bid}").get_json(), a, [], {"tasks": [], "anchors": []}, []))
         rows = sh["After pressing"]
-        self.assertEqual([r[1] for r in rows[1:3]], ["Pressing", "Ori-biki"])
+        self.assertEqual([r[1] for r in rows[1:3]], ["Pressing", "Racking"])
         self.assertEqual(rows[-1][1:6], ["genshu", 12.9, "calculated", 5.8, "calculated"])
         x = c.get(f"/api/batches/{bid}/export.xlsx")
         self.assertEqual(x.status_code, 200)

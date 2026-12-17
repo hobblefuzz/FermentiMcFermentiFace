@@ -58,7 +58,7 @@ from .analysis import DAY
 
 EVENT_KINDS = ("measurement", "note", "rice", "addition", "task", "press", "dilution", "step", "analysis",
                "tasting", "consume")
-EVENT_KINDS_BEFORE_START = ("rice", "task", "consume")   # koji is made before day 0
+EVENT_KINDS_BEFORE_START = ("rice", "consume")   # koji is made before day 0
 
 RICE_KINDS = ("kakemai", "koji")
 RICE_STAGES = {"kakemai": ("soaked", "steamed"), "koji": RICE.STAGES}
@@ -335,11 +335,14 @@ def _diff(actual, planned):
 
 
 def plan_vs_actual(batch: dict, adds: list[dict]) -> dict:
-    """Per stage of the plan: planned amounts, logged amounts and the difference."""
+    """Per stage of the plan: planned amounts, logged amounts and the
+    difference. Steps (stages without rice and water) only with additions
+    planned or logged at them."""
     plan, am = batch["plan"], batch["amounts"]
     names = [st["name"] for st in plan["stages"]]
     rows = []
-    for st, sa in zip(plan["stages"], am["stages"]):
+    for st in plan["stages"]:
+        sa = P.stage_amounts(am, st["name"])
         planned = {"kakemai_g": sa["kakemai_g"], "koji_g": sa["koji_g"], "water_ml": sa["water_ml"],
                    "extras": [{"name": x["name"], "amount": x["amount"], "unit": x["unit"],
                                **({"item": x["item"]} if x.get("item") else {})}
@@ -348,6 +351,8 @@ def plan_vs_actual(batch: dict, adds: list[dict]) -> dict:
             planned["extras"].append({"name": "Dry yeast", "amount": am["yeast"]["dry_g"], "unit": "g",
                                       **({"item": plan["links"]["yeast"]} if plan["links"]["yeast"] else {})})
         acts = [a for a in adds if a["stage"] == st["name"]]
+        if S.is_step(st) and not planned["extras"] and not acts:
+            continue
         actual = None
         if acts:
             actual = {"ts": acts[0]["ts"], "day": acts[0]["day"], "ids": [a["id"] for a in acts],
@@ -520,8 +525,8 @@ def moromi_marks(plan: dict, adds: list[dict], start_ts: float) -> dict:
         got = [a["ts"] for a in adds if a["stage"] == stage["name"]]
         return {"name": stage["name"], "ts": min(got) if got else start_ts + stage["day"] * DAY,
                 "planned": not got}
-    st = plan["stages"]
-    tome = next((x for x in st if x["name"] == plan["tome_stage"]), None)
+    st = [x for x in plan["stages"] if not S.is_step(x)]
+    tome = next((x for x in plan["stages"] if x["name"] == plan["tome_stage"]), None)
     return {"hatsu": mark(st[1] if len(st) > 1 else None), "tome": mark(tome)}
 
 
@@ -832,7 +837,7 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
         "limits": lim,
         "limit_defaults": P.limits(plan),           # the plan's (from its template)
         "course_defaults": P.course(plan),
-        "stages": [{"name": st["name"], "day": st["day"]} for st in plan["stages"]],
+        "stages": [{"name": st["name"], "day": st["day"], "step": S.is_step(st)} for st in plan["stages"]],
         "lots": lots_,
         "additions": adds,
         "plan_vs_actual": plan_vs_actual(batch, adds),
@@ -891,25 +896,20 @@ def preview(batch: dict, events: list[dict], draft: dict, reference: dict | None
 
 def schedule(batch: dict, events: list[dict]) -> dict:
     """The tasks of the plan on the batch's calendar (sake/schedule.py): stages
-    logged as additions and anchors moved by hand shift what follows."""
-    logged = {}
-    for e in events:
-        if e.get("kind") == "addition":
-            st = (e.get("data") or {}).get("stage")
-            if st and (st not in logged or e["ts"] < logged[st]):
-                logged[st] = e["ts"]
-    pressed = [e["ts"] for e in events if e.get("kind") == "press"]
-    if pressed:
-        logged[S.ANCHOR_PRESS] = min(pressed)
+    logged (their tasks' entries, additions) or moved by hand shift what
+    follows; the pressing stage can follow the forecast. Before the start:
+    days only, nothing done."""
+    plan, start = batch["plan"], batch.get("started")
+    if not start:
+        return S.build(plan, batch["amounts"], None)
     done = {}
     for e in sorted((e for e in events if e.get("kind") == "task"), key=lambda e: e["ts"]):
         done.setdefault((e.get("data") or {}).get("task"), (e.get("id"), e["ts"]))
     moves = clean_settings(batch.get("settings"))["moves"]
-    start = batch.get("started")
     # the end step follows the forecast (if so set), unless logged or moved by hand
-    fc = None
-    if start and S.ANCHOR_PRESS not in logged and S.ANCHOR_PRESS not in moves and course(batch)["end_follows_forecast"]:
+    press, fc = S.press_stage(plan["tasks"]), None
+    if press and press not in moves and not any(e.get("kind") == "press" for e in events) \
+            and course(batch)["end_follows_forecast"]:
         d = end_forecast(batch, events)
-        fc = {S.ANCHOR_PRESS: start + d * DAY} if d is not None else None
-    return S.build(batch["plan"], batch["amounts"], start, logged if start else None,
-                   moves if start else None, done, fc, events)
+        fc = {press: start + d * DAY} if d is not None else None
+    return S.build(plan, batch["amounts"], start, moves, done, fc, events)

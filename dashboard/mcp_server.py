@@ -237,7 +237,7 @@ def t_batch_measurements(a):
 
 def task_out(t) -> dict:
     return clean({"id": t["id"], "time": fmt_ts(t.get("ts")), "day": r(t.get("day"), 1), "task": t["name"],
-                  "anchor": t.get("anchor_label") or t["anchor"], "temp": t.get("temp"), "amounts": t.get("amounts_text"),
+                  "anchor": t["anchor"], "temp": t.get("temp"), "amounts": t.get("amounts_text"),
                   "logs": t.get("action") or None, "done": fmt_ts(t.get("done_ts")),
                   "done_by": t.get("done_by") if t.get("done_ts") else None})
 
@@ -257,7 +257,7 @@ def t_batch_plan(a):
                      "koji_g": r(sa.get("koji_g"), 0), "water_ml": r(sa.get("water_ml"), 0),
                      "additions": [f'{x["name"]} {r(x["amount"], 2)} {x.get("unit") or "g"}'
                                    for x in am.get("additions", []) if x.get("stage") == st["name"] and x.get("amount")]})
-              for st, sa in zip(p["stages"], am["stages"])]
+              for st in p["stages"] for sa in [next((x for x in am["stages"] if x["name"] == st["name"]), {})]]
     out = {"batch": b["name"], "status": b["status"], "frozen": b["status"] != "planned",
            "total": {"rice_g": r(am.get("rice_g"), 0), "koji_g": r(am.get("koji_g"), 0),
                      "kakemai_g": r(am.get("kakemai_g"), 0), "water_ml": r(am.get("water_ml"), 0)},
@@ -458,8 +458,10 @@ TOOLS = [
          "and the notes.", {**BATCH, "last": {"type": "integer", "description": "Only the last n"}},
          fn=t_batch_measurements),
     tool("batch_schedule", "Batch schedule", "Tasks of a batch with their dates (open ones; include_done for all). "
-         "logs: what logging the task means (addition of its stage, press, dilution, step:<hiire, bottling …>); such a "
-         "task is done when that entry is logged (done_by entry), else it can be ticked (done_by tick).",
+         "anchor: the stage the task hangs on (stages are additions of rice and water and steps such as pressing or "
+         "bottling). logs: what logging the task means (addition of its stage, press, dilution, step:<oribiki = "
+         "racking, hiire = pasteurisation, storage = maturation, filtration, bottling>); such a task is done when that "
+         "entry is logged (done_by entry), else it can be ticked once the batch runs (done_by tick).",
          {**BATCH, "include_done": {"type": "boolean"}}, fn=t_batch_schedule),
     tool("batch_plan", "Batch plan",
          "The recipe of a batch: stages with day, kakemai, koji and water, additions, yeast, targets, brewing "
