@@ -558,18 +558,17 @@ svg.smvmap circle.last { fill:var(--heat); stroke:#fff; stroke-width:1.2; }
 .bottles button { align-self:flex-start; background:#222a33; color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:.25rem .6rem; cursor:pointer; font-size:.8rem; }
 
 /* tastings (brewing.js tastingsCard) */
-.tastegrid { display:grid; grid-template-columns:minmax(260px, 400px) 1fr; gap:1rem; align-items:start; margin-top:.6rem; }
-@media (max-width: 1100px) { .tastegrid { grid-template-columns:1fr; } .tastegrid #tsWheel { max-width:420px; } }
 svg.wheel { width:100%; height:auto; }
 svg.wheel polygon.ring { fill:none; stroke:#232b34; stroke-width:1; }
 svg.wheel polygon.ring.outer { stroke:#3a4552; }
 svg.wheel line.spoke { stroke:#232b34; stroke-width:1; }
 svg.wheel polygon.cur { fill:rgba(255,179,71,.28); stroke:var(--heat); stroke-width:2; stroke-linejoin:round; }
-svg.wheel polygon.mean { fill:none; stroke:var(--accent); stroke-width:1.5; stroke-dasharray:5 4; }
+svg.wheel polygon.mean { fill:none; stroke:var(--accent); stroke-width:1.8; stroke-dasharray:2 4; stroke-linecap:round; }
 svg.wheel text { fill:var(--dim); font-size:11px; }
 .tasteform .mgroup label.slider { display:grid; grid-template-columns:8.5rem 1fr 2rem; align-items:center; gap:.5rem; }
 .tasteform .mgroup label.slider span { font-size:.85rem; color:var(--fg); }
-.tasteform .mgroup label.slider b { text-align:right; font-variant-numeric:tabular-nums; }
+.tasteform .mgroup label.slider b { font-variant-numeric:tabular-nums; white-space:nowrap; }
+.tasteform label.slider b small { font-weight:400; color:var(--dim); font-size:.74rem; margin-left:.25rem; }
 .tasteform input[type=range] { width:100%; accent-color:var(--heat); }
 .tasteform input[type=range].unset { opacity:.35; }
 .tasteform .wheelbox { max-width:380px; }
@@ -584,7 +583,7 @@ svg.wheel text { fill:var(--dim); font-size:11px; }
 .chip.on { background:var(--accent); border-color:var(--accent); color:#04121f; font-weight:600; }
 .chip.off.on { background:var(--heat); border-color:var(--heat); color:#1a1204; }
 .tasteform .mgroups { grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); }
-.tasteform .mgroup label.slider { grid-template-columns:7.5rem minmax(100px, 1fr) 2rem; margin-bottom:.15rem; }
+.tasteform .mgroup label.slider { grid-template-columns:8.5rem minmax(100px, 1fr) 7.5rem; margin-bottom:.15rem; }
 
 /* acids by titration (brewing.js acidFields) */
 .acidpair { display:grid; grid-template-columns:1fr 1fr; gap:.45rem; align-items:end; }
@@ -677,3 +676,56 @@ body:not(.pro) .proonly { display:none !important; }
 .lrow [data-lrav] { font-size:.75rem; }
 .costs tr.estrow td { color:var(--muted, #8a8f98); }
 .costs tr.estrow td.nm { color:inherit; }
+
+/* tastings: palate radar, aroma wheel, SSI type, protocol */
+.tastegrid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:1rem; align-items:start; margin:.7rem 0; }
+@media (max-width: 900px) { .tastegrid { grid-template-columns:1fr; } }
+.tastegrid .tbox { background:#0c0f13; border:1px solid var(--line); border-radius:10px; padding:.6rem .8rem; min-width:0; }
+.tastegrid .tbox h3.subhead { margin:0 0 .4rem; }
+.tastegrid svg.wheel, .tastegrid svg.aromawheel { max-width:420px; display:block; margin:0 auto; }
+.tastegrid svg.ssiquad { max-width:300px; display:block; margin:0 auto; }
+svg.aromawheel { width:100%; height:auto; }
+svg.aromawheel path.grp { fill:#2a343f; stroke:#0c0f13; stroke-width:2; }
+svg.aromawheel path.grp.on { fill:rgba(90,169,255,.38); }
+svg.aromawheel path.term { fill:#212a34; stroke:#0c0f13; stroke-width:.8; }
+svg.aromawheel path.term.on { fill:var(--accent); }
+svg.aromawheel path.term.fault { fill:rgba(255,92,87,.35); stroke:#ff5c57; stroke-width:2; }
+svg.aromawheel text.gno { fill:var(--dim); font-size:12px; text-anchor:middle; }
+svg.aromawheel text.gno.on { fill:#fff; font-weight:600; }
+svg.aromawheel text.tl { fill:var(--fg); font-size:10px; }
+svg.aromawheel text.tl.fault { fill:#ff8a86; }
+ol.grplegend { margin:.4rem 0 0; padding-left:1.4rem; font-size:.78rem; color:var(--dim); columns:2; column-gap:1.4rem; }
+ol.grplegend li { break-inside:avoid; margin-bottom:.15rem; }
+ol.grplegend b { font-weight:400; }
+ol.grplegend li.on { color:var(--fg); }
+ol.grplegend li.on b { color:var(--accent); font-weight:600; }
+ol.grplegend .fault { color:#ff8a86; }
+svg.ssiquad { width:100%; height:auto; }
+svg.ssiquad rect.qbox { fill:#0f1318; stroke:var(--line); }
+svg.ssiquad line.qax { stroke:#3a4552; stroke-dasharray:3 3; }
+svg.ssiquad text.ql { fill:var(--dim); font-size:10px; }
+svg.ssiquad tspan.qn { fill:var(--fg); font-size:11.5px; font-weight:600; }
+svg.ssiquad text.qa { fill:var(--dim); font-size:9.5px; }
+svg.ssiquad circle.pt { fill:#5f6b7a; }
+svg.ssiquad circle.mean { fill:none; stroke:var(--accent); stroke-width:2; stroke-dasharray:2 2; }
+svg.ssiquad circle.cur { fill:var(--heat); stroke:#1a1204; stroke-width:1; }
+.protocol .phead { display:flex; flex-wrap:wrap; gap:.4rem; align-items:center; font-size:.85rem; color:var(--dim); margin-bottom:.35rem; }
+.protocol .phead b { color:#fff; }
+.protocol .phead button.mini { margin-left:auto; }
+.protocol .prow { display:grid; grid-template-columns:6.5rem 1fr; gap:.6rem; font-size:.84rem; padding:.28rem 0; border-bottom:1px solid #1d242c; }
+.protocol .prow > span:first-child { color:var(--dim); }
+.protocol .prow b { font-weight:600; color:#fff; }
+.protocol .pnote { font-size:.84rem; margin:.5rem 0 0; white-space:pre-wrap; }
+button.mini { font-size:.72rem; padding:.12rem .55rem; background:#222a33; color:var(--fg); border:1px solid var(--line);
+  border-radius:6px; cursor:pointer; }
+.chip.sm { font-size:.74rem; padding:.05rem .45rem; cursor:default; }
+.chip.fault { background:rgba(255,92,87,.18); border-color:#ff5c57; color:#ffb0ad; font-weight:600; }
+table.list tr.sel td { background:#16202b; }
+.tasteform .tswide { margin-top:.8rem; }
+.tasteform .tsplit { display:grid; grid-template-columns:minmax(0, 1fr) minmax(220px, 300px); gap:1rem; align-items:start; }
+@media (max-width: 900px) { .tasteform .tsplit { grid-template-columns:1fr; } }
+.tasteform .tsrow { display:grid; grid-template-columns:minmax(120px, 170px) 1fr; gap:.9rem; align-items:center; margin-bottom:.5rem; }
+.tasteform label.tsfin { max-width:240px; margin-top:.4rem; }
+.tasteform details.tsmore { margin-top:.6rem; }
+.tasteform details.tsmore > summary { cursor:pointer; color:var(--dim); font-size:.85rem; user-select:none; margin-bottom:.5rem; }
+.tasteform .mgroup .chipgroup .chip { font-size:.78rem; }

@@ -13,6 +13,7 @@ import io
 from . import plan as P
 from . import schedule as S
 from . import rice as RICE
+from . import tasting as TS
 from . import xlsx
 
 STAGE_LBL = {"soaked": "Soaked", "steamed": "Steamed", "dekoji": "Dekoji", "dried": "Dried"}
@@ -185,21 +186,29 @@ def sheets(batch: dict, an: dict | None, lots: list[dict], sched: dict, koji: li
 
 
 def tasting_rows(t: dict) -> list[list]:
-    """Sheet "Tastings": one row per tasting, scores 0–5, aromas and
-    off-flavours by name (sake/tasting.py)."""
+    """Sheet "Tastings": one row per tasting in the steps of the tasting,
+    scores 0–5, terms by name, faults apart (sake/tasting.py)."""
     v = t["vocab"]
-    names = {i["key"]: i["label"] for g in v["aromas"] for i in g["items"]}
-    off = {o["key"]: o["label"].split(":")[0] for o in v["off"]}
-    rows = [["Time", "Taster", "Sample", "Serving [°C]", "Overall [0–10]"] + [a["label"] for a in v["attrs"]]
-            + ["Aromas", "Off-flavours", "Note"]]
+    name = {x["key"]: x["label"] for g in v["groups"] for x in g["terms"]} | {x["key"]: x["label"] for x in v["texture"]}
+    opt = lambda key, k: next((o["label"] for o in v[key] if o["key"] == k), "")
+    ssi = {x["key"]: x["label"] for x in v["ssi"]}
+    terms = lambda keys: "; ".join(name.get(k, k) for k in keys or [])
+    rows = [["Time", "Taster", "Sample", "Serving [°C]", "Open [d]", "Appearance", "Nose"]
+            + [s["label"] for s in v["scales"]]
+            + ["Aromas", "Palate flavours", "Texture", "Faults", "Mousse", "Finish", "Quality", "Overall [0–10]",
+               "SSI type", "Food", "Note"]]
     for r in t["rows"]:
         d, sc = r["data"], r["data"].get("scores") or {}
-        rows.append([_dt(r["ts"]), d.get("taster") or "", d.get("sample") or "", d.get("serve_c"), d.get("rating")]
-                    + [sc.get(a["key"]) for a in v["attrs"]]
-                    + [", ".join(names[k] for k in d.get("aromas") or []), ", ".join(off[k] for k in d.get("off") or []),
-                       r["note"]])
+        rows.append([_dt(r["ts"]), d.get("taster") or "", d.get("sample") or "", d.get("serve_c"), d.get("open_days"),
+                     TS.appearance_text(d), opt("condition", d.get("condition"))]
+                    + [sc.get(s["key"]) for s in v["scales"]]
+                    + [terms(d.get("aromas")), terms(d.get("flavours")) if d.get("flavours") else "as on the nose",
+                       terms(d.get("texture")), terms(d.get("faults")), opt("mousse", d.get("mousse")),
+                       opt("finish_style", d.get("finish_style")).split(":")[0], opt("quality", d.get("quality")),
+                       d.get("rating"), ssi.get(r["ssi"], ""), d.get("food") or "", r["note"]])
     if len(t["rows"]) > 1:
-        rows.append(["Mean", None, None, None, t["rating"]] + [t["mean"].get(a["key"]) for a in v["attrs"]])
+        rows.append(["Mean", None, None, None, None, None, None] + [t["mean"].get(s["key"]) for s in v["scales"]]
+                    + [None, None, None, None, None, None, None, t["rating"], ssi.get(t["ssi"], "")])
     return rows
 
 
