@@ -3233,7 +3233,7 @@
     const poly = f => attrs.map((x, i) => at(i, f(x, i)).map(c => c.toFixed(1)).join(",")).join(" ");
     const lbl = (x, i) => {
       const [px, py] = at(i, 5.7), anchor = Math.abs(px - C) < 8 ? "middle" : px > C ? "start" : "end";
-      return `<text x="${px.toFixed(1)}" y="${(py + 4).toFixed(1)}" text-anchor="${anchor}">${esc(x.label)}</text>`;
+      return `<text x="${px.toFixed(1)}" y="${(py + 4).toFixed(1)}" text-anchor="${anchor}">${esc(x.short || x.label)}</text>`;
     };
     return `<svg class="wheel" viewBox="-86 0 ${size + 172} ${size}" role="img" aria-label="Palate profile">
       ${[1, 2, 3, 4, 5].map(r => `<polygon points="${poly(() => r)}" class="ring${r === 5 ? " outer" : ""}"/>`).join("")}
@@ -3244,8 +3244,11 @@
     </svg>`;
   }
 
-  // aroma wheel (svg): inner ring the nose groups (numbered), outer ring their terms; noted terms coloured, faults outlined red
+  // aroma wheel (svg): inner ring the nose groups (numbered), outer ring their terms; noted terms coloured, faults outlined red;
+  // the terms named along the rays, not on a phone (too small there: the list below the wheel names them)
+  const narrow = () => matchMedia("(max-width: 600px)").matches;
   function aromaWheel(V, aromas, faults, size = 300) {
+    const named = !narrow(), pad = named ? 62 : 4;
     const C = size / 2, r0 = size * .13, r1 = size * .27, r2 = size * .41, step = 2 * Math.PI / V.groups.length;
     const P = (r, a) => [C + r * Math.sin(a), C - r * Math.cos(a)], f1 = n => n.toFixed(1);
     const arc = (ri, ro, a0, a1) => {
@@ -3261,14 +3264,14 @@
       g.terms.forEach((t, ti) => {
         const b0 = a0 + ti * st, sel = on.has(t.key), f = sel && bad.has(t.key);
         segs += `<path d="${arc(r1 + 2, r2, b0, b0 + st)}" class="term${sel ? " on" : ""}${f ? " fault" : ""}"><title>${esc(t.label)}${f ? " · fault" : ""}</title></path>`;
-        if (sel) {                                     // along the ray, never upside down
+        if (sel && named) {                            // along the ray, never upside down
           const am = b0 + st / 2, [lx, ly] = P(r2 + 4, am), deg = am * 180 / Math.PI, right = deg < 180;
           labels += `<text x="${f1(lx)}" y="${f1(ly)}" transform="rotate(${f1(right ? deg - 90 : deg - 270)} ${f1(lx)} ${f1(ly)})"
             text-anchor="${right ? "start" : "end"}" dominant-baseline="middle" class="tl${f ? " fault" : ""}">${esc(t.label.split(/[,(]/)[0].trim())}</text>`;
         }
       });
     });
-    return `<svg class="aromawheel" viewBox="-62 -62 ${size + 124} ${size + 124}" role="img" aria-label="Aromas by nose group">${segs}${labels}</svg>`;
+    return `<svg class="aromawheel" viewBox="${-pad} ${-pad} ${size + 2 * pad} ${size + 2 * pad}" role="img" aria-label="Aromas by nose group">${segs}${labels}</svg>`;
   }
   const groupLegend = (V, aromas, faults) => {
     const on = new Set(aromas || []), bad = new Set(faults || []);

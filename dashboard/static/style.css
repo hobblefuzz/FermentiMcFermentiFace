@@ -582,7 +582,7 @@ svg.wheel text { fill:var(--dim); font-size:11px; }
 .chip:hover { border-color:var(--accent); }
 .chip.on { background:var(--accent); border-color:var(--accent); color:#04121f; font-weight:600; }
 .chip.off.on { background:var(--heat); border-color:var(--heat); color:#1a1204; }
-.tasteform .mgroups { grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); }
+.tasteform .mgroups { grid-template-columns:repeat(auto-fit, minmax(min(300px, 100%), 1fr)); }
 .tasteform .mgroup label.slider { grid-template-columns:8.5rem minmax(100px, 1fr) 7.5rem; margin-bottom:.15rem; }
 
 /* acids by titration (brewing.js acidFields) */
@@ -729,3 +729,13 @@ table.list tr.sel td { background:#16202b; }
 .tasteform details.tsmore { margin-top:.6rem; }
 .tasteform details.tsmore > summary { cursor:pointer; color:var(--dim); font-size:.85rem; user-select:none; margin-bottom:.5rem; }
 .tasteform .mgroup .chipgroup .chip { font-size:.78rem; }
+@media (max-width: 600px) {
+  .tasteform .mgroup label.slider { grid-template-columns:minmax(0, 1fr) 7.2rem; row-gap:0; margin-bottom:.35rem; }
+  .tasteform .mgroup label.slider span { grid-column:1 / -1; }
+  .tasteform .tsrow { grid-template-columns:1fr; gap:.4rem; }
+  .chipgroup > .dim { flex-basis:100%; min-width:0; margin-top:.2rem; }
+  svg.wheel text { font-size:15px; }
+  .tastegrid svg.aromawheel { max-width:260px; }
+  ol.grplegend { columns:1; }
+  .protocol .prow { grid-template-columns:5.5rem 1fr; }
+}

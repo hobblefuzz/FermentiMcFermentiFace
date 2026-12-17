@@ -40,6 +40,7 @@ SCALES = [  # key, label, what 0 and 5 mean, levels in words (0–5 split evenly
     ("shigeki", "Prickle (shigeki)", "none", "sharp, pungent", L5, False),
 ]
 SCALE_KEYS = [s[0] for s in SCALES]
+SHORT = {"intensity": "Intensity", "finish": "Finish"}      # on the radar
 RADAR = [s[0] for s in SCALES if s[5]]
 
 GROUPS = [  # key, label, Japanese, [(term, label, Japanese, a fault when noted)]
@@ -234,7 +235,7 @@ def appearance_text(d: dict) -> str:
 
 def vocab() -> dict:
     opts = lambda lst: [{"key": k, "label": l} for k, l in lst]
-    return {"scales": [{"key": k, "label": l, "low": lo, "high": hi, "levels": lv, "radar": r}
+    return {"scales": [{"key": k, "label": l, "short": SHORT.get(k, l), "low": lo, "high": hi, "levels": lv, "radar": r}
                        for k, l, lo, hi, lv, r in SCALES],
             "groups": [{"key": g, "label": gl, "ja": gj,
                         "terms": [{"key": k, "label": l, "ja": j, "fault": f} for k, l, j, f in terms]}
