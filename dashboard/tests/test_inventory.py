@@ -169,8 +169,14 @@ class Api(unittest.TestCase):
     def test_flow(self):
         c = self.c
         inv = c.get("/api/inventory").get_json()
-        self.assertEqual(([x["key"] for x in inv["categories"]], inv["items"], inv["partners"]),
-                         (["rice", "micro", "chem", "pack", "water", "product"], [], []))
+        self.assertEqual(([x["key"] for x in inv["categories"]], [(x["category"], x["name"]) for x in inv["items"]],
+                          inv["partners"]), (["rice", "micro", "chem", "pack", "water", "product"],
+                                             [("water", "Distilled / RO water"), ("water", "Volvic")], []))
+        vol = inv["items"][1]                       # the seeded waters of the water calculator, analysis in fields
+        self.assertEqual((vol["unit"], vol["data"]["kind"], vol["data"]["Ca"], vol["data"].get("Fe")),
+                         ("L", "bottled", 11.5, None))
+        for x in inv["items"]:
+            self.assertTrue(c.delete(f"/api/inventory/items/{x['id']}").get_json()["ok"])
         sup = c.post("/api/partners", json={"name": "Sake Supply", "roles": ["supplier", "x"],
                                             "contact": {"city": "Kobe", "bad": 1}}).get_json()
         self.assertEqual((sup["roles"], sup["contact"]), (["supplier"], {"city": "Kobe"}))

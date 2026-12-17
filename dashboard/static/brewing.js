@@ -1620,12 +1620,12 @@
     return rows;
   }
 
-  // planned water of a stage from inventoried sources of the plan's blend (water items linked to a source)
+  // planned water of a stage from the plan's blend: open lots of its water items (by uid, else by name)
   function plannedWater(plan, ml) {
     const w = plan.water;
     if (!w || !ml || !INV) return [];
     return w.sources.map(s => {
-      const g = invChoices(it => WATER(it) && it.data && +it.data.source_id === s.id ? 1 : 0, null)[0];
+      const g = invChoices(it => WATER(it) && (s.uid ? it.uid === s.uid : it.name === s.name) ? 1 : 0, null)[0];
       return g ? { inv_lot: g.lots[0].id, ml: Math.round(s.share * ml) } : null;
     }).filter(Boolean);
   }
@@ -3033,7 +3033,7 @@
     function render() {
       el.innerHTML = `
         <div class="mgroups"><div class="mgroup"><h3>Basics</h3>
-          <label>Currency<input class="txt" data-p="currency" value="${esc(P.currency)}"></label>
+          <div class="sub">Currency: <b>${esc(P.currency)}</b> (📦 Inventory → Prices)</div>
           <label>Rice, dry [per kg]<input type="number" step="0.01" data-p="rice_kg" value="${num(P.rice_kg)}"></label>
           <label>Water [per L]<input type="number" step="0.01" data-p="water_l" value="${num(P.water_l)}"></label>
         </div></div>

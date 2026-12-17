@@ -14,7 +14,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from sake import batch as B, costs as C, plan as P, pressing as PR  # noqa: E402
+from sake import batch as B, costs as C, plan as P, pressing as PR, water as W  # noqa: E402
 from test_sake import B261107, DAY, EXPECTED, START, ts  # noqa: E402
 
 try:
@@ -458,7 +458,8 @@ class SchemaAndAudit(unittest.TestCase):
         # each migration step is one audit entry, the version change; no entries for the backfills
         log = [dict(r) for r in c.execute("SELECT tbl, uid, action, old, new FROM audit WHERE uid='schema'")]
         self.assertEqual([(x["action"], json.loads(x["old"])["value"], json.loads(x["new"])["value"]) for x in log],
-                         [("update", 3, 4), ("update", 4, 5), ("update", 5, 6), ("update", 6, 7)])
+                         [("update", 3, 4), ("update", 4, 5), ("update", 5, 6), ("update", 6, 7),
+                          ("update", 7, 8)])
         self.assertEqual(c.execute("SELECT COUNT(*) FROM audit WHERE tbl IN "
                                    "('templates', 'batches', 'batch_events', 'reference_curves')").fetchone()[0], 0)
         c.close()
@@ -562,27 +563,41 @@ class WaterApi(unittest.TestCase):
 
     def test_library_calculator_and_plan(self):
         w = self.c.get("/api/water").get_json()
-        self.assertEqual([x["name"] for x in w["sources"]], ["Distilled / RO water", "Volvic"])
+        self.assertEqual([x["name"] for x in w["sources"]], ["Distilled / RO water", "Volvic"])   # inventory items
+        self.assertEqual(w["sources"][1]["values"]["Fe"], None)                                 # unknown, not 0
         self.assertEqual(w["profiles"][0]["key"], "okuda2022")
         self.assertTrue(w["profiles"][0]["builtin"])
         self.assertEqual([x["key"] for x in w["salts"] if x["available"]], ["epsom"])
         self.assertEqual({x["key"]: x["price_kg"] for x in w["salts"]}["epsom"], 55.0)   # from the price list
+        self.assertEqual(w["settings"]["order"][:2], ["hardness", "SO4"])
+        self.assertEqual(w["settings"]["strength"], "balanced")
         dist = w["sources"][0]["id"]
-        sp = self.c.post("/api/water/sources", json={"name": "Spring A", "values": {
-            "Ca": 29.2, "Mg": 3.1, "Na": 14.9, "K": 1.5, "Cl": 34.7, "SO4": 46.5, "HCO3": 32.1, "Fe": 0.01,
-            "Mn": 0.01}, "price_l": "0.15"}).get_json()
-        self.assertEqual((sp["values"]["Ca"], sp["values"]["NO3"], sp["bottle_l"]), (29.2, None, 1.5))
-        self.assertEqual(self.c.post("/api/water/sources", json={"name": "Spring A"}).status_code, 409)
-        self.c.put(f"/api/water/sources/{dist}", json={"price_l": 0.29})
+        sp = self.c.post("/api/inventory/items", json={"category": "water", "name": "Spring A", "unit": "pcs",
+                                                       "price": "0.225", "data": {
+            "kind": "bottled", "bottle_l": 1.5, "Ca": 29.2, "Mg": 3.1, "Na": 14.9, "K": 1.5, "Cl": 34.7,
+            "SO4": 46.5, "HCO3": 32.1, "Fe": 0.01, "Mn": 0.01}}).get_json()
+        self.c.put(f"/api/inventory/items/{dist}", json={"price": 0.29})
+        src = {s["id"]: s for s in self.c.get("/api/water").get_json()["sources"]}
+        self.assertAlmostEqual(src[sp["id"]]["price_l"], 0.15)                           # per bottle / 1.5 L
+        self.assertEqual((src[sp["id"]]["values"]["Ca"], src[sp["id"]]["values"]["NO3"]), (29.2, None))
+        self.assertEqual(src[dist]["price_l"], 0.29)
+        # a salt linked to a chemicals item takes its price
+        salt = self.c.post("/api/inventory/items", json={"category": "chem", "name": "Epsom", "unit": "g",
+                                                         "price": 40, "data": {"water_salt": "epsom"}}).get_json()
+        ws = {x["key"]: x for x in self.c.get("/api/water").get_json()["salts"]}
+        self.assertEqual((ws["epsom"]["price_kg"], ws["epsom"]["item"]["id"]), (40.0, salt["id"]))
 
         pr = self.c.post("/api/water/profiles", json={"name": "Mine", "from": "okuda2022"}).get_json()
         self.assertFalse(pr["builtin"])
         self.assertEqual(pr["limits"]["SO4"]["low"], {"prio": "should", "value": 90.0, "tol": None})
-        st = self.c.put("/api/water/settings", json={"salts": ["k2so4", "epsom", "bogus"]}).get_json()
+        st = self.c.put("/api/water/settings", json={"salts": ["k2so4", "epsom", "bogus"], "order": ["K", "x"],
+                                                     "strength": "strict"}).get_json()
         self.assertEqual(st["salts"], ["epsom", "k2so4"])
+        self.assertEqual((st["order"][:3], st["strength"]), (["K", "hardness", "SO4"], "strict"))
+        self.assertEqual(self.c.put("/api/water/settings", json={"strength": "bogus"}).get_json()["strength"], "strict")
 
         r = self.c.post("/api/water/calc", json={"sources": [sp["id"], dist], "salts": st["salts"],
-                                                 "profile": pr, "volume_l": 4.55}).get_json()
+                                                 "profile": pr, "volume_l": 4.55, "strength": "balanced"}).get_json()
         best = r["best"]
         self.assertAlmostEqual(sum(best["litres"]), 4.55)
         self.assertEqual(best["count"]["bad"], 0)
@@ -598,9 +613,13 @@ class WaterApi(unittest.TestCase):
                 "grams": best["grams"], "profile": {"ref": pr["id"], "name": pr["name"]}}
         t = self.c.post("/api/water/apply", json=body).get_json()
         self.assertEqual([s["name"] for s in t["plan"]["water"]["sources"]], ["Spring A", "Distilled / RO water"])
+        self.assertEqual(t["plan"]["water"]["sources"][0]["uid"], sp["uid"])            # the item, by uid
         self.assertEqual(t["plan"]["water"]["profile"], {"ref": pr["id"], "name": "Mine"})
         names = [a["name"] for a in t["plan"]["additions"]]
         self.assertIn("Lactic acid 88 %", names)
+        if "epsom" in best["grams"]:                                                   # linked to its item
+            ep = next(a for a in t["plan"]["additions"] if a["name"] == W.SALTS["epsom"].addition)
+            self.assertEqual(ep["item"], salt["uid"])
         b = self.c.post("/api/batches", json={"template_id": tid}).get_json()
         costs = self.c.get(f"/api/batches/{b['id']}/yield").get_json()["costs"]
         water_line = costs["lines"][1]
@@ -609,10 +628,33 @@ class WaterApi(unittest.TestCase):
         self.c.post(f"/api/batches/{b['id']}/start", json={})
         self.assertEqual(self.c.post("/api/water/apply", json={**body, "template_id": None,
                                                                "batch_id": b["id"]}).status_code, 409)
+        self.assertEqual(self.c.get("/api/water/sources").status_code, 404)              # the old library is gone
 
-        self.assertTrue(self.c.delete(f"/api/water/sources/{sp['id']}").get_json()["ok"])
-        self.assertEqual(len(self.c.get("/api/water").get_json()["sources"]), 2)
-        self.assertEqual(self.c.post("/api/water/sources", json={"name": "Spring A"}).status_code, 200)
+    def test_migration_8_waters_to_inventory(self):
+        """Schema 8: water sources become inventory water items with the same uid."""
+        import brewing
+        with brewing._conn() as c:
+            c.execute("DELETE FROM inv_items")
+            for name, data in (("Spring", {"values": {"Ca": 20, "Mg": 4}, "price_l": 0.2, "bottle_l": 1.5,
+                                           "date": "2025"}),
+                               ("Tap", {"values": {"Ca": 60}, "price_l": 0.004, "tap": True}),
+                               ("Gone", {"values": {}})):
+                brewing._insert(c, "water_sources", name=name, data=json.dumps(data))
+            c.execute("UPDATE water_sources SET deleted=1 WHERE name='Gone'")
+            sid = c.execute("SELECT id FROM water_sources WHERE name='Tap'").fetchone()[0]
+            brewing._insert(c, "inv_items", category="water", name="Tap", unit="L", price=0.005,
+                            data=json.dumps({"source_id": sid}))
+            brewing._insert(c, "inv_items", category="water", name="spring", unit="L", data="{}")
+            uids = dict(c.execute("SELECT name, uid FROM water_sources").fetchall())
+            brewing._m8(c)
+            rows = {r["name"]: r for r in c.execute("SELECT * FROM inv_items WHERE category='water'")}
+        self.assertEqual(sorted(rows), ["Spring (2)", "Tap", "spring"])        # a name taken: numbered
+        sp = rows["Spring (2)"]
+        self.assertEqual((sp["uid"], sp["unit"], sp["price"], sp["created_by"]), (uids["Spring"], "L", 0.2, "migration"))
+        self.assertEqual(json.loads(sp["data"]), {"kind": "bottled", "bottle_l": 1.5, "analysis": "2025",
+                                                  "Ca": 20.0, "Mg": 4.0})
+        tap = rows["Tap"]                                                       # the linked item takes the analysis
+        self.assertEqual((json.loads(tap["data"]), tap["price"]), ({"kind": "tap", "Ca": 60.0}, 0.005))
 
 
 class KojiRunTest(unittest.TestCase):

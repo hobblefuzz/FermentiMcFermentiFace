@@ -310,6 +310,86 @@ def _get_lot(c, lid):
                      f"WHERE l.id=? AND l.deleted IS NULL AND i.deleted IS NULL", (lid,)).fetchone()
 
 
+# ---------------------------------------------------------------- water calculator
+def waters(c) -> list[dict]:
+    """The water items (category water) as sources of the water calculator
+    (sake/water.py): analysis, price per L (the last lot price, else the
+    default price), stock."""
+    items, _, _ = _load(c)
+    out = []
+    for it in items:
+        if it["category"] == "water":
+            p = I.price_at(it, it["lots"], None)
+            s = W.source_from_item(it, p["price"] if p else None, I.price_unit(it["unit"]))
+            out.append({**s, "stock": it["state"]["stock"], "unit": it["unit"], "updated": it["updated"]})
+    return sorted(out, key=lambda s: s["name"].lower())
+
+
+def salt_items(c) -> dict:
+    """salt key -> the chemicals item linked to it ("Salt of the water
+    calculator"), kept in g or kg: {id, name, price per kg (the last lot
+    price, else the default price), stock, unit}."""
+    out = {}
+    for it in _load(c)[0]:
+        k = (it.get("data") or {}).get("water_salt")
+        if k in W.SALTS and I.price_unit(it["unit"]) == "kg" and k not in out:
+            p = I.price_at(it, it["lots"], None)
+            out[k] = {"id": it["id"], "uid": it["uid"], "name": it["name"], "price": p["price"] if p else None,
+                      "stock": it["state"]["stock"], "unit": it["unit"]}
+    return out
+
+
+# ---------------------------------------------------------------- currency
+CURRENCIES = ("€", "$", "£", "CHF", "¥")
+
+
+@bp.route("/api/inventory/currency", methods=["POST"])
+def inv_currency():
+    """{currency, mode: convert | clear | keep, factor (convert: new per old)}:
+    the currency of all prices: the inventory (default and lot prices), the
+    price list, the price lists of the batches and the waters of the plans;
+    converted (times factor), cleared (no price) or kept as they are."""
+    b = BR._body()
+    cur = str(b.get("currency") or "").strip()[:5]
+    mode = b.get("mode")
+    if not cur:
+        return BR._err("choose a currency")
+    if mode not in ("convert", "clear", "keep"):
+        return BR._err("mode: convert, clear or keep")
+    f = I.num(b.get("factor"))
+    if mode == "convert" and not (f and f > 0):
+        return BR._err("enter the factor: how much of the new currency one unit of the old one is")
+    conv = {"convert": lambda v: None if v is None else round(v * f, 6), "clear": lambda v: None,
+            "keep": lambda v: v}[mode]
+    factor = {"convert": f, "clear": None, "keep": 1.0}[mode]
+    n = {"items": 0, "lots": 0, "batches": 0, "plans": 0}
+    with BR._conn() as c:
+        if mode != "keep":
+            for t, k in (("inv_items", "items"), ("inv_lots", "lots")):
+                for r in c.execute(f"SELECT id, price FROM {t} WHERE price IS NOT NULL AND {LIVE}").fetchall():
+                    BR._update(c, t, r["id"], price=conv(r["price"]))
+                    n[k] += 1
+        BR._meta_set(c, "prices", json.dumps(BR.C.rescale(BR._prices(c), factor, cur)))
+        for r in c.execute(f"SELECT id, settings FROM batches WHERE {LIVE}").fetchall():
+            st = json.loads(r["settings"] or "{}")
+            if isinstance(st, dict) and isinstance(st.get("prices"), dict):
+                BR._update(c, "batches", r["id"], settings=json.dumps({**st, "prices": BR.C.rescale(st["prices"],
+                                                                                                    factor, cur)}))
+                n["batches"] += 1
+        if mode != "keep":
+            for t in ("templates", "batches"):
+                for r in c.execute(f"SELECT id, plan FROM {t} WHERE {LIVE}").fetchall():
+                    plan = json.loads(r["plan"] or "{}")
+                    w = plan.get("water") if isinstance(plan, dict) else None
+                    if isinstance(w, dict) and isinstance(w.get("sources"), list):
+                        w["sources"] = [{**s, "price_l": conv(s.get("price_l"))} if isinstance(s, dict) else s
+                                        for s in w["sources"]]
+                        w["price_l"] = conv(w.get("price_l"))
+                        BR._update(c, t, r["id"], plan=json.dumps(plan))
+                        n["plans"] += 1
+    return jsonify({"currency": cur, "mode": mode, "factor": factor, "changed": n})
+
+
 # ---------------------------------------------------------------- overview
 @bp.route("/api/inventory")
 def inventory():
@@ -317,14 +397,11 @@ def inventory():
         items, _, cfg = _load(c)
         partners, prices = _partners(c), BR._prices(c)
         planned = planned_need(c, items) if cfg["plan_need"] else {}
-        waters = [{"id": r["id"], "name": r["name"], "tap": bool(json.loads(r["data"]).get("tap"))}
-                  for r in c.execute(f"SELECT * FROM water_sources WHERE {LIVE} ORDER BY name COLLATE NOCASE")]
     return jsonify(BR.B._finite({
         "categories": I.categories(cfg), "units": I.UNITS, "warn_days": cfg["warn_days"],
         "currency": prices["currency"], "items": items, "warnings": I.warnings(items),
         "shopping": I.shopping(items, planned), "plan_need": cfg["plan_need"], "partners": partners,
         "roles": I.ROLES, "contact_fields": I.CONTACT,
-        "water_sources": waters,
         "water_salts": [{"key": k, "name": s.addition, "formula": s.formula} for k, s in W.SALTS.items()]}))
 
 

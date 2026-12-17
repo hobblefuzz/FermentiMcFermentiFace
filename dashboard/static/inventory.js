@@ -42,7 +42,8 @@
   const puC = (ck, u) => perG(ck, u) ? "g" : pu(u);
   const pShow = (ck, u, p) => p == null ? null : perG(ck, u) ? +(p / 1000).toFixed(6) : +Number(p).toFixed(4);
   const pKeep = (ck, u, p) => p == null ? null : perG(ck, u) ? +(p * 1000).toFixed(4) : p;
-  const pMoney = (ck, u, p) => p == null ? "–" : perG(ck, u) ? `${fx(p / 1000, p < 1000 ? 4 : 2)} ${esc(D.currency)}` : money(p);
+  const pMoney = (ck, u, p) => p == null ? "–" : perG(ck, u) ? `${fx(p / 1000, p < 1000 ? 4 : 2)} ${esc(D.currency)}`
+    : p < 0.1 && p > 0 ? `${fx(p, 4)} ${esc(D.currency)}` : money(p);     // e.g. tap water per L
   const dstr = s => s ? s.split("-").reverse().join(".") : "–";
   const pad = n => String(n).padStart(2, "0");
   const dayOf = ts => { const d = new Date(ts * 1000); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
@@ -56,7 +57,6 @@
     const opts = (list, cur) => `<option value="">–</option>` + list.map(([k, l]) =>
       `<option value="${esc(String(k))}"${String(k) === String(cur ?? "") ? " selected" : ""}>${esc(l)}</option>`).join("");
     if (f.type === "select") return `<select ${a}>${opts(f.options, val)}</select>`;
-    if (f.type === "water_source") return `<select ${a}>${opts(D.water_sources.map(w => [w.id, w.name + (w.tap ? " (tap)" : "")]), val)}</select>`;
     if (f.type === "water_salt") return `<select ${a}>${opts(D.water_salts.map(s => [s.key, `${s.name} (${s.formula})`]), val)}</select>`;
     if (f.type === "number" || f.type === "year") return `<input type="number" step="${f.type === "year" ? 1 : "any"}" ${a} value="${v(val)}">`;
     if (f.type === "date") return `<input type="date" ${a} value="${v(val)}">`;
@@ -69,7 +69,6 @@
   function fieldText(f, val) {
     if (val == null || val === "") return null;
     if (f.type === "select") { const o = (f.options || []).find(x => x[0] === val); return o ? o[1] : val; }
-    if (f.type === "water_source") { const w = D.water_sources.find(x => x.id === val); return w ? w.name : "–"; }
     if (f.type === "water_salt") { const s = D.water_salts.find(x => x.key === val); return s ? s.name : val; }
     if (f.type === "date") return dstr(val);
     return `${val}${f.unit ? " " + f.unit : ""}`;
@@ -265,6 +264,10 @@
                     ...details(c, "item", it.data).map(([f, t]) => [esc(f.label), esc(t)])];
       const dose = +((it.data || {}).dose_g_kg) || 0, pk = st.last_price ?? it.price;   // koji-kin: its cost per kg koji rice
       if (dose > 0 && pk != null && pu(u) === "kg") info.push(["Per kg koji rice", `≈ ${money(pk * dose / 1000)}`]);
+      const wd = it.data || {};                                          // water: from Ca and Mg
+      if (it.category === "water" && wd.Ca != null && wd.Mg != null)
+        info.push(["Total hardness", `${fx((wd.Ca / 40.078 + wd.Mg / 24.305) * 5.6, 2)} °dH`]);
+      if (it.category === "water") info.push(["Water calculator", '<a href="#water">💧 Water</a> (an empty value is unknown, not 0)']);
       vi.innerHTML = `
         <section class="card" id="ivHead">
           <div class="card-head"><div class="htitle">${back}</div>
@@ -650,6 +653,9 @@
   }
 
   // ───────── prices (the price list; an item of the same name takes precedence)
+  const CUR_HELP = "One currency for every price of the dashboard. Changing it converts all prices by a factor (the exchange "
+    + "rate), clears them, or keeps the numbers: inventory default and lot prices, the price list, the price lists the batches "
+    + "keep, the waters of the plans. The change log keeps the old prices.";
   async function pricesView() {
     let P;
     try { [P] = await Promise.all([api("GET", "/api/inventory/prices"), load()]); }
@@ -664,8 +670,14 @@
     const render = () => {
       const free = prices.items.filter(x => x.name && !P.items[x.name]);
       const linked = prices.items.filter(x => x.name && P.items[x.name]);
+      const curs = [...new Set(["€", "$", "£", "CHF", "¥", prices.currency])];
       vi.innerHTML = `<section class="card">
-          <div class="card-head"><div class="htitle">${back}<h2>Prices</h2><span class="help" data-tip="${esc(HELPP)}">?</span></div>
+          <div class="card-head"><div class="htitle">${back}<h2>Currency</h2><span class="help" data-tip="${esc(CUR_HELP)}">?</span></div></div>
+          <label class="cursel">All prices in<select id="cuSel">${curs.map(x => `<option${x === prices.currency ? " selected" : ""}>${esc(x)}</option>`).join("")}</select></label>
+          <div id="cuBox"></div>
+        </section>
+        <section class="card">
+          <div class="card-head"><div class="htitle"><h2>Prices</h2><span class="help" data-tip="${esc(HELPP)}">?</span></div>
             <span class="dirtyhint" hidden>unsaved changes</span></div>
           <div id="ppEd"></div>
           <div class="btns"><button id="ppSave" class="go">Save prices</button></div>
@@ -685,6 +697,34 @@
           <div class="btns"><button id="ppMake">Create the ticked items</button></div>
         </section>` : ""}`;
       pricesEditor($("ppEd"), prices, () => setDirty(true), Object.keys(P.units));
+      $("cuSel").onchange = () => {
+        const to = $("cuSel").value, from = prices.currency;
+        if (to === from) { $("cuBox").innerHTML = ""; return; }
+        $("cuBox").innerHTML = `<div class="mform"><p class="hint">Prices are in ${esc(from)} now. In ${esc(to)}:</p>
+          <label class="cuopt"><input type="radio" name="cuMode" value="convert" checked> Convert: 1 ${esc(from)} =
+            <input type="number" step="any" min="0" id="cuF"> ${esc(to)}</label>
+          <label class="cuopt"><input type="radio" name="cuMode" value="clear"> Clear all prices (no price, to enter anew)</label>
+          <label class="cuopt"><input type="radio" name="cuMode" value="keep"> Keep the numbers, only the symbol changes</label>
+          <div class="sub">For the inventory (default and lot prices), this price list, the price lists of all batches and the waters of the plans.</div>
+          <div class="btns"><button id="cuGo" class="go">Change to ${esc(to)}</button><button id="cuNo">Cancel</button></div></div>`;
+        $("cuF").focus();
+        $("cuNo").onclick = () => { $("cuSel").value = from; $("cuBox").innerHTML = ""; };
+        $("cuGo").onclick = async () => {
+          const mode = vi.querySelector('input[name="cuMode"]:checked').value;
+          if (mode === "clear" && !confirm(`Clear every price (inventory, price lists, batches)? The change log keeps the old ones.`)) return;
+          try {
+            const r = await api("POST", "/api/inventory/currency", { currency: to, mode, factor: num($("cuF").value) });
+            const n = r.changed, pl = (k, w) => `${n[k]} ${w}${n[k] === 1 ? "" : "s"}`;
+            const msg = `Prices now in ${to}` + (mode === "keep" ? "." : `, ${mode === "convert" ? "converted" : "cleared"}: `
+              + `${pl("items", "item price")}, ${pl("lots", "lot price")}, ${pl("batches", "batch price list")}, `
+              + `${pl("plans", "plan")} with water, the price list.`);
+            setDirty(false);
+            await load();
+            await pricesView();
+            $("cuBox").innerHTML = `<p class="hint">✓ ${esc(msg)}</p>`;
+          } catch (e) { fail(e); }
+        };
+      };
       $("ppSave").onclick = async () => {
         try { P = await api("PUT", "/api/brewing/prices", prices).then(() => api("GET", "/api/inventory/prices")); }
         catch (e) { fail(e); return; }

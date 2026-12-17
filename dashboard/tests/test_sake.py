@@ -416,11 +416,60 @@ class Water(unittest.TestCase):
         self.assertGreater(cheap["litres"][0], best["litres"][0])             # more of the cheaper spring water
         self.assertTrue(all(abs(g * 100 - round(g * 100)) < 1e-9 for g in best["grams"].values()))
 
-    def test_weight_shifts_the_trade_off(self):
+    def test_order_shifts_the_trade_off(self):
+        def best(order, strength):
+            sh, d = W.suggest([self.spring, self.dist], ["epsom"], self.prof, SALT_PRICES, order, strength)["best"]
+            return W.mix([self.spring, self.dist], *W.realize(sh, d, 20), self.prof, SALT_PRICES)
+        last = [k for k in W.DEFAULT_ORDER if k != "SO4"] + ["SO4"]
+        for st in W.STRENGTHS:
+            first, low = best(["SO4"], st), best(last, st)
+            self.assertGreaterEqual(first["values"]["SO4"], low["values"]["SO4"] - 1e-6, st)
+            self.assertEqual(first["count"]["bad"], 0)
+        self.assertGreater(best(["SO4"], "strict")["values"]["SO4"], best(last, "strict")["values"]["SO4"] + 3)
+
+    def test_more_waters_never_worse(self):
+        """A water with a missing value is used only where nothing else does
+        (the value is unknown, not 0); more waters to choose from: at least as
+        close to the should limits (the misses of the ranked values)."""
+        part = {**self.spring, "id": 3, "name": "Part", "values": {**self.spring["values"], "Fe": None, "Mn": None,
+                                                                     "Mg": 1.0, "SO4": 5.0}, "price_l": 0.01}
+        tap = {**W.clean_source({"name": "Tap", "values": {"Ca": 80, "Mg": 12, "Na": 20, "K": 3, "Cl": 40,
+               "SO4": 70, "HCO3": 200, "NO3": 5, "Fe": 0.01, "Mn": 0.0, "Si": 7}, "price_l": 0.004, "tap": True}),
+               "id": 4}
+
+        def miss(srcs):
+            sh, d = W.suggest(srcs, ["epsom", "gypsum"], self.prof, SALT_PRICES)["best"]
+            r = W.mix(srcs, sh, d, self.prof, SALT_PRICES)
+            return r, sum(e["dev_pct"] or 0 for e in r["eval"].values() if e["status"] in ("tol", "bad"))
+        base, m0 = miss([self.spring, self.dist])
+        more, m1 = miss([self.spring, self.dist, part, tap])
+        self.assertLessEqual(m1, m0 + 0.5)
+        self.assertEqual(more["count"]["unknown"], 0)                          # Part (no Fe, Mn) not used
+        self.assertEqual(more["litres"][2], 0)
+        for x in more["litres"]:                                               # no tiny shares
+            self.assertTrue(x == 0 or x >= W.MIN_SHARE - 1e-9)
+
+    def test_source_from_item_and_order(self):
+        it = {"id": 7, "uid": "u", "name": "Spring", "note": "n",
+              "data": {"kind": "bottled", "bottle_l": 2, "Ca": 12.5, "analysis": "2025"}}
+        s = W.source_from_item(it, 0.6, "pcs")
+        self.assertEqual((s["id"], s["uid"], s["price_l"], s["bottle_l"], s["values"]["Ca"], s["values"]["Mg"],
+                          s["date"], s["tap"]), (7, "u", 0.3, 2.0, 12.5, None, "2025", False))
+        t = W.source_from_item({"name": "Tap", "data": {"kind": "tap"}}, 0.004, "L")
+        self.assertEqual((t["tap"], t["bottle_l"], t["price_l"]), (True, None, 0.004))
+        self.assertIsNone(W.source_from_item({"name": "x", "data": {}}, 2, "kg")["price_l"])
+        self.assertEqual(W.clean_order(["K", "K", "bogus", "SO4"])[:3], ["K", "SO4", "hardness"])
+        self.assertEqual(sorted(W.clean_order(None)), sorted(W.KEYS))
+
+    def test_rounding_keeps_the_limits(self):
+        """realize_checked(): a salt rounded down where rounding up breaks a limit."""
         prof = W.clean_profile(self.prof)
-        prof["limits"]["SO4"]["weight"] = 5.0
-        plain, heavy = self.suggest()["best"], self.suggest(prof=prof)["best"]
-        self.assertGreater(heavy["values"]["SO4"], plain["values"]["SO4"] + 3)
+        prof["limits"]["Mg"]["high"] = {"prio": "must", "value": 10.0, "tol": None}
+        g_l = 10.0 / (W.salt_value("epsom", "Mg")) * 0.9999                    # Mg just below 10 mg/L
+        srcs = [self.spring, self.dist]
+        lit, g = W.realize_checked([0.0, 1.0], {"epsom": g_l}, 3.0, srcs, prof, SALT_PRICES)
+        self.assertLessEqual(W.mix(srcs, lit, g, prof, SALT_PRICES)["values"]["Mg"], 10.0)
+        self.assertEqual(W.realize_checked([0.5, 0.5], {}, 3.0, srcs, prof, SALT_PRICES), W.realize([0.5, 0.5], {}, 3.0))
 
     def test_conflicts_are_reported(self):
         r = self.suggest(salts=("epsom",), srcs=[self.spring])["best"]           # no softer water

@@ -638,4 +638,14 @@ body:not(.pro) .proonly { display:none !important; }
 #bTrace .ok { color:var(--rh); }
 .trq { display:block; max-width:420px; margin:.4rem 0 .8rem; }
 .trq input { width:100%; }
-#bTrace table a, #view-inventory .ivinfo a { color:var(--accent); }
+#bTrace table a, #view-inventory .ivinfo a, #view-water table a, #view-water .sub a { color:var(--accent); }
+.cursel { display:flex; align-items:center; gap:8px; }
+.cursel select { width:auto; min-width:80px; }
+#cuBox .cuopt { display:flex; align-items:center; gap:8px; margin:6px 0; font-size:14px; }
+#cuBox .cuopt input[type=radio] { width:auto; margin:0; }
+#cuBox .cuopt input[type=number] { width:100px; }
+#view-water [data-mksalt] { white-space:nowrap; }
+.wrank { display:inline-flex; align-items:center; gap:2px; margin-right:6px; }
+.wrank b { min-width:1.2em; text-align:right; color:var(--muted, #8a8f98); font-weight:600; }
+.wrank button.x { padding:0 4px; }
+.wrank button.x[disabled] { opacity:.25; cursor:default; }

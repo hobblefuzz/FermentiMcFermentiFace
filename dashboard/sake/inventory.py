@@ -16,7 +16,7 @@
 
 Categories say which fields an item and its lots have. The built-in ones
 carry the fields the dashboard computes with (polish ratio, cfu/g, pitch
-factor, pure substance, bottle size, water source); each category can get
+factor, pure substance, bottle size, water analysis); each category can get
 extra fields and own categories can be added (settings: meta 'inventory').
 Field values are stored as JSON (data), so new fields need no migration.
 
@@ -100,7 +100,14 @@ CATEGORIES = [
         _f("weight_g", "Weight", "number", "g"),
     ]},
     {"key": "water", "label": "Water", "unit": "L", "perishable": True, "fields": [
-        _f("source_id", "Water source", "water_source", hint="its analysis from the water area"),
+        _f("kind", "Type", "select", options=[("bottled", "Bottled (bottles, canisters)"), ("tap", "Tap water")]),
+        _f("bottle_l", "Bottle / canister", "number", "L", hint="bottled water: its size, for the shopping list "
+                                                                 "of the water calculator (empty: 1.5 L)"),
+        _f("analysis", "Analysis", hint="date or year and where the values come from, e.g. 2025, water works; "
+                                        "an empty value below is unknown, not 0"),
+        *[_f(k, label if label == k else f"{label} ({k})", "number", unit) for k, label, unit in W.PARAMS
+          if k in W.MEASURED],
+        _f("pH", "pH", "number"),
     ]},
     {"key": "product", "label": "Products", "unit": "pcs", "perishable": True, "fields": [
         _f("kind", "Type", "select", options=[("sake", "Sake (bottled)"), ("kasu", "Sake kasu"), ("koji", "Koji"),
@@ -134,7 +141,7 @@ def text(v, n=120) -> str:
 
 
 def ref(v):
-    """An id (partner, water source) or None."""
+    """An id (e.g. a partner) or None."""
     x = num(v)
     return int(x) if x is not None and x >= 1 and x == int(x) else None
 
@@ -234,8 +241,6 @@ def _field_value(f, v):
         return date(v)
     if t == "select":
         return v if v in [o[0] for o in f.get("options", [])] else None
-    if t == "water_source":
-        return ref(v)
     if t == "water_salt":
         return v if v in W.SALTS else None
     return text(v) or None
@@ -533,28 +538,22 @@ def needs(plan: dict, amounts: dict) -> list[dict]:
     w = plan.get("water")
     for s in (w or {}).get("sources") or []:
         out.append({"what": f"Water: {s['name']}", "amount": s["share"] * (amounts.get("water_ml") or 0), "unit": "ml",
-                    "source_id": s.get("id")})
+                    "uid": s.get("uid"), "name": s["name"]})
     return [x for x in out if x["amount"]]
 
 
 def check(rows: list[dict], items: list[dict]) -> list[dict]:
-    """Need against stock: each row with its item (by link, name or water
-    source), the need in the item's unit, the item's stock and whether all
-    rows on that item together fit. items: with lots and state."""
+    """Need against stock: each row with its item (by link or name), the
+    need in the item's unit, the item's stock and whether all rows on that
+    item together fit. items: with lots and state."""
     by_uid = {it.get("uid"): it for it in items if it.get("uid")}
     by_name = {}
     for it in items:
         by_name.setdefault(it["name"].strip().lower(), it)
-    by_src = {}
-    for it in items:
-        sid = (it.get("data") or {}).get("source_id")
-        if it["category"] == "water" and sid is not None:
-            by_src.setdefault(int(sid), it)
     out, total = [], {}
     for r in rows:
         it = (by_uid.get(r.get("uid")) if r.get("uid") else None) \
-            or (by_name.get(r["name"].strip().lower()) if r.get("name") else None) \
-            or (by_src.get(r["source_id"]) if r.get("source_id") is not None else None)
+            or (by_name.get(r["name"].strip().lower()) if r.get("name") else None)
         q = None
         if it:
             q = convert(r["amount"], r["unit"], it["unit"], num((it.get("data") or {}).get("density"), 0))

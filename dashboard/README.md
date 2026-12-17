@@ -288,11 +288,12 @@ Grafana or Prometheus installations yet** — only against stand-ins in
 | POST | `/api/integrations/mqtt/send` · `/influx/send` · `/influx/history` | send now · InfluxDB history once |
 | GET | `/api/integrations/grafana.json` | Grafana dashboard (Infinity plugin) |
 | GET | `/metrics` | Prometheus text format |
-| GET | `/api/water` | value list, water sources, profiles (built-in + own), salts with price and stock, settings |
-| POST | `/api/water/sources` · `/api/water/profiles` | create; a profile with `{name, from: key \| id}` copies one |
-| GET/PUT/DELETE | `/api/water/sources/<id>` · `/api/water/profiles/<id>` | edit, delete |
-| PUT | `/api/water/settings` | salts on hand, last used profile |
-| POST | `/api/water/calc` | `{sources, salts, profile, volume_l}` → best and cheapest blend; `{…, manual: {litres, grams}}` → that blend evaluated |
+| GET | `/api/water` | value list, waters (inventory items of category water), profiles (built-in + own), salts with their inventory item, price and stock, settings |
+| POST | `/api/water/profiles` | create; `{name, from: key \| id}` copies one |
+| GET/PUT/DELETE | `/api/water/profiles/<id>` | edit, delete |
+| PUT | `/api/water/settings` | salts selected, last used profile, priority `order` (value keys, top first), `strength` (balanced, strong, strict) |
+| POST | `/api/water/calc` | `{sources (item ids), salts, profile, volume_l, order?, strength?}` → best and cheapest blend; `{…, manual: {litres, grams}}` → that blend evaluated |
+| POST | `/api/inventory/currency` | `{currency, mode: convert \| clear \| keep, factor}`: all prices in another currency |
 | POST | `/api/water/apply` | blend → `plan.water` and salt additions of a template or planned batch |
 
 ## Tests

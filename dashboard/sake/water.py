@@ -3,22 +3,32 @@
 Ported from the "Brauwasser-Rezeptrechner" spreadsheet (sheets Rezept,
 Wasserdaten, Salze, Zielprofil) and extended:
 
-- any number of water sources (analyses), blended in shares
+- any number of water sources, blended in shares: the water items of the
+  inventory (category water, their analysis in the item fields; before
+  schema 8 a table of their own)
 - salts add ions; their mass fractions refer to the form as sold (hydrates)
 - a target profile gives every value a lower and an upper side, each with a
   priority:
     must    the limit has to hold
     should  the limit should hold; it may be missed by up to `tol` % (no
-            tol: by any amount), every % beyond the limit counts against
-            the result (times the value's weight)
+            tol: by any amount)
     ignore  not considered (still shown)
-- suggest(): blend shares and salt doses as a linear program in stages
-  (sake/lp.py):
-    1. keep the must limits and the tolerance caps; if that is impossible,
-       come as close as possible (mix() then marks what is out)
-    2. "best": the least weighted deviation from the should limits
-    3. for that, the lowest price and as little salt as possible
-  "cheapest": stage 1, then the lowest price
+- an order of the values (the calculator's priority, top first) ranks the
+  should limits against each other, with a strength (STRENGTHS): each value
+  counts `factor` times the one below it, or strictly one after the other
+- suggest(): blend shares and salt doses as linear programs in stages
+  (sake/lp.py), each stage keeping what the stages before reached:
+    1. the must limits and the tolerance caps; if that is impossible, as
+       close as possible (mix() then marks what is out)
+    2. as little water as possible whose analysis lacks a value that has a
+       limit: an unknown value is not taken as 0
+    3. "best": the misses of the should limits in % of the limit, weighted
+       by the order (strict: value by value, each may give up RELAX for
+       the ones after it)
+    4. the lowest price, as little salt as possible
+    then a water below MIN_SHARE of the blend is left out if the stages
+    still hold without it
+  "cheapest": stages 1 and 2, then the lowest price
   Limits are aimed at with a small margin inside, so rounding the amounts
   for the scale does not push a value over.
 
@@ -30,6 +40,7 @@ limit. Iron and manganese: NRIB requirement <= 0.02 mg/L.
 from __future__ import annotations
 
 import copy
+import itertools
 import math
 from dataclasses import dataclass
 
@@ -51,6 +62,12 @@ MARGIN = 0.01                        # aim 1 % inside each limit
 ROUND_L = 0.01                       # litres per water source
 ROUND_G = 0.01                       # grams of salt
 SALT_EFFORT = 1e-4                   # per g/L of salt: prefer fewer salts when prices tie
+STRENGTHS = {"balanced": 1.5, "strong": 3.0, "strict": None}   # weight of a value / the one below it
+RELAX = 0.005                        # strict: a value may miss 0.5 % (of its limit) more for the values after it ...
+RELAX_REL = 0.02                     # ... and 2 % of its own miss
+MIN_SHARE = 0.02                     # a water below 2 % of the blend is left out if the stages allow it
+# the calculator's priority of the values, top first (settings; the user reorders it)
+DEFAULT_ORDER = ["hardness", "SO4", "Mg", "K", "Ca", "Cl", "HCO3", "Na", "NO3", "Si", "Fe", "Mn"]
 
 
 def hardness_dh(ca: float, mg: float) -> float:
@@ -128,6 +145,35 @@ def clean_source(d) -> dict:
             "bottle_l": None if tap else (_num(d.get("bottle_l")) or 1.5),
             "date": str(d.get("date") or "").strip()[:20],
             "note": str(d.get("note") or "")[:2000]}
+
+
+def source_from_item(item: dict, price, price_unit) -> dict:
+    """A water item of the inventory as a source: its analysis (item fields),
+    tap or bottled, the price per L (an item kept in bottles: per bottle /
+    bottle size)."""
+    d = item.get("data") or {}
+    tap = d.get("kind") == "tap"
+    bottle = None if tap else (_num(d.get("bottle_l")) or 1.5)
+    price = _num(price)
+    price_l = None
+    if price is not None:
+        if price_unit == "L":
+            price_l = price
+        elif price_unit == "pcs" and bottle:
+            price_l = price / bottle
+    src = clean_source({"name": item.get("name"), "values": {k: d.get(k) for k in ANALYSIS}, "price_l": price_l,
+                        "tap": tap, "bottle_l": bottle, "date": d.get("analysis"), "note": item.get("note")})
+    return {**src, "id": item.get("id"), "uid": item.get("uid"), "name": item.get("name") or ""}
+
+
+def clean_order(v) -> list[str]:
+    """The priority of the values: the keys given (known, once), the rest in the default order."""
+    out = list(dict.fromkeys(k for k in (v if isinstance(v, list) else []) if k in KEYS))
+    return out + [k for k in DEFAULT_ORDER if k not in out]
+
+
+def has_limit(lim: dict) -> bool:
+    return lim["low"]["prio"] != "ignore" or lim["high"]["prio"] != "ignore"
 
 
 def source_value(src: dict, param: str):
@@ -303,19 +349,45 @@ def realize(shares: list[float], doses: dict, volume_l: float) -> tuple[list[flo
     return litres, grams
 
 
+def realize_checked(shares: list[float], doses: dict, volume_l: float, sources: list[dict], profile: dict,
+                    salt_prices: dict | None = None) -> tuple[list[float], dict]:
+    """realize(); if the rounded salts break a limit (a must, a tolerance),
+    each salt rounded down or up instead, whichever breaks the fewest."""
+    litres, grams = realize(shares, doses, volume_l)
+    if not mix(sources, litres, grams, profile, salt_prices)["count"]["bad"]:
+        return litres, grams
+    keys = [k for k, d in doses.items() if d * volume_l > ROUND_G / 100]
+    if not keys or len(keys) > 8:
+        return litres, grams
+    best = None
+    for ways in itertools.product((math.floor, math.ceil), repeat=len(keys)):
+        g = {}
+        for f, k in zip(ways, keys):
+            x = round(f(doses[k] * volume_l / ROUND_G) * ROUND_G, 6)
+            if x > 0:
+                g[k] = x
+        cnt = mix(sources, litres, g, profile, salt_prices)["count"]
+        score = (cnt["bad"], cnt["tol"], sum(abs(g.get(k, 0.0) - doses[k] * volume_l) for k in keys))
+        if best is None or score < best[0]:
+            best = (score, g)
+    return litres, best[1]
+
+
 def suggest(sources: list[dict], salts: list[str], profile: dict, salt_prices: dict | None = None,
-            margin: float = MARGIN) -> dict:
+            order: list | None = None, strength: str = "balanced", margin: float = MARGIN) -> dict:
     """{"best": (shares, doses), "cheapest": (shares, doses)}: shares per
-    source (adding up to 1), doses in g/L per salt key."""
+    source (adding up to 1), doses in g/L per salt key; order: the priority
+    of the values (clean_order), strength: a key of STRENGTHS."""
     if not sources:
         raise ValueError("no water source selected")
     salt_prices = salt_prices or {}
     salts = [k for k in salts if k in SALTS]
+    order = clean_order(order)
     ns = len(sources)
     n0 = ns + len(salts)
     coef = {p: [source_value(s, p) or 0.0 for s in sources] + [salt_value(k, p) for k in salts] for p in KEYS}
 
-    cons = []                      # (kind, param, side, limit, norm, weight)
+    cons = []                      # (kind, param, side, limit, norm)
     for p in KEYS:
         lim = profile["limits"][p]
         for sd in ("low", "high"):
@@ -324,28 +396,30 @@ def suggest(sources: list[dict], salts: list[str], profile: dict, salt_prices: d
                 continue
             inside = (1 + margin) if sd == "low" else (1 - margin)
             norm = s["value"] if s["value"] > 0 else 1.0
-            cons.append(("hard" if s["prio"] == "must" else "soft", p, sd, s["value"] * inside, norm,
-                         lim["weight"]))
+            cons.append(("hard" if s["prio"] == "must" else "soft", p, sd, s["value"] * inside, norm))
             cap = hard_limit(sd, s) if s["prio"] == "should" else None
             if cap is not None:
-                cons.append(("hard", p, sd, cap * inside, norm, lim["weight"]))
+                cons.append(("hard", p, sd, cap * inside, norm))
     n = n0 + len(cons)
     A, b = [], []
-    for i, (_, p, sd, limit, _, _) in enumerate(cons):
+    for i, (_, p, sd, limit, _) in enumerate(cons):
         sign = -1.0 if sd == "low" else 1.0            # sign·value - slack <= sign·limit
         row = [sign * c for c in coef[p]] + [0.0] * len(cons)
         row[n0 + i] = -1.0
         A.append(row)
         b.append(sign * limit)
     eq = [[1.0] * ns + [0.0] * (n - ns)]
-    upper = [None] * ns + [SALTS[k].max_g_l for k in salts] + [None] * len(cons)
+    upper0 = [None] * ns + [SALTS[k].max_g_l for k in salts] + [None] * len(cons)
 
-    def objective(kind):
+    def slack(kind, param=None):   # the misses of a kind (and value) in parts of their limits
         c = [0.0] * n
-        for i, (k, _, _, _, norm, w) in enumerate(cons):
-            if k == kind:
-                c[n0 + i] = max(w, 1e-6) / norm
+        for i, (k, p, _, _, norm) in enumerate(cons):
+            if k == kind and (param is None or p == param):
+                c[n0 + i] = 1.0 / norm
         return c
+    # a water whose analysis lacks a value with a limit: its share, once per such value
+    limited = [p for p in KEYS if has_limit(profile["limits"][p])]
+    unknown = [float(sum(1 for p in limited if source_value(s, p) is None)) for s in sources] + [0.0] * (n - ns)
     # without a price a water or salt counts as the dearest of its kind: never cheap by omission
     known = [s["price_l"] for s in sources if s["price_l"] is not None]
     dear_w = max(known) if known else 1.0
@@ -355,21 +429,50 @@ def suggest(sources: list[dict], salts: list[str], profile: dict, salt_prices: d
             + [(dear_s if salt_prices.get(k) is None else salt_prices[k]) / 1000 + SALT_EFFORT for k in salts]
             + [0.0] * len(cons))
 
-    def run(c, extra=()):
-        return lp.solve(c, A + [r for r, _ in extra], b + [v for _, v in extra], eq, [1.0], upper)
+    def run(c, keep, upper=upper0):
+        return lp.solve(c, A + [r for r, _ in keep], b + [v for _, v in keep], eq, [1.0], upper)
 
-    def keep(c, f):                # "no worse than f" as an extra row
-        return c, f + 1e-7 + 1e-6 * abs(f)
+    def stage(c, keep, relax=False):
+        """Optimise c under keep; keep then also holds c at (about) its optimum."""
+        if not any(c):
+            return keep
+        _, f = run(c, keep)
+        bound = f + 1e-7 + 1e-6 * abs(f)
+        if relax:
+            bound += RELAX + RELAX_REL * f
+        return keep + [(c, bound)]
 
-    hard, soft = objective("hard"), objective("soft")
-    _, f1 = run(hard)
-    _, f2 = run(soft, [keep(hard, f1)])
-    best, _ = run(cost, [keep(hard, f1), keep(soft, f2)])
-    cheap, _ = run(cost, [keep(hard, f1)])
+    def finish(keep):
+        """The cheapest under keep; then small waters left out where keep still holds."""
+        x, _ = run(cost, keep)
+        upper = list(upper0)
+        for j in sorted(range(ns), key=lambda j: x[j]):
+            if 1e-9 < x[j] < MIN_SHARE:
+                up = upper[:j] + [0.0] + upper[j + 1:]
+                try:
+                    x, _ = run(cost, keep, up)
+                    upper = up
+                except lp.Infeasible:
+                    pass
+        return x
+
+    base = stage(unknown, stage(slack("hard"), []))
+    factor = STRENGTHS.get(strength, STRENGTHS["balanced"])
+    ranked = [p for p in order if any(slack("soft", p))]
+    if factor is None:             # strictly one value after the other
+        keep = base
+        for p in ranked:
+            keep = stage(slack("soft", p), keep, relax=True)
+    else:
+        c = [0.0] * n
+        for i, p in enumerate(ranked):
+            w = factor ** (len(ranked) - 1 - i)
+            c = [a + w * x for a, x in zip(c, slack("soft", p))]
+        keep = stage(c, base)
 
     def split(x):
         return [max(0.0, v) for v in x[:ns]], {k: x[ns + j] for j, k in enumerate(salts) if x[ns + j] > 1e-9}
-    return {"best": split(best), "cheapest": split(cheap)}
+    return {"best": split(finish(keep)), "cheapest": split(finish(base))}
 
 
 # --------------------------------------------------------------------------
@@ -403,10 +506,12 @@ def clean_plan_water(d) -> dict | None:
 
 
 def apply_to_plan(plan: dict, sources: list[dict], litres: list[float], grams: dict,
-                  profile_ref, profile_name: str) -> dict:
+                  profile_ref, profile_name: str, items: dict | None = None) -> dict:
     """The plan with this blend: plan["water"] set, the salts as additions
     (g per L of total water). Salt additions not in the blend are removed;
-    a salt keeps the stage it had, a new one goes into the first stage."""
+    a salt keeps the stage it had, a new one goes into the first stage.
+    items: salt key -> uid of its inventory item, linked to the addition."""
+    items = items or {}
     p = copy.deepcopy(plan)
     vol = sum(litres)
     doses = {k: g / vol for k, g in grams.items() if g > 0 and vol and k in SALTS}
@@ -417,12 +522,13 @@ def apply_to_plan(plan: dict, sources: list[dict], litres: list[float], grams: d
         if key is None:
             adds.append(a)
         elif key in doses and key not in done:
-            adds.append({**a, "dose": round(doses[key], 6), "basis": "water_total", "unit": "g"})
+            adds.append({**a, "dose": round(doses[key], 6), "basis": "water_total", "unit": "g",
+                         **({"item": items[key]} if items.get(key) else {})})
             done.add(key)
     for k, d in doses.items():
         if k not in done:
             adds.append({"name": SALTS[k].addition, "dose": round(d, 6), "basis": "water_total",
-                         "unit": "g", "stage": first})
+                         "unit": "g", "stage": first, **({"item": items[k]} if items.get(k) else {})})
     p["additions"] = adds
     p["water"] = clean_plan_water({
         "sources": [{"id": s.get("id"), "uid": s.get("uid"), "name": s["name"], "share": x / vol,

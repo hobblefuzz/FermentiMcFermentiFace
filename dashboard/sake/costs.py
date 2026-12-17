@@ -74,6 +74,16 @@ def clean(d) -> dict:
     return out
 
 
+def rescale(prices: dict, factor: float | None, currency: str) -> dict:
+    """A price list in another currency: every price times factor (None: no
+    price), the currency named."""
+    p = clean(prices)
+    conv = (lambda v: None) if factor is None else (lambda v: None if v is None else round(v * factor, 6))
+    return {**p, "currency": currency, "rice_kg": conv(p["rice_kg"]), "water_l": conv(p["water_l"]),
+            "items": [{**x, "price": conv(x["price"])} for x in p["items"]],
+            "fixed": [{**x, "cost": conv(x["cost"])} for x in p["fixed"]]}
+
+
 def _per(unit: str) -> float:
     """Amount units per price unit: g → kg, ml → L, anything else as is."""
     return 1000.0 if unit in ("g", "ml") else 1.0

@@ -324,7 +324,7 @@ def t_water_blend(a):
         want = [str(x).lower() for x in a["sources"]]
         srcs = [s for s in srcs if any(x in s["name"].lower() for x in want)]
         if not srcs:
-            raise ToolError("no matching water source. Sources: " + ", ".join(s["name"] for s in w["sources"]))
+            raise ToolError("no matching water. Waters (inventory): " + ", ".join(s["name"] for s in w["sources"]))
     profs = w["profiles"]
     prof = None
     if a.get("profile"):
@@ -352,7 +352,7 @@ def t_water_blend(a):
                       "not_in_every_analysis": [k for k, e in x["eval"].items() if e["status"] == "unknown"],
                       "cost": r(x["cost"]["total"]), "without_price": x["cost"]["missing"],
                       "currency": w.get("currency")})
-    out = {"profile": prof["name"], "volume_l": vol, "salts_on_hand": [salt_names[k] for k in salts],
+    out = {"profile": prof["name"], "volume_l": vol, "salts_selected": [salt_names[k] for k in salts],
            "best_values": one(res["best"])}
     if not res.get("same"):
         out["cheapest"] = one(res["cheapest"])
@@ -470,10 +470,10 @@ TOOLS = [
          {"device": {"type": "string", "description": "Tracker id; empty = all (or the only one)"},
           "hours": {"type": "number", "description": "Span for the course, default 24"}}, fn=t_tracker_status),
     tool("water_blend", "Brewing water blend",
-         "Water calculator: best and cheapest blend of the water sources with the salts on hand for a volume and "
+         "Water calculator: best and cheapest blend of the waters (inventory) with the selected salts for a volume and "
          "target profile; values off target are listed.",
          {"volume_l": {"type": "number", "description": "Litres of brewing water"},
-          "sources": {"type": "array", "items": {"type": "string"}, "description": "Water source names; empty = all"},
+          "sources": {"type": "array", "items": {"type": "string"}, "description": "Water names (inventory items of category Water); empty = all"},
           "profile": {"type": "string", "description": "Target profile name; empty = the last used"}},
          ("volume_l",), fn=t_water_blend),
     tool("add_measurement", "Log a measurement",
