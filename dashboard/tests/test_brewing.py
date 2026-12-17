@@ -14,7 +14,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from sake import batch as B, costs as C, inventory as I, plan as P, pressing as PR, water as W  # noqa: E402
+from sake import batch as B, costs as C, inventory as I, plan as P, pressing as PR, schedule as S, water as W  # noqa: E402
 from test_sake import B261107, DAY, EXPECTED, START, ts  # noqa: E402
 
 try:
@@ -31,8 +31,8 @@ class Plans(unittest.TestCase):
         self.assertAlmostEqual(a["water_ml"], 4550)
         self.assertAlmostEqual(a["stages"][0]["water_ml"], 364)
         self.assertAlmostEqual(a["stages"][3]["kakemai_g"], 1260)
-        self.assertEqual([round(x["amount"], 5) for x in a["additions"]], [2.2022, 0.34125, 2.5025])
-        self.assertAlmostEqual(a["yeast"]["dry_g"], 4.2)
+        self.assertEqual([round(x["amount"], 5) for x in a["additions"]], [2.2022, 0.34125, 2.5025, 4.2])
+        self.assertEqual(a["additions"][3]["name"], "Dry yeast")             # pitch factor 4 × Kyokai standard
         self.assertEqual(a["target_baume"], -0.5)
         self.assertEqual(a["problems"], [])
 
@@ -45,14 +45,19 @@ class Plans(unittest.TestCase):
             "koji_pct": "30", "stages": [{"name": "A", "rice_pct": "100", "koji_pct": 100, "water_pct": 100},
                                          {"name": "A"}, {"name": ""}],
             "tome_stage": "gone",
-            "additions": [{"name": "x", "dose": "1.5", "basis": "nonsense", "stage": "nowhere"}],
+            "additions": [{"name": "x", "dose": "1.5", "basis": "nonsense", "stage": "nowhere"},
+                          {"name": "y", "basis": "rice_stage", "stage": "nowhere", "id": "z"},
+                          {"name": "z", "basis": "cells_rice", "cells_per_unit": "abc", "id": "z"}],
             "targets": {"smv": "abc"},
         })
         self.assertEqual(p["koji_pct"], 30.0)
         self.assertEqual([s["name"] for s in p["stages"]], ["A", "A (2)", "Stage 3"])
         self.assertEqual(p["tome_stage"], "Stage 3")
         self.assertEqual(p["additions"][0]["basis"], "water_total")
-        self.assertEqual(p["additions"][0]["stage"], "A")
+        self.assertEqual([(a["id"], a["stage"]) for a in p["additions"]], [("a1", None), ("z", "A"), ("a2", None)])
+        self.assertEqual(p["additions"][2]["cells_per_unit"], 0.0)
+        self.assertIn("z: cells per g missing", P.compute(p)["problems"])
+        self.assertNotIn("yeast", p)
         self.assertEqual(p["targets"]["smv"], P.DEFAULT_PLAN["targets"]["smv"])
         self.assertNotIn("schedule", p)
         self.assertNotIn("press_day", p["targets"])
@@ -61,7 +66,8 @@ class Plans(unittest.TestCase):
         am = P.compute(P.normalize(None))
         self.assertEqual((am["press_day"], am["press_mday"], am["end_name"], am["warnings"]), (33, 23, "Pressing", []))
         bare = P.compute(P.normalize({"tasks": []}))               # no pressing task: a question, no problem
-        self.assertEqual((bare["press_day"], len(bare["warnings"]), bare["problems"]), (None, 1, []))
+        self.assertEqual((bare["press_day"], len(bare["warnings"]), bare["problems"]), (None, 2, []))
+        self.assertTrue(bare["warnings"][1].startswith("not in the schedule: Lactic acid 88 %, Epsom salt"))
 
     def test_problems(self):
         p = P.normalize(None)
@@ -476,7 +482,8 @@ class SchemaAndAudit(unittest.TestCase):
         log = [dict(r) for r in c.execute("SELECT tbl, uid, action, old, new FROM audit WHERE uid='schema'")]
         self.assertEqual([(x["action"], json.loads(x["old"])["value"], json.loads(x["new"])["value"]) for x in log],
                          [("update", 3, 4), ("update", 4, 5), ("update", 5, 6), ("update", 6, 7),
-                          ("update", 7, 8), ("update", 8, 9), ("update", 9, 10), ("update", 10, 11)])
+                          ("update", 7, 8), ("update", 8, 9), ("update", 9, 10), ("update", 10, 11),
+                          ("update", 11, 12)])
         self.assertEqual(c.execute("SELECT COUNT(*) FROM audit WHERE tbl IN "
                                    "('templates', 'batches', 'batch_events', 'reference_curves')").fetchone()[0], 0)
         c.close()
@@ -723,6 +730,36 @@ class WaterApi(unittest.TestCase):
         self.assertEqual(json.loads(b[1])["moves"], {"Pressing": 1000.0, "Pasteurisation": 2000.0, "Tomezoe": 500.0})
         self.assertEqual(again, b[0])
 
+    def test_migration_12_yeast_as_addition(self):
+        """Schema 12: the yeast block becomes an addition with a task; frozen amounts and a yeast
+        item's pitch factor follow."""
+        import brewing
+        plan = {"stages": [{"name": "Moto", "day": 0, "rice_pct": 100, "koji_pct": 100, "water_pct": 100}],
+                "additions": [{"name": "Acid", "dose": 1, "basis": "water_total", "unit": "g", "stage": "Moto"}],
+                "yeast": {"factor": 4, "cells_per_g": 1e10, "stage": "Moto"},
+                "tasks": [{"id": "t1", "anchor": "Moto", "offset": 2, "name": "Pitch", "amounts": "yeast"}]}
+        frozen = {"stages": [], "sums": {}, "additions": [{"name": "Acid", "amount": 4.5}],
+                  "yeast": {"cells": 4.2e10, "dry_g": 4.2}}
+        with brewing._conn() as c:
+            tid = brewing._insert(c, "templates", name="Old", plan=json.dumps(plan))
+            bid = brewing._insert(c, "batches", name="b", status="running", started=1.0, plan=json.dumps(plan),
+                                  frozen=json.dumps(frozen), settings="{}")
+            iid = brewing._insert(c, "inv_items", category="micro", name="K7", unit="g",
+                                  data=json.dumps({"kind": "yeast", "cfu_g": 1e10, "pitch": 4.0}))
+            brewing._m12(c)
+            tpl = json.loads(c.execute("SELECT plan FROM templates WHERE id=?", (tid,)).fetchone()[0])
+            b = [json.loads(x) for x in c.execute("SELECT plan, frozen FROM batches WHERE id=?", (bid,)).fetchone()]
+            item = json.loads(c.execute("SELECT data FROM inv_items WHERE id=?", (iid,)).fetchone()[0])
+            brewing._m12(c)                                                    # once only
+            again = [json.loads(x) for x in c.execute("SELECT plan, frozen FROM batches WHERE id=?", (bid,)).fetchone()]
+        self.assertEqual([(a["id"], a["name"]) for a in tpl["additions"]], [("a1", "Acid"), ("yeast", "Dry yeast")])
+        self.assertEqual([(t["anchor"], t["offset"], t["amounts"], t["action"]) for t in tpl["tasks"]],
+                         [("Moto", 0.0, "add:a1", "addition"), ("Moto", 2, "add:yeast", "addition")])  # by day
+        self.assertEqual(b[0], tpl)
+        self.assertEqual([(a["id"], a["amount"]) for a in b[1]["additions"]], [("a1", 4.5), ("yeast", 4.2)])
+        self.assertEqual(item, {"kind": "yeast", "cfu_g": 1e10, "pitch_rate": 1.2e10})
+        self.assertEqual(again, b)
+
     def test_migration_9_lot_rows_and_the_price_list(self):
         """Schema 9: single lots become lot rows; a saved price list becomes inventory items."""
         import brewing
@@ -861,7 +898,8 @@ class ScheduleTest(unittest.TestCase):
         self.assertIsNone(cool["done_ts"])
         self.assertIn("Kakemai 350 g", t["amounts_text"])
         moto = s["tasks"][0]
-        self.assertIn("Lactic acid 88 %", moto["amounts_text"])
+        self.assertEqual(moto["amounts_text"], "Koji 88 g · Kakemai 227 g · Water 364 ml")
+        self.assertEqual(s["tasks"][1]["amounts_text"], "Lactic acid 88 % 2.2 g")    # its own task
         press = [x for x in s["tasks"] if x["action"] == "press"]
         self.assertEqual((press[0]["day"], press[0]["source"], s["press"]), (40.0, "moved", "Pressing"))
         self.assertEqual([x["day"] for x in s["tasks"]], sorted(x["day"] for x in s["tasks"]))
@@ -923,6 +961,87 @@ class ScheduleTest(unittest.TestCase):
                                {"id": "e", "anchor": "P", "action": "step:other", "name": "w"}], ["P"])
         self.assertEqual([(x["anchor"], x["action"], x["offset"]) for x in q],
                          [("start", "", 0.0), ("P", "press", 0.0), ("P", "", 0.0), ("start", "", 2.0), ("P", "", 0.0)])
+
+    def test_additions_by_the_schedule(self):
+        """Tasks add the additions: the Moto's entry does its own task and the additions in it;
+        the yeast's task (Moto + 2) is done by its own entry, which does not log the Moto."""
+        p = self.plan()
+        b = {"plan": p, "amounts": P.compute(p), "settings": {}, "started": START}
+        tid = {t["amounts"]: t["id"] for t in p["tasks"] if t["amounts"].startswith("add:")}
+        moto = next(t for t in p["tasks"] if t["anchor"] == "Moto" and t["amounts"] == "stage")
+        evs = [{"id": 1, "ts": START + 0.5 * DAY, "kind": "addition",          # the yeast first, from its task
+                "data": {"stage": "Moto", "task": tid["add:yeast"], "extras": [{"name": "Dry yeast", "amount": 4.2}]}},
+               {"id": 2, "ts": START + 1 * DAY, "kind": "addition", "data": {
+                   "stage": "Moto", "water_ml": 364, "extras": [{"name": "Lactic acid 88 %", "amount": 2.2},
+                                                                {"name": " epsom salt mgso4·7h2o", "amount": 0.3}]}}]
+        s = B.schedule(b, evs)
+        t = {x["id"]: x for x in s["tasks"]}
+        self.assertEqual(next(a for a in s["anchors"] if a["name"] == "Moto")["day"], 1.0)     # not by the yeast's entry
+        self.assertEqual([t[i]["done_event"] for i in (moto["id"], tid["add:lactic"], tid["add:epsom"],
+                                                        tid["add:nutrient"], tid["add:yeast"])], [2, 2, 2, None, 1])
+        self.assertEqual((t[tid["add:yeast"]]["day"], t[tid["add:yeast"]]["amounts_text"]), (3.0, "Dry yeast 4.2 g"))
+        pva = B.plan_vs_actual(b, B.additions(evs, [], START, p))
+        y = next(x for x in pva["stages"][0]["planned"]["extras"] if x["name"] == "Dry yeast")
+        self.assertEqual((y["id"], y["task"], y["offset"], round(y["amount"], 2)), ("yeast", tid["add:yeast"], 2.0, 4.2))
+        # an addition moved to the Hatsuzoe by its task; one without a task counts at the first stage
+        q = json.loads(json.dumps(p))
+        for x in q["tasks"]:
+            if x["amounts"] == "add:lactic":
+                x["anchor"] = "Hatsuzoe"
+        q["tasks"] = [x for x in q["tasks"] if x["amounts"] != "add:nutrient"]
+        q = P.normalize(q)
+        at = S.added_at(q)
+        self.assertEqual((at["lactic"]["stage"], at["nutrient"]["stage"], at["nutrient"]["task"]), ("Hatsuzoe", "Moto", None))
+        self.assertEqual(S.unscheduled(q), ["Yeast nutrient"])
+        s = S.build(q, P.compute(q), None)
+        self.assertEqual(s["tasks"][0]["amounts_text"], "Koji 88 g · Kakemai 227 g · Water 364 ml · Yeast nutrient 2.5 g")
+        pva = B.plan_vs_actual({**b, "plan": q, "amounts": P.compute(q)}, [])
+        self.assertEqual([x["name"] for x in pva["stages"][1]["planned"]["extras"]], ["Lactic acid 88 %"])
+        # one task per addition, on a stage; its offset stays
+        n = S.normalize_tasks([{"id": "a", "anchor": "Moto", "offset": 2, "amounts": "add:x"},
+                               {"id": "b", "anchor": "Moto", "offset": 1, "amounts": "add:x", "action": "addition"},
+                               {"id": "c", "anchor": "start", "offset": 3, "amounts": "add:y"},
+                               {"id": "d", "anchor": "Moto", "offset": 4, "amounts": "add:gone", "action": "addition"}],
+                              ["Moto"], ["x", "y"])
+        self.assertEqual([(x["amounts"], x["action"], x["offset"]) for x in n],
+                         [("add:x", "addition", 2.0), ("", "", 1.0), ("", "", 3.0), ("", "", 4.0)])
+
+    def test_upgrade_additions(self):
+        """Schema 12: additions get ids and a task at their stage; the yeast block is an addition,
+        added by the task that listed it; frozen amounts follow."""
+        from sake import recipe as R
+        old = {"stages": [{"name": "Moto", "day": 0, "rice_pct": 50, "koji_pct": 50, "water_pct": 50},
+                          {"name": "Hatsuzoe", "day": 8, "rice_pct": 50, "koji_pct": 50, "water_pct": 50}],
+               "additions": [{"name": "Acid", "dose": 1, "basis": "water_total", "unit": "g", "stage": "Moto"},
+                             {"name": "Salt", "dose": 1, "basis": "water_stage", "unit": "g", "stage": "Hatsuzoe"}],
+               "yeast": {"factor": 2, "cells_per_g": 2e10, "stage": "Moto"}, "links": {"yeast": "u-y"},
+               "tasks": [{"id": "t1", "anchor": "Moto", "offset": 0, "name": "Moto", "amounts": "stage", "action": "addition"},
+                         {"id": "t2", "anchor": "Moto", "offset": 1, "name": "Pitch", "amounts": "yeast"},
+                         {"id": "t3", "anchor": "Hatsuzoe", "offset": 0, "name": "Hatsu", "amounts": "stage",
+                          "action": "addition"},
+                         {"id": "t4", "anchor": "Hatsuzoe", "offset": 2, "name": "Yeast again", "amounts": "yeast"}]}
+        info = P.upgrade_additions(json.loads(json.dumps(old)))
+        self.assertEqual((info["ids"], info["yeast"]["id"], info["yeast"]["dose"], info["yeast"]["item"]),
+                         (["a1", "a2"], "yeast", 6e9, "u-y"))
+        n = P.normalize(old)
+        self.assertEqual([(t["id"], t["anchor"], t["offset"], t["amounts"], t["action"]) for t in n["tasks"]],
+                         [("t1", "Moto", 0, "stage", "addition"), ("t5", "Moto", 0, "add:a1", "addition"),
+                          ("t2", "Moto", 1, "add:yeast", "addition"), ("t3", "Hatsuzoe", 0, "stage", "addition"),
+                          ("t6", "Hatsuzoe", 0, "add:a2", "addition"), ("t4", "Hatsuzoe", 2, "", "")])
+        self.assertEqual([(a["id"], a["basis"], a["stage"]) for a in n["additions"]],
+                         [("a1", "water_total", None), ("a2", "water_stage", "Hatsuzoe"), ("yeast", "cells_rice", None)])
+        self.assertFalse("yeast" in n or "yeast" in n["links"])
+        am = P.compute(n)
+        self.assertAlmostEqual(am["additions"][2]["amount"], R.yeast_grams(R.yeast_cells(3.5, 2), 2e10))   # as before
+        self.assertEqual((P.upgrade_additions(json.loads(json.dumps(n))), P.normalize(n)), ({}, n))         # once only
+        f = P.upgrade_frozen({"stages": [], "sums": {}, "additions": [{"name": "Acid", "amount": 4.5},
+                              {"name": "Salt", "amount": 2.0}], "yeast": {"cells": 2.1e10, "dry_g": 1.05}}, info)
+        self.assertEqual([(a["id"], a["name"], a["amount"]) for a in f["additions"]],
+                         [("a1", "Acid", 4.5), ("a2", "Salt", 2.0), ("yeast", "Dry yeast", 1.05)])
+        self.assertNotIn("yeast", f)
+        # without yeast (pitch factor 0): no addition, its tasks list nothing
+        q = P.normalize({**json.loads(json.dumps(old)), "yeast": {"factor": 0}})
+        self.assertEqual(([a["name"] for a in q["additions"]], [t["amounts"] for t in q["tasks"]][2]), (["Acid", "Salt"], ""))
 
     def test_upgrade_to_steps_as_stages(self):
         """Schema 11: pressing (an anchor of its own) and the steps (task anchors) become stages, same days."""

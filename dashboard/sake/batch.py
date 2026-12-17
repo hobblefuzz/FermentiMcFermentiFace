@@ -340,16 +340,18 @@ def plan_vs_actual(batch: dict, adds: list[dict]) -> dict:
     planned or logged at them."""
     plan, am = batch["plan"], batch["amounts"]
     names = [st["name"] for st in plan["stages"]]
+    at = S.added_at(plan)                       # where the schedule adds each addition
+    first = min(plan["stages"], key=lambda s: s["day"])["name"] if plan["stages"] else None
+    where = lambda x: at.get(S.addition_id(plan, x)) or {"stage": x.get("stage") or first, "offset": 0.0, "task": None}
     rows = []
     for st in plan["stages"]:
         sa = P.stage_amounts(am, st["name"])
+        # extras: id, the task adding it and its offset (days after the stage)
         planned = {"kakemai_g": sa["kakemai_g"], "koji_g": sa["koji_g"], "water_ml": sa["water_ml"],
                    "extras": [{"name": x["name"], "amount": x["amount"], "unit": x["unit"],
+                               "id": S.addition_id(plan, x), "task": w["task"], "offset": w["offset"],
                                **({"item": x["item"]} if x.get("item") else {})}
-                              for x in am["additions"] if x["stage"] == st["name"] and x["amount"]]}
-        if plan["yeast"]["stage"] == st["name"]:
-            planned["extras"].append({"name": "Dry yeast", "amount": am["yeast"]["dry_g"], "unit": "g",
-                                      **({"item": plan["links"]["yeast"]} if plan["links"]["yeast"] else {})})
+                              for x in am["additions"] for w in [where(x)] if w["stage"] == st["name"] and x["amount"]]}
         acts = [a for a in adds if a["stage"] == st["name"]]
         if S.is_step(st) and not planned["extras"] and not acts:
             continue

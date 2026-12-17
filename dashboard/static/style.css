@@ -386,6 +386,9 @@ table.sched .tact { font-size:.72rem; color:#5aa9ff; margin-top:.1rem; }
 /* a stage without rice and water (a step): its computed amounts recede */
 tr.steprow td.out { color:var(--dim); }
 tr.steprow td:first-child input { font-style:italic; }
+.evlink { text-decoration:underline dotted; cursor:pointer; }
+input.sci { width:7.5em; }
+.cellsper { white-space:nowrap; margin-top:.2rem; }
 table.sched tr.earlier td { text-align:left; }
 table.sched tr.earlier button { background:none; border:none; color:var(--dim); cursor:pointer; font-size:.85rem; padding:.2rem 0; }
 .tasksedit { margin-bottom:.9rem; }

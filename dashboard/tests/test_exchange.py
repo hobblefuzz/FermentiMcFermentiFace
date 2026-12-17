@@ -189,6 +189,20 @@ class Exchange(unittest.TestCase):
         res = self.ok(self.c.post("/api/import", json=y))
         b = self.c.get(f"/api/batches/{res['batches'][0]['id']}").get_json()
         self.assertEqual(b["settings"]["moves"], {"Joso": START + 30 * 86400, "Tomezoe": START + 12 * 86400})
+        # before schema 12: the yeast block and additions "added at" a stage; frozen amounts with the yeast apart
+        z = self.c.get(f"/api/batches/{bid}/export.json").get_json()
+        zb = z["batches"][0]
+        zb["plan"]["additions"] = [{"name": "Acid", "dose": 1, "basis": "water_total", "unit": "g", "stage": "Hatsuzoe"}]
+        zb["plan"]["yeast"] = {"factor": 4, "cells_per_g": 1e10, "stage": "Moto"}
+        zb["plan"]["tasks"] = [t for t in zb["plan"]["tasks"] if not t["amounts"].startswith("add:")]
+        zb["frozen"]["additions"] = [{"name": "Acid", "amount": 4.6, "stage": "Hatsuzoe"}]
+        zb["frozen"]["yeast"] = {"cells": 4.2e10, "dry_g": 4.2}
+        res = self.ok(self.c.post("/api/import", json=z))
+        b = self.c.get(f"/api/batches/{res['batches'][0]['id']}").get_json()
+        self.assertEqual([(a["id"], a["name"], a["amount"]) for a in b["amounts"]["additions"]],
+                         [("a1", "Acid", 4.6), ("yeast", "Dry yeast", 4.2)])
+        rows = {t["amounts"]: t["anchor"] for t in b["plan"]["tasks"] if t["amounts"].startswith("add:")}
+        self.assertEqual(rows, {"add:a1": "Hatsuzoe", "add:yeast": "Moto"})
 
     def test_files_that_cannot_be_imported(self):
         x = self.c.get("/api/templates/export.json").get_json()

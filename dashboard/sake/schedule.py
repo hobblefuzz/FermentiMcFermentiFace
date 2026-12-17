@@ -10,13 +10,22 @@ dilution or a step after pressing (sake/finishing.py STEPS). A task with an
 action sits on its stage at +0 days; one task only logs the pressing, and
 its stage is the end step of the plan (its name and planned day).
 
+Additions (acid, salts, yeast, …) are added by the schedule: a task whose
+amounts name an addition ("add:<id>", one task per addition) adds it on its
+stage, also some days after it (e.g. the yeast at Moto + 2), and logs an
+addition. An addition without such a task counts as added at its own stage
+(water or rice of a stage) or the first stage.
+
 Anchors shift: a stage takes the time it is logged (the entry of one of its
 tasks, or the first addition at it) or is moved to by hand; every later
 stage still to come moves by the same delay. The pressing stage can follow
 the forecast. A task with an action is done when its entry is logged: an
 entry names its task (data.task), else the entries of an action go to its
-tasks in planned order (additions: the first one of the stage, pressing:
-the first one). Ticking by hand (a "task" event) works once the batch runs.
+tasks in planned order (the stage's addition: the first addition entry of
+the stage not made for an addition's task; an addition's task: the first
+addition entry of its stage that has the addition; pressing: the first
+one). An entry of an addition's task some days after its stage does not
+log the stage. Ticking by hand (a "task" event) works once the batch runs.
 
 Days are counted from the start of the batch (day 0, may be fractional).
 The default tasks follow the sheet "Zeitplan" of the recipe spreadsheet.
@@ -28,7 +37,9 @@ import re
 
 DAY = 86400.0
 ANCHOR_START = "start"
-AMOUNTS = ("", "stage", "yeast")      # what the task lists: nothing, the stage's amounts, the yeast
+AMOUNTS = ("", "stage")               # what the task lists: nothing, the stage's amounts, or "add:<id>"
+ADD = "add:"                          # amounts of a task that adds an addition: "add:<addition id>"
+STAGE_BASES = ("water_stage", "rice_stage")   # additions dosed on a stage's water or rice
 STEP_LABELS = {"oribiki": "Racking", "filtration": "Filtration", "hiire": "Pasteurisation", "storage": "Maturation",
                "bottling": "Bottling"}                 # the steps of sake/finishing.py STEPS a task can log
 ACTIONS = {"": "", "addition": "Addition", "press": "Pressing", "dilution": "Dilution",
@@ -47,6 +58,67 @@ def press_stage(tasks: list[dict]) -> str | None:
     return next((t["anchor"] for t in tasks or [] if t.get("action") == "press"), None)
 
 
+def add_of(t: dict) -> str | None:
+    """The id of the addition a task adds (amounts "add:<id>"), else None."""
+    a = t.get("amounts")
+    return a[len(ADD):] or None if isinstance(a, str) and a.startswith(ADD) else None
+
+
+def added_at(plan: dict) -> dict:
+    """addition id -> {stage, offset, task}: where the schedule adds it (its
+    task's stage and offset). Without a task: its own stage (water or rice of
+    a stage), else the first stage, at +0 (task None)."""
+    stages = plan.get("stages") or []
+    names = {s["name"] for s in stages}
+    first = min(stages, key=lambda s: s["day"])["name"] if stages else None
+    rows = {}
+    for t in plan.get("tasks") or []:
+        aid = add_of(t)
+        if aid and aid not in rows and t["anchor"] in names:
+            rows[aid] = {"stage": t["anchor"], "offset": float(t["offset"]), "task": t["id"]}
+    return {a["id"]: rows.get(a["id"]) or {
+        "stage": a["stage"] if a.get("basis") in STAGE_BASES and a.get("stage") in names else first,
+        "offset": 0.0, "task": None} for a in plan.get("additions") or [] if a.get("id")}
+
+
+def addition_id(plan: dict, x: dict) -> str | None:
+    """The id of a computed addition (also amounts frozen before ids: by name)."""
+    return x.get("id") or next((a["id"] for a in plan.get("additions") or [] if a["name"] == x.get("name")), None)
+
+
+def unscheduled(plan: dict) -> list[str]:
+    """Names of the additions without a task in the schedule."""
+    at = added_at(plan)
+    return [a["name"] for a in plan.get("additions") or [] if at.get(a.get("id"), {}).get("task") is None]
+
+
+def add_row(tasks: list[dict], stages: list[dict], add_id: str, name: str, stage: str) -> dict:
+    """A task adding an addition at a stage (+0 days), inserted in place: after
+    the stage's own task (the one listing its amounts or logging its
+    addition) and the addition tasks right after it; without one before the
+    first task planned later."""
+    ids = {str(t.get("id")) for t in tasks}
+    n = len(tasks) + 1
+    while f"t{n}" in ids:
+        n += 1
+    row = {"id": f"t{n}", "anchor": stage, "offset": 0.0, "name": name, "temp": "", "amounts": ADD + add_id,
+           "note": "", "action": "addition"}
+    own = lambda t: t.get("anchor") == stage and not add_of(t) and (t.get("amounts") == "stage"
+                                                                     or t.get("action") == "addition")
+    i = next((k for k, t in enumerate(tasks) if own(t)), None)
+    if i is not None:
+        i += 1
+        while i < len(tasks) and tasks[i].get("anchor") == stage and add_of(tasks[i]) and not _f(tasks[i].get("offset")):
+            i += 1
+    else:
+        day = {s.get("name"): _f(s.get("day")) for s in stages}
+        d0 = day.get(stage, 0.0)
+        pd = lambda t: (0.0 if t.get("anchor") == ANCHOR_START else day.get(t.get("anchor"), 1e9)) + _f(t.get("offset"))
+        i = next((k for k, t in enumerate(tasks) if pd(t) > d0), len(tasks))
+    tasks.insert(i, row)
+    return row
+
+
 def event_action(e: dict) -> str:
     """The action an entry does: addition, press, dilution, step:<step>."""
     if e.get("kind") == "step":
@@ -58,12 +130,15 @@ DEFAULT_TASKS = [
     {"anchor": "Moto", "offset": 0, "temp": "7 °C", "amounts": "stage", "action": "addition",
      "name": "Moto: mix water, lactic acid, Epsom salt and yeast nutrient until dissolved; add the koji, stir well, keep cold.",
      "note": "A cool moto matters for the acid formation."},
+    {"anchor": "Moto", "offset": 0, "temp": "", "amounts": "add:lactic", "action": "addition", "name": "Lactic acid 88 %"},
+    {"anchor": "Moto", "offset": 0, "temp": "", "amounts": "add:epsom", "action": "addition", "name": "Epsom salt MgSO4·7H2O"},
+    {"anchor": "Moto", "offset": 0, "temp": "", "amounts": "add:nutrient", "action": "addition", "name": "Yeast nutrient"},
     {"anchor": "Moto", "offset": 0, "temp": "→ 23 °C",
      "name": "Wash and soak the kakemai, steam it (45–60 min); add it hot to the cold mix, let it cool to about 23 °C, mix well."},
     {"anchor": "Moto", "offset": 0, "temp": "23 °C",
      "name": "Ferment at about 23 °C, stir twice a day.",
      "note": "The rice soaks up the liquid; after about 48 h the koji enzymes liquefy it."},
-    {"anchor": "Moto", "offset": 2, "temp": "10–15 °C", "amounts": "yeast",
+    {"anchor": "Moto", "offset": 2, "temp": "10–15 °C", "amounts": "add:yeast", "action": "addition",
      "name": "Cool to 10–15 °C. Hydrate the yeast in 40 °C water (1:10, not below 35 °C), add it, leave 12 h."},
     {"anchor": "Moto", "offset": 3, "temp": "20–22 °C",
      "name": "After the 12 h warm to 20–22 °C, stir vigorously; then stir twice a day.",
@@ -110,19 +185,22 @@ def _f(v, default=0.0):
         return default
 
 
-def normalize_tasks(tasks, stage_names: list[str]) -> list[dict]:
+def normalize_tasks(tasks, stage_names: list[str], add_ids=()) -> list[dict]:
     """Clean tasks with unique ids. Without stored tasks the defaults are used,
-    as far as their stages exist in the plan. An action needs a stage (the
-    task then sits on it at +0 days); only the first pressing task counts."""
+    as far as their stages and additions exist in the plan. An action needs a
+    stage (the task then sits on it at +0 days); only the first pressing task
+    counts. A task adding an addition (add_ids: the plan's) is on a stage,
+    logs an addition and keeps its offset; one task per addition."""
     default = tasks is None
     src = DEFAULT_TASKS if default else tasks
     anchors = [ANCHOR_START, *stage_names]
-    out, ids, pressed = [], set(), False
+    out, ids, pressed, added = [], set(), False, set()
     for t in src if isinstance(src, list) else []:
         if not isinstance(t, dict):
             continue
         anchor = t.get("anchor") if t.get("anchor") in anchors else None
-        if anchor is None:
+        aid = add_of(t)
+        if anchor is None or (default and aid and aid not in add_ids):
             if default:
                 continue
             anchor = ANCHOR_START
@@ -134,14 +212,20 @@ def normalize_tasks(tasks, stage_names: list[str]) -> list[dict]:
             tid = f"t{n}"
         ids.add(tid)
         action = t.get("action") if t.get("action") in ACTIONS else ""
+        amounts = t.get("amounts") if t.get("amounts") in AMOUNTS else ""
+        if aid:                                     # adds an addition: on a stage, once
+            if aid in add_ids and aid not in added and anchor in stage_names:
+                amounts, action = ADD + aid, "addition"
+                added.add(aid)
+            else:
+                aid, action = None, ""
         if action and anchor not in stage_names:
             action = ""
         if action == "press":
             action, pressed = ("" if pressed else "press"), True
-        out.append({"id": tid, "anchor": anchor[:60], "offset": 0.0 if action else _f(t.get("offset")),
+        out.append({"id": tid, "anchor": anchor[:60], "offset": 0.0 if action and not aid else _f(t.get("offset")),
                     "name": str(t.get("name") or "").strip()[:500] or "Task",
-                    "temp": str(t.get("temp") or "").strip()[:40],
-                    "amounts": t.get("amounts") if t.get("amounts") in AMOUNTS else "",
+                    "temp": str(t.get("temp") or "").strip()[:40], "amounts": amounts,
                     "note": str(t.get("note") or "").strip()[:500], "action": action})
     return out
 
@@ -150,8 +234,9 @@ def normalize_tasks(tasks, stage_names: list[str]) -> list[dict]:
 # Pressing was an anchor of its own ("press", tome_stage + press_after_tome),
 # steps after it were tasks ("task:<id>" anchors). sake/plan.py upgrade()
 # turns them into stages; suggest_actions() gives files from before schema 10
-# their actions first.
-OLD_PRESS, OLD_TASK = "press", "task:"
+# their actions first. Before schema 12 a task could list the dry yeast
+# (amounts "yeast", sake/plan.py upgrade_additions).
+OLD_PRESS, OLD_TASK, OLD_YEAST = "press", "task:", "yeast"
 OLD_STEP_LABELS = {**STEP_LABELS, "other": "Other step"}
 
 
@@ -233,35 +318,48 @@ def anchors(plan: dict, logged: dict | None = None, moves: dict | None = None,
     return out
 
 
+def amount_text(v: float) -> str:
+    """An amount, with the decimals it needs."""
+    return f"{v:.2f}" if abs(v) < 1 else f"{v:.1f}" if abs(v) < 100 else f"{v:.0f}"
+
+
 def amounts_text(plan: dict, amounts: dict, task: dict) -> str:
-    """The planned amounts a task needs, as short text."""
-    what = task.get("amounts")
-    if what == "yeast":
-        y = (amounts or {}).get("yeast") or {}
-        return f"Dry yeast {y.get('dry_g', 0):.1f} g" if y.get("dry_g") else ""
-    if what != "stage":
+    """The planned amounts a task needs, as short text: an addition's, or the
+    stage's rice, koji and water with the additions that have no task of
+    their own and count at this stage."""
+    adds = (amounts or {}).get("additions", [])
+    aid = add_of(task)
+    if aid:
+        x = next((x for x in adds if addition_id(plan, x) == aid), None)
+        return f"{x['name']} {amount_text(x['amount'])} {x.get('unit') or 'g'}" if x and x.get("amount") else ""
+    if task.get("amounts") != "stage":
         return ""
     st = next((s for s in (amounts or {}).get("stages", []) if s.get("name") == task["anchor"]), None)
     if not st:
         return ""
     parts = [f"Koji {st['koji_g']:.0f} g", f"Kakemai {st['kakemai_g']:.0f} g", f"Water {st['water_ml']:.0f} ml"]
-    for a in (amounts or {}).get("additions", []):
-        if a.get("stage") == task["anchor"] and a.get("amount"):
-            parts.append(f"{a['name']} {a['amount']:.1f} {a.get('unit') or 'g'}")
-    y = (amounts or {}).get("yeast") or {}
-    if plan.get("yeast", {}).get("stage") == task["anchor"] and y.get("dry_g"):
-        parts.append(f"Dry yeast {y['dry_g']:.1f} g")
+    at = added_at(plan)
+    for x in adds:
+        w = at.get(addition_id(plan, x)) or {}
+        if w.get("task") is None and w.get("stage") == task["anchor"] and x.get("amount"):
+            parts.append(f"{x['name']} {amount_text(x['amount'])} {x.get('unit') or 'g'}")
     return " · ".join(parts)
 
 
-def link_events(tasks: list[dict], plan_days: dict, events: list[dict] | None) -> dict:
+def link_events(tasks: list[dict], plan_days: dict, events: list[dict] | None,
+                add_names: dict | None = None) -> dict:
     """task id -> the entry that did the task (an event dict): the entry
-    naming the task, else the first addition of the stage, the first
-    pressing, the dilutions and steps in turn to their tasks by planned day."""
+    naming the task, else for the stage's addition the first addition entry
+    of the stage not made for an addition's task, for an addition's task
+    (add_names: addition id -> name) the first addition entry of its stage
+    with that addition, the first pressing, the dilutions and steps in turn
+    to their tasks by planned day."""
     evs = sorted((e for e in events or [] if e.get("kind") in EVENT_KINDS),
                  key=lambda e: (e["ts"], e.get("id") or 0))
     act = {t["id"]: t.get("action") or "" for t in tasks}
     by_id = {t["id"]: t for t in tasks}
+    adds = {t["id"]: add_of(t) for t in tasks if add_of(t)}
+    norm = lambda n: str(n or "").strip().lower()
     out, used = {}, set()
     for e in evs:                                   # named by the entry (logged from the task)
         tid = (e.get("data") or {}).get("task")
@@ -271,10 +369,16 @@ def link_events(tasks: list[dict], plan_days: dict, events: list[dict] | None) -
             used.add(id(e))
     first = {}
     for e in evs:
-        key = ("addition", (e.get("data") or {}).get("stage")) if e["kind"] == "addition" else \
+        d = e.get("data") or {}
+        key = ("addition", d.get("stage")) if e["kind"] == "addition" and d.get("task") not in adds else \
               ("press", None) if e["kind"] == "press" else None
         if key:
             first.setdefault(key, e)
+
+    def with_addition(stage, name):
+        n = norm(name)
+        return next((e for e in evs if e["kind"] == "addition" and (e.get("data") or {}).get("stage") == stage and n
+                     and any(norm(x.get("name")) == n for x in (e.get("data") or {}).get("extras") or [])), None)
     order = sorted(enumerate(tasks), key=lambda x: (plan_days.get(x[1]["id"]) is None,
                                                     plan_days.get(x[1]["id"]) or 0.0, x[0]))
     queues = {}
@@ -285,7 +389,9 @@ def link_events(tasks: list[dict], plan_days: dict, events: list[dict] | None) -
         a = act[t["id"]]
         if not a or t["id"] in out:
             continue
-        if a == "addition":
+        if a == "addition" and t["id"] in adds:
+            e = with_addition(t["anchor"], (add_names or {}).get(adds[t["id"]]))
+        elif a == "addition":
             e = first.get(("addition", t["anchor"]))
         elif a == "press":
             e = first.get(("press", None))
@@ -305,7 +411,8 @@ def build(plan: dict, amounts: dict, start_ts: float | None, moves: dict | None 
     moves / forecast: {stage: ts}; done: {task id: (event id, ts)} ticked by
     hand; events: the entries that do tasks (addition, press, dilution,
     step). A stage is logged by the entry of one of its tasks or the first
-    addition at it (the earliest counts).
+    addition at it (the earliest counts) — not by the entry of an addition's
+    task some days after it.
     """
     to_day = (lambda ts: (ts - start_ts) / DAY) if start_ts is not None else None
     mv, fc = ({k: to_day(v) for k, v in (d or {}).items()} if to_day else {} for d in (moves, forecast))
@@ -315,16 +422,19 @@ def build(plan: dict, amounts: dict, start_ts: float | None, moves: dict | None 
     for t in plan_tasks:
         base = 0.0 if t["anchor"] == ANCHOR_START else stage_day.get(t["anchor"])
         pday[t["id"]] = None if base is None else base + t["offset"]
-    links = link_events(plan_tasks, pday, events) if to_day else {}
+    names = {a["id"]: a["name"] for a in plan.get("additions") or [] if a.get("id")}
+    links = link_events(plan_tasks, pday, events, names) if to_day else {}
+    later = {t["id"] for t in plan_tasks if add_of(t) and t["offset"]}      # added days after their stage
     logged = {}
     if to_day:
         for e in events or []:
-            st = (e.get("data") or {}).get("stage") if e.get("kind") == "addition" else None
+            d = e.get("data") or {}
+            st = d.get("stage") if e.get("kind") == "addition" and d.get("task") not in later else None
             if st in stage_day:
                 logged[st] = min(logged.get(st, e["ts"]), e["ts"])
         for t in plan_tasks:
             e = links.get(t["id"])
-            if e and t["anchor"] in stage_day:
+            if e and t["anchor"] in stage_day and t["id"] not in later:
                 logged[t["anchor"]] = min(logged.get(t["anchor"], e["ts"]), e["ts"])
     anc = anchors(plan, {k: to_day(v) for k, v in logged.items()}, mv, fc)
     at = {a["name"]: a for a in anc}
@@ -333,7 +443,7 @@ def build(plan: dict, amounts: dict, start_ts: float | None, moves: dict | None 
     for a in anc:
         a["ts"] = ts(a["day"])
         a["logs"] = "press" if a["name"] == press else next(
-            (t["action"] for t in plan_tasks if t["anchor"] == a["name"] and t["action"]), "")
+            (t["action"] for t in plan_tasks if t["anchor"] == a["name"] and t["action"] and not add_of(t)), "")
     tasks = []
     for t in plan_tasks:
         a = at.get(t["anchor"])

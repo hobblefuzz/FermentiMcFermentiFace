@@ -33,7 +33,7 @@ class Examples(unittest.TestCase):
     def test_empty(self):
         p = P.example("empty")
         self.assertEqual((p["stages"], p["additions"], p["tasks"], p["tome_stage"]), ([], [], [], None))
-        self.assertEqual(P.compute(p)["yeast"]["dry_g"], 0.0)
+        self.assertEqual(P.compute(p)["additions"], [])
 
     def test_sokujo_is_the_default_plan(self):
         self.assertEqual(P.example("sokujo"), P.normalize(None))
@@ -43,8 +43,9 @@ class Examples(unittest.TestCase):
         p = P.example("makgeolli")
         a = P.compute(p)
         self.assertEqual(a["problems"], [])
-        self.assertEqual((a["rice_g"], a["koji_g"], a["water_ml"], a["grain_g"], a["yeast"]["dry_g"]),
-                         (1000.0, 0.0, 1500.0, 100.0, 0.0))
+        self.assertEqual((a["rice_g"], a["koji_g"], a["water_ml"], a["grain_g"], [x["name"] for x in a["additions"]]),
+                         (1000.0, 0.0, 1500.0, 100.0, ["Nuruk"]))                # no dry yeast
+        self.assertEqual(S.added_at(p), {"nuruk": {"stage": "Start", "offset": 0.0, "task": "t3"}})
         self.assertEqual((p["tome_stage"], P.press_day(p), a["warnings"]), ("Start", 10.0, []))
         pr = p["process"]
         self.assertEqual((P.end_name(p), pr["end_criterion"], pr["end_follows_forecast"], pr["fast_above"]),

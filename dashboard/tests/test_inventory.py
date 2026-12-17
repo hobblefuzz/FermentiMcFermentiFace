@@ -128,16 +128,25 @@ class Logic(unittest.TestCase):
         self.assertEqual(I.water_rows([{"ml": 5}, {"inv_lot": "2", "ml": "7"}, {"lot_ref": " x ", "ml": 0}]),
                          [{"inv_lot": 2, "ml": 7.0}])
 
+    def test_yeast_pitch_rate(self):
+        """Before schema 12 a yeast had a pitch factor (× the Kyokai standard): now its pitch rate."""
+        self.assertEqual(I.upgrade_item_data({"kind": "yeast", "pitch": 4}), {"kind": "yeast", "pitch_rate": 1.2e10})
+        self.assertEqual(I.upgrade_item_data({"pitch": 2, "pitch_rate": 5e9}), {"pitch_rate": 5e9})
+        cats = {c["key"]: c for c in I.categories(I.clean_config({}))}
+        it = I.clean_item({"category": "micro", "name": "K7", "data": {"kind": "yeast", "form": "liquid",
+                                                                       "cells_ml": "1.81e9", "pitch": "4"}}, cats)
+        self.assertEqual(it["data"], {"kind": "yeast", "form": "liquid", "cells_ml": 1.81e9, "pitch_rate": 1.2e10})
+
     def test_plan_needs(self):
         plan = P.normalize({"rice": {"kin_g_per_kg": 1.0}, "links": {"koji_rice": "u-rice", "bogus": "x"},
                             "additions": [{"name": "Lactic acid 88 %", "dose": 1, "basis": "fixed", "unit": "g",
                                            "item": "u-acid"}, {"name": "Salt", "dose": 2, "basis": "fixed", "unit": "g"}]})
-        self.assertEqual(plan["links"], {"koji_rice": "u-rice", "kakemai": None, "koji_kin": None, "yeast": None})
+        self.assertEqual(plan["links"], {"koji_rice": "u-rice", "kakemai": None, "koji_kin": None})
         am = P.compute(plan)
         self.assertAlmostEqual(am["koji_kin_g"], am["koji_g"] / 1000)
         rows = I.needs(plan, am)
         self.assertEqual([r["what"] for r in rows],
-                         ["Koji rice (dry)", "Kakemai (dry)", "Koji-kin", "Dry yeast", "Lactic acid 88 %", "Salt"])
+                         ["Koji rice (dry)", "Kakemai (dry)", "Koji-kin", "Lactic acid 88 %", "Salt"])
         st = lambda s: {"stock": s}
         items = [{"id": 1, "uid": "u-rice", "name": "Yamada", "unit": "kg", "category": "rice", "state": st(1.0)},
                  {"id": 2, "uid": "u-acid", "name": "Lactic acid 80 %", "unit": "ml", "category": "chem",

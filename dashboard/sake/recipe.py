@@ -100,10 +100,11 @@ def amounts(plan: Plan) -> PlanAmounts:
 @dataclass
 class AdditionSpec:
     name: str
-    dose: float              # amount per unit of `basis`
-    basis: str = "water_total"   # water_total | water_stage | rice_total | fixed
+    dose: float              # the target: amount per unit of `basis` (cells for cells_rice)
+    basis: str = "water_total"   # water_total | water_stage | rice_total | rice_stage | cells_rice | fixed
     unit: str = "g"
-    stage: str = "Moto"      # stage it is added at (and the stage for water_stage)
+    stage: str = "Moto"      # the stage of water_stage / rice_stage
+    cells_per_unit: float = 0.0  # cells_rice: cells per g (dry yeast) or per ml (liquid yeast)
 
 
 DEFAULT_ADDITIONS = [
@@ -118,11 +119,15 @@ def addition_amount(spec: AdditionSpec, pa: PlanAmounts) -> float:
         return spec.dose * pa.water_l
     if spec.basis == "rice_total":
         return spec.dose * pa.rice_kg
-    if spec.basis == "water_stage":
+    if spec.basis in ("water_stage", "rice_stage"):
         for st in pa.stages:
             if st.name == spec.stage:
-                return spec.dose * st.water_l
+                return spec.dose * (st.water_l if spec.basis == "water_stage" else st.rice_kg)
         raise ValueError(f"no stage named {spec.stage!r}")
+    if spec.basis == "cells_rice":
+        if not spec.cells_per_unit or spec.cells_per_unit <= 0:
+            raise ValueError(f"cells per {spec.unit} missing")
+        return yeast_grams(spec.dose * pa.rice_kg, spec.cells_per_unit)
     if spec.basis == "fixed":
         return spec.dose
     raise ValueError(f"unknown basis {spec.basis!r}")
@@ -136,6 +141,11 @@ def lactic_product_g(lactic_88_g: float, free_acid_pct: float = 60.0) -> float:
 # --------------------------------------------------------------------------
 # Yeast
 # --------------------------------------------------------------------------
+
+# Kyokai's standard pitch: 300 g dry yeast of 1e10 cells/g per t of rice
+# (BrewSake.org yeast pitch calculator), in cells per kg of the total rice.
+PITCH_STANDARD = 3e9
+
 
 def yeast_cells(rice_kg: float, factor: float = 4.0, cells_per_g_dry: float = 1e10) -> float:
     """Cells to pitch: 0.3 g dry yeast per kg rice × pitch factor, as cells."""

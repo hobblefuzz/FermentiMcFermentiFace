@@ -53,13 +53,15 @@
   const back = `<a class="back" href="#inventory">← Inventory</a>`;
 
   // ───────── category fields
+  // large numbers (cells, cfu) as 1.2e10
+  const big = val => val != null && val !== "" && Math.abs(+val) >= 1e6 ? (+val).toExponential().replace("e+", "e") : val;
   function fieldInput(f, val) {
     const a = `data-fd="${f.key}"`;
     const opts = (list, cur) => `<option value="">–</option>` + list.map(([k, l]) =>
       `<option value="${esc(String(k))}"${String(k) === String(cur ?? "") ? " selected" : ""}>${esc(l)}</option>`).join("");
     if (f.type === "select") return `<select ${a}>${opts(f.options, val)}</select>`;
     if (f.type === "water_salt") return `<select ${a}>${opts(D.water_salts.map(s => [s.key, `${s.name} (${s.formula})`]), val)}</select>`;
-    if (f.type === "number" || f.type === "year") return `<input type="number" step="${f.type === "year" ? 1 : "any"}" ${a} value="${v(val)}">`;
+    if (f.type === "number" || f.type === "year") return `<input type="number" step="${f.type === "year" ? 1 : "any"}" ${a} value="${v(f.type === "number" ? big(val) : val)}">`;
     if (f.type === "date") return `<input type="date" ${a} value="${v(val)}">`;
     return `<input class="txt" ${a} value="${esc(v(val))}">`;
   }
@@ -72,7 +74,7 @@
     if (f.type === "select") { const o = (f.options || []).find(x => x[0] === val); return o ? o[1] : val; }
     if (f.type === "water_salt") { const s = D.water_salts.find(x => x.key === val); return s ? s.name : val; }
     if (f.type === "date") return dstr(val);
-    return `${val}${f.unit ? " " + f.unit : ""}`;
+    return `${f.type === "number" ? big(val) : val}${f.unit ? " " + f.unit : ""}`;
   }
   const details = (c, level, data) => c ? c.fields.filter(f => f.level === level)
     .map(f => [f, fieldText(f, (data || {})[f.key])]).filter(([, t]) => t != null) : [];
@@ -609,7 +611,7 @@
     const render = () => {
       vi.innerHTML = `<section class="card">
           <div class="card-head"><div class="htitle">${back}<h2>Fields &amp; categories</h2>
-            <span class="help" data-tip="The built-in fields are used by the dashboard (polish ratio, cfu/g, pitch factor, pure substance, size, water source). Add your own fields to any category, per item or per lot, and own categories for other goods. Removing a field hides it; values already entered stay in the records.">?</span></div>
+            <span class="help" data-tip="The built-in fields are used by the dashboard (polish ratio, cfu/g, cells per mL, pitch rate, pure substance, size, water source). Add your own fields to any category, per item or per lot, and own categories for other goods. Removing a field hides it; values already entered stay in the records.">?</span></div>
             <span class="dirtyhint" hidden>unsaved changes</span></div>
           <div class="mgroups"><div class="mgroup"><h3>Warnings</h3>
             <label>Best-before soon: days before<input type="number" min="0" max="365" step="1" id="sWarn" value="${S.warn_days}"></label></div>

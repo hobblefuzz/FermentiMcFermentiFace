@@ -115,7 +115,7 @@ DEVICES = None   # () -> [device ids]: known trackers, set by init()
 RUNS = None      # () -> [{t0, t1, ongoing, steps}]: fermenter runs, set by init()
 SERIES = None    # (t0, t1) -> ([(ts, core, chamber, rh, heater)], steps): fermenter log
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 # Baseline = the layout of schema 3. init() creates it for a new database and
 # then applies the numbered migrations (MIGRATIONS) up to SCHEMA_VERSION, so a
@@ -447,7 +447,34 @@ def _m11(c):
                 c.execute("UPDATE batches SET settings=? WHERE id=?", (json.dumps(s), rid))
 
 
-MIGRATIONS = {4: _m4, 5: _m5, 6: _m6, 7: _m7, 8: _m8, 9: _m9, 10: _m10, 11: _m11}   # version -> step from version - 1
+def _m12(c):
+    """Schema 12: additions get ids and a task of the schedule that adds them
+    at the stage they were added at; the dry yeast block becomes the addition
+    "Dry yeast" (cells per kg rice), added by the task that listed it (sake/plan.py
+    upgrade_additions). Frozen amounts of started batches follow (ids, the
+    yeast among the additions). A yeast item's pitch factor becomes its pitch
+    rate (sake/inventory.py upgrade_item_data). Logged entries stay."""
+    for table in ("templates", "batches"):
+        cols = "id, plan, frozen" if table == "batches" else "id, plan, NULL"
+        for rid, plan, frozen in c.execute(f"SELECT {cols} FROM {table}").fetchall():
+            p = json.loads(plan or "{}")
+            if not isinstance(p, dict):
+                continue
+            info = P.upgrade_additions(p)
+            if not info:
+                continue
+            c.execute(f"UPDATE {table} SET plan=? WHERE id=?", (json.dumps(p), rid))
+            f = json.loads(frozen) if frozen else None
+            if isinstance(f, dict):
+                c.execute("UPDATE batches SET frozen=? WHERE id=?", (json.dumps(P.upgrade_frozen(f, info)), rid))
+    for rid, data in c.execute("SELECT id, data FROM inv_items WHERE category='micro'").fetchall():
+        d = json.loads(data or "{}")
+        new = INV.upgrade_item_data(d)
+        if new is not d:
+            c.execute("UPDATE inv_items SET data=? WHERE id=?", (json.dumps(new), rid))
+
+
+MIGRATIONS = {4: _m4, 5: _m5, 6: _m6, 7: _m7, 8: _m8, 9: _m9, 10: _m10, 11: _m11, 12: _m12}   # version -> step from version - 1
 
 
 def _jrow(alias: str, cols: list[str]) -> str:
@@ -1811,12 +1838,14 @@ def _x_batch_in(c, b: dict, i: int, plan_in, tmap: dict, notes: list) -> dict:
         finished = None
     elif status == "finished" and finished is None:
         raise ValueError(f"{what}: finished, but without an end time")
-    ren = P.upgrade(json.loads(json.dumps(b["plan"]))) if isinstance(b.get("plan"), dict) else {}
+    raw = json.loads(json.dumps(b["plan"])) if isinstance(b.get("plan"), dict) else {}
+    ren = P.upgrade(raw)                           # before schema 11: moved anchors are stages now
+    info = P.upgrade_additions(raw)                # before schema 12: frozen additions get ids, the yeast
     plan = plan_in(b.get("plan"))
     frozen = None
     if status != "planned":                        # the amounts as frozen at the start
         f = b.get("frozen")
-        frozen = f if isinstance(f, dict) and {"stages", "sums"} <= set(f) else P.compute(plan)
+        frozen = P.upgrade_frozen(f, info) if isinstance(f, dict) and {"stages", "sums"} <= set(f) else P.compute(plan)
     settings = B.clean_settings({**(b["settings"] if isinstance(b.get("settings"), dict) else {}), "tracker": ""})
     settings["moves"] = {ren.get(k, k): v for k, v in settings["moves"].items()}     # before schema 11
     tref = b.get("template") if isinstance(b.get("template"), dict) else {}

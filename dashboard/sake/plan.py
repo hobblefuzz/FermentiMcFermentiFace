@@ -15,7 +15,10 @@ from . import recipe as R
 from . import schedule as S
 from . import water as W
 
-ADDITION_BASES = ("water_total", "water_stage", "rice_total", "fixed")
+# what an addition's target refers to: per L of all water / of a stage's
+# water, per kg of all rice / of a stage's rice, cells per kg of all rice
+# (yeast: the pitch rate, with the yeast's cells per g or ml), a fixed amount
+ADDITION_BASES = ("water_total", "water_stage", "rice_total", "rice_stage", "cells_rice", "fixed")
 
 # Warning limits of the measurements, factory defaults (0 = off, except the
 # Baumé threshold). ΔBé: Hiroshima prefecture guide values (spreadsheet).
@@ -54,12 +57,15 @@ DEFAULT_PLAN = {
         {"name": "Bottling", "day": 89, "rice_pct": 0, "koji_pct": 0, "water_pct": 0},
     ],
     "tome_stage": "Tomezoe",          # moromi day 1 = the day of this stage
+    # added by tasks of the schedule (sake/schedule.py DEFAULT_TASKS: "add:<id>")
     "additions": [
-        {"name": "Lactic acid 88 %", "dose": 0.484, "basis": "water_total", "unit": "g", "stage": "Moto"},
-        {"name": "Epsom salt MgSO4·7H2O", "dose": 0.075, "basis": "water_total", "unit": "g", "stage": "Moto"},
-        {"name": "Yeast nutrient", "dose": 0.55, "basis": "water_total", "unit": "g", "stage": "Moto"},
+        {"id": "lactic", "name": "Lactic acid 88 %", "dose": 0.484, "basis": "water_total", "unit": "g"},
+        {"id": "epsom", "name": "Epsom salt MgSO4·7H2O", "dose": 0.075, "basis": "water_total", "unit": "g"},
+        {"id": "nutrient", "name": "Yeast nutrient", "dose": 0.55, "basis": "water_total", "unit": "g"},
+        # the spreadsheet: pitch factor 4 × the Kyokai standard (sake/recipe.py PITCH_STANDARD)
+        {"id": "yeast", "name": "Dry yeast", "dose": 4 * R.PITCH_STANDARD, "basis": "cells_rice", "unit": "g",
+         "cells_per_unit": 1e10},
     ],
-    "yeast": {"factor": 4.0, "cells_per_g": 1e10, "stage": "Moto"},
     "targets": {"smv": 5.0, "abv": 17.0},
     # Expected genshu in % of water + koji × 1.2 + kakemai × 1.4 (sake/pressing.py)
     # and the ABV it is diluted to for bottling (spreadsheet "Kostenkalkulation").
@@ -76,7 +82,7 @@ DEFAULT_PLAN = {
              "kin_g_per_kg": 0.0},                # koji-kin per kg koji rice (0: not planned)
     # inventory items the plan takes (uids in inventory_api.py; another
     # dashboard has other items: then only names count)
-    "links": {"koji_rice": None, "kakemai": None, "koji_kin": None, "yeast": None},
+    "links": {"koji_rice": None, "kakemai": None, "koji_kin": None},
     # reference course the batch is compared with (id in brewing.db, sake/reference.py)
     "reference": None,
     # brewing-water blend from the water calculator (sake/water.py); its salts are additions
@@ -92,6 +98,7 @@ MAKGEOLLI_TASKS = [
     {"anchor": "Start", "offset": 0, "temp": "22–25 °C", "amounts": "stage", "action": "addition",
      "name": "Mix the cooled rice with the nuruk and the water well; cover with a cloth.",
      "note": "The nuruk brings the enzymes and the yeast."},
+    {"anchor": "Start", "offset": 0, "temp": "", "amounts": "add:nuruk", "action": "addition", "name": "Nuruk"},
     {"anchor": "Start", "offset": 1, "temp": "22–25 °C", "name": "Days 1–3: stir twice a day."},
     {"anchor": "Start", "offset": 3, "temp": "20–24 °C", "name": "Stop stirring; let it ferment, covered."},
     {"anchor": "Filtering", "offset": -1, "temp": "",
@@ -104,7 +111,7 @@ MAKGEOLLI_TASKS = [
 ]
 EXAMPLES = {
     "empty": {"name": "", "label": "Empty",
-              "plan": {"stages": [], "additions": [], "tasks": [], "yeast": {"factor": 0.0}}},
+              "plan": {"stages": [], "additions": [], "tasks": []}},
     "sokujo": {"name": "Sake – Sokujo", "label": "Example: Sake – Sokujo",
                "plan": {}},                               # DEFAULT_PLAN with DEFAULT_TASKS
     "makgeolli": {"name": "Makgeolli – single stage", "label": "Example: Makgeolli – single stage", "plan": {
@@ -114,9 +121,7 @@ EXAMPLES = {
                    {"name": "Filtering", "day": 10, "rice_pct": 0, "koji_pct": 0, "water_pct": 0},
                    {"name": "Bottling", "day": 10, "rice_pct": 0, "koji_pct": 0, "water_pct": 0}],
         "tome_stage": "Start",
-        "additions": [{"name": "Nuruk", "dose": 100, "basis": "rice_total", "unit": "g", "stage": "Start",
-                       "grain": True}],
-        "yeast": {"factor": 0.0, "stage": "Start"},
+        "additions": [{"id": "nuruk", "name": "Nuruk", "dose": 100, "basis": "rice_total", "unit": "g", "grain": True}],
         "targets": {"smv": 0.0, "abv": 14.0},
         "yield": {"pct": 60.0, "bottling_abv": 6.0},
         "process": {"forecast_from_mday": 1.0, "end_criterion": "done",
@@ -162,6 +167,7 @@ def normalize(plan: dict | None) -> dict:
     """A complete, type-clean copy of a plan; missing parts come from DEFAULT_PLAN."""
     p = copy.deepcopy(plan or {})
     upgrade(p)                                    # stored before schema 11: pressing and steps as stages
+    upgrade_additions(p)                          # before schema 12: yeast block, additions at a stage
     d = DEFAULT_PLAN
     out = {}
 
@@ -193,30 +199,47 @@ def normalize(plan: dict | None) -> dict:
     out["tome_stage"] = tome if tome in names else (names[-1] if names else None)
 
     adds = []
-    for a in p.get("additions") if p.get("additions") is not None else d["additions"]:
+    src = [a for a in (p.get("additions") if p.get("additions") is not None else d["additions"]) if isinstance(a, dict)]
+    given, aids = {_aid(a.get("id")) for a in src} - {None}, set()
+    for a in src:
+        aid = _aid(a.get("id"))
+        if aid is None or aid in aids:            # ids: the schedule's tasks name them
+            n = 1
+            while f"a{n}" in given or f"a{n}" in aids:
+                n += 1
+            aid = f"a{n}"
+        aids.add(aid)
         basis = a.get("basis") if a.get("basis") in ADDITION_BASES else "water_total"
-        stage = a.get("stage") if a.get("stage") in names else (names[0] if names else None)
-        adds.append({"name": str(a.get("name") or "").strip() or "Addition",
+        stage = None                              # only the stage whose water / rice it is dosed on
+        if basis in S.STAGE_BASES:
+            stage = a.get("stage") if a.get("stage") in names else (names[0] if names else None)
+        cells = _f(a.get("cells_per_unit"), 0.0)
+        adds.append({"id": aid, "name": str(a.get("name") or "").strip() or "Addition",
                      "dose": _f(a.get("dose"), 0.0), "basis": basis,
                      "unit": str(a.get("unit") or "g"), "stage": stage,
+                     "cells_per_unit": cells if math.isfinite(cells) and cells > 0 else 0.0,
                      "grain": flag(a.get("grain")),        # counts as grain (dry mass), e.g. nuruk
                      "item": link(a.get("item"))})          # the inventory item it is taken from
     out["additions"] = adds
 
     out["process"] = _process(p, stages, out["tome_stage"])
-    for group in ("yeast", "targets", "analysis", "rice", "yield"):
+    for group in ("targets", "analysis", "rice", "yield"):
         g = {**d[group], **(p.get(group) or {})}
-        out[group] = {k: (g[k] if k == "stage" else _f(g[k], d[group][k])) for k in d[group]}
-    if out["yeast"]["stage"] not in names:
-        out["yeast"]["stage"] = names[0] if names else None
+        out[group] = {k: _f(g[k], d[group][k]) for k in d[group]}
     links = p.get("links") if isinstance(p.get("links"), dict) else {}
     out["links"] = {k: link(links.get(k)) for k in d["links"]}
     out["notes"] = str(p.get("notes") or "")
     out["reference"] = ref_id(p.get("reference"))
     out["water"] = W.clean_plan_water(p.get("water"))
-    # brewing schedule: tasks hung on start or a stage (sake/schedule.py)
-    out["tasks"] = S.normalize_tasks(p.get("tasks"), names)
+    # brewing schedule: tasks hung on start or a stage, adding the additions (sake/schedule.py)
+    out["tasks"] = S.normalize_tasks(p.get("tasks"), names, [a["id"] for a in adds])
     return out
+
+
+def _aid(v) -> str | None:
+    """An addition id (short text), else None."""
+    v = str(v).strip()[:20] if isinstance(v, (str, int)) and not isinstance(v, bool) else ""
+    return v or None
 
 
 def _process(p: dict, stages: list[dict], tome: str | None) -> dict:
@@ -429,6 +452,86 @@ def upgrade(p: dict) -> dict:
     return ren
 
 
+OLD_YEAST = {"factor": 4.0, "cells_per_g": 1e10, "stage": "Moto"}    # plan.yeast before schema 12
+
+
+def upgrade_additions(p: dict) -> dict:
+    """A plan stored before schema 12, in place: additions had no ids and were
+    added at a stage ("Added at"); the dry yeast was a block of its own
+    (plan.yeast: pitch factor × the Kyokai standard, cells per g, stage;
+    links.yeast) a task could list (amounts "yeast"). Now each addition has
+    an id and a task adding it at that stage (+0, after the stage's own
+    task); the yeast is the addition "Dry yeast" (cells per kg rice), added
+    by the task that listed it. Returns {"ids": the additions' ids in their
+    order, "yeast": the yeast addition or None} (for amounts frozen before,
+    upgrade_frozen); {} for a plan of the new kind."""
+    y = p.get("yeast")
+    tasks = p.get("tasks") if isinstance(p.get("tasks"), list) else None
+    if not isinstance(y, dict) and not any(isinstance(t, dict) and t.get("amounts") == S.OLD_YEAST for t in tasks or []):
+        return {}
+    p.pop("yeast", None)
+    y = {**OLD_YEAST, **(y if isinstance(y, dict) else {})}
+    links = p.get("links") if isinstance(p.get("links"), dict) else {}
+    item = links.pop("yeast", None)
+    if not isinstance(p.get("additions"), list):
+        p["additions"] = [a for a in copy.deepcopy(DEFAULT_PLAN["additions"]) if a["basis"] != "cells_rice"]
+    adds = p["additions"] = [a for a in p["additions"] if isinstance(a, dict)]
+    given, ids = {_aid(a.get("id")) for a in adds} - {None}, []
+    for a in adds:
+        if _aid(a.get("id")) is None:
+            n = 1
+            while f"a{n}" in given:
+                n += 1
+            a["id"] = f"a{n}"
+            given.add(a["id"])
+        ids.append(_aid(a["id"]))
+    factor, yadd = _f(y.get("factor"), 0.0), None
+    if factor > 0:
+        yid, k = "yeast", 2
+        while yid in given:
+            yid, k = f"yeast{k}", k + 1
+        cells = _f(y.get("cells_per_g"), 1e10)
+        yadd = {"id": yid, "name": "Dry yeast", "dose": factor * R.PITCH_STANDARD, "basis": "cells_rice", "unit": "g",
+                "stage": None, "cells_per_unit": cells if cells > 0 else 1e10, "grain": False, "item": link(item)}
+        adds.append(yadd)
+    if tasks is not None:
+        tasks = p["tasks"] = [t for t in tasks if isinstance(t, dict)]
+        stages = [s for s in (p["stages"] if isinstance(p.get("stages"), list) else DEFAULT_PLAN["stages"])
+                  if isinstance(s, dict)]
+        names = [s.get("name") for s in stages]
+        first = min(stages, key=lambda s: _f(s.get("day"), 0.0)).get("name") if stages else None
+        ytask = None
+        for t in tasks:
+            if t.get("amounts") == S.OLD_YEAST:
+                if yadd and ytask is None and t.get("anchor") in names:
+                    t["amounts"], t["action"], ytask = S.ADD + yadd["id"], "addition", t
+                else:
+                    t["amounts"] = ""
+        for a in adds:
+            if a is yadd and ytask:
+                continue
+            st = y["stage"] if a is yadd else a.get("stage")
+            st = st if st in names else first
+            if st:
+                S.add_row(tasks, stages, a["id"], str(a.get("name") or "Addition"), st)
+    return {"ids": ids, "yeast": yadd}
+
+
+def upgrade_frozen(f: dict, info: dict) -> dict:
+    """Amounts frozen before schema 12 (compute), in place: the additions get
+    the ids upgrade_additions gave them, the dry yeast (amounts.yeast) is
+    one of them. info: what upgrade_additions returned for its plan."""
+    if not info or not isinstance(f, dict):
+        return f
+    adds = f["additions"] = [a for a in f.get("additions") or [] if isinstance(a, dict)]
+    for a, i in zip(adds, info.get("ids") or []):
+        a.setdefault("id", i)
+    y = f.pop("yeast", None)
+    if info.get("yeast"):
+        adds.append({**info["yeast"], "amount": y.get("dry_g") if isinstance(y, dict) else None})
+    return f
+
+
 def rice_g(plan: dict) -> float:
     s = plan["size"]
     if s["mode"] == "rice":
@@ -450,7 +553,7 @@ def compute(plan: dict) -> dict:
 
     adds = []
     for a in p["additions"]:
-        spec = R.AdditionSpec(a["name"], a["dose"], a["basis"], a["unit"], a["stage"] or "")
+        spec = R.AdditionSpec(a["name"], a["dose"], a["basis"], a["unit"], a["stage"] or "", a["cells_per_unit"])
         try:
             amount = R.addition_amount(spec, pa)
         except ValueError as e:
@@ -460,7 +563,6 @@ def compute(plan: dict) -> dict:
             problems.append(f"{a['name']}: counts as grain only in g or kg")
         adds.append({**a, "amount": amount})
 
-    cells = R.yeast_cells(pa.rice_kg, p["yeast"]["factor"])
     stages = []
     for s, st in zip(p["stages"], pa.stages):
         stages.append({
@@ -482,15 +584,24 @@ def compute(plan: dict) -> dict:
         },
         "additions": adds,
         "grain_g": grain_total_g(p, adds),            # additions that count as grain (dry)
-        "yeast": {"cells": cells, "dry_g": R.yeast_grams(cells, p["yeast"]["cells_per_g"])},
         "koji_kin_g": pa.koji_kg * p["rice"]["kin_g_per_kg"],
         "target_baume": -p["targets"]["smv"] / 10,
         "press_day": press_day(p),
         "press_mday": press_mday(p),
         "end_name": end_name(p),
         "problems": problems,
-        # not in the way of a start, but worth a question first
-        "warnings": [] if press_stage(p) or not p["stages"] else
-                    ["no task logs the pressing (Schedule → Logs): no pressing day for the forecast, "
-                     "and the steps after it do not follow the pressing"],
+        "warnings": warnings(p),
     }
+
+
+def warnings(p: dict) -> list[str]:
+    """Not in the way of a start, but worth a question first."""
+    if not p["stages"]:
+        return []
+    out = [] if press_stage(p) else ["no task logs the pressing (Schedule → Logs): no pressing day for the forecast, "
+                                     "and the steps after it do not follow the pressing"]
+    un = S.unscheduled(p)
+    if un:
+        out.append(f"not in the schedule: {', '.join(un)} — counted as added at its stage or the first one "
+                   "(Schedule → Take over stages & additions)")
+    return out

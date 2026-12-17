@@ -82,7 +82,8 @@ S = SUMMARY = {
     "brewing.batch_schedule": "Tasks with dates on the stages of the plan (additions and steps such as pressing); "
                               "logged or moved stages shift what follows. A task's action (addition, press, dilution, "
                               "step:<step>) is done by its entry (done_by entry; an entry names it with data.task), "
-                              "else by a tick once the batch runs",
+                              "else by a tick once the batch runs. A task with amounts add:<id> adds that addition "
+                              "(also days after its stage)",
     "brewing.batch_tasks": "Change the tasks of a batch",
     "brewing.batch_export": "Export: xlsx (workbook), csv (measurements) or json (exchange file to import elsewhere)",
     "brewing.templates_export": "All templates (?ids=1,2: these) as an exchange file",

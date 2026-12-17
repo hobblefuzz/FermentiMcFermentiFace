@@ -14,7 +14,7 @@ from dataclasses import replace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from sake import analysis as A, forecast as F, lp, plan as P, recipe as R, rice, water as W  # noqa: E402
+from sake import analysis as A, forecast as F, lp, plan as P, recipe as R, rice, schedule as S, water as W  # noqa: E402
 from sake.numeric import linfit, xround  # noqa: E402
 
 DAY = 86400
@@ -285,6 +285,15 @@ class Recipe(unittest.TestCase):
         self.assertAlmostEqual(R.addition_amount(alt, self.pa), 2.481818181818, places=9)
 
     def test_yeast(self):
+        # an addition per kg of a stage's rice; yeast as cells per kg of all rice (BrewSake.org calculator:
+        # 12.5 t rice at the Kyokai standard 3e9 cells/kg, liquid yeast of 1.81e9 cells/ml: 20718 ml)
+        p = P.normalize({"size": {"mode": "rice", "rice_g": 12.5e6}, "additions": [
+            {"name": "Acid", "dose": 2, "basis": "rice_stage", "stage": "Hatsuzoe"},
+            {"name": "Liquid yeast", "dose": R.PITCH_STANDARD, "basis": "cells_rice", "unit": "ml",
+             "cells_per_unit": 1.81e9}]})
+        a = P.compute(p)["additions"]
+        self.assertAlmostEqual(a[0]["amount"], 2 * 0.15 * 12500)
+        self.assertAlmostEqual(a[1]["amount"], 20718.23204, places=4)
         cells = R.yeast_cells(3.5, factor=4)
         self.assertEqual(cells, 42e9)
         self.assertAlmostEqual(R.yeast_grams(cells, 1e10), 4.2)
@@ -494,15 +503,22 @@ class Water(unittest.TestCase):
 
     def test_apply_to_plan(self):
         plan = P.normalize(None)                                               # has Epsom salt at the Moto
-        plan["additions"].append({"name": "Gypsum CaSO4·2H2O", "dose": 0.1, "basis": "water_total",
-                                  "unit": "g", "stage": "Tomezoe"})
-        out = W.apply_to_plan(plan, [self.spring, self.dist], [3.15, 1.4], {"epsom": 0.23, "k2so4": 0.04},
-                              "okuda2022", "Okuda")
+        plan["additions"].append({"id": "gyp", "name": "Gypsum CaSO4·2H2O", "dose": 0.1, "basis": "water_total",
+                                  "unit": "g"})
+        S.add_row(plan["tasks"], plan["stages"], "gyp", "Gypsum CaSO4·2H2O", "Tomezoe")
+        epsom = next(t for t in plan["tasks"] if t["amounts"] == "add:epsom")
+        out = W.apply_to_plan(P.normalize(plan), [self.spring, self.dist], [3.15, 1.4],
+                              {"epsom": 0.23, "k2so4": 0.04}, "okuda2022", "Okuda")
         adds = {a["name"]: a for a in out["additions"]}
         self.assertNotIn("Gypsum CaSO4·2H2O", adds)                            # not in the blend: removed
+        self.assertFalse(any(t["name"].startswith("Gypsum") for t in out["tasks"]))     # its task too
         self.assertAlmostEqual(adds["Epsom salt MgSO4·7H2O"]["dose"], round(0.23 / 4.55, 6))
-        self.assertEqual(adds["Epsom salt MgSO4·7H2O"]["stage"], "Moto")       # keeps its stage
-        self.assertEqual(adds["Potassium sulfate K2SO4"]["stage"], "Moto")     # new: first stage
+        self.assertIn(epsom, out["tasks"])                                     # keeps its task
+        k2 = adds["Potassium sulfate K2SO4"]
+        at = S.added_at(P.normalize(out))
+        self.assertEqual((k2["id"], at[k2["id"]]["stage"], at[k2["id"]]["offset"]), ("a1", "Moto", 0.0))   # new: first stage
+        ids = [t["amounts"] for t in out["tasks"][:6]]
+        self.assertEqual(ids, ["stage", "add:lactic", "add:epsom", "add:nutrient", "add:a1", ""])   # after the Moto's rows
         self.assertIn("Lactic acid 88 %", adds)                                # other additions stay
         w = out["water"]
         self.assertEqual([round(s["share"], 4) for s in w["sources"]], [0.6923, 0.3077])

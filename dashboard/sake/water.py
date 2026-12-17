@@ -45,6 +45,7 @@ import math
 from dataclasses import dataclass
 
 from . import lp
+from . import schedule as S
 
 # key, label, unit — values a profile can limit; all blend linearly
 PARAMS = [
@@ -508,15 +509,18 @@ def clean_plan_water(d) -> dict | None:
 def apply_to_plan(plan: dict, sources: list[dict], litres: list[float], grams: dict,
                   profile_ref, profile_name: str, items: dict | None = None) -> dict:
     """The plan with this blend: plan["water"] set, the salts as additions
-    (g per L of total water). Salt additions not in the blend are removed;
-    a salt keeps the stage it had, a new one goes into the first stage.
+    (g per L of total water). Salt additions not in the blend are removed
+    (their task in the schedule too, when it is named like them); a salt
+    keeps the task that adds it, a new one gets a task at the first stage.
     items: salt key -> uid of its inventory item, linked to the addition."""
     items = items or {}
     p = copy.deepcopy(plan)
     vol = sum(litres)
     doses = {k: g / vol for k, g in grams.items() if g > 0 and vol and k in SALTS}
-    first = p["stages"][0]["name"] if p.get("stages") else None
-    adds, done = [], set()
+    stages = p.get("stages") or []
+    first = min(stages, key=lambda s: s["day"])["name"] if stages else None
+    tasks = p["tasks"] = list(p.get("tasks") or [])
+    adds, done, gone = [], set(), set()
     for a in p.get("additions", []):
         key = SALT_NAMES.get(a.get("name"))
         if key is None:
@@ -525,10 +529,20 @@ def apply_to_plan(plan: dict, sources: list[dict], litres: list[float], grams: d
             adds.append({**a, "dose": round(doses[key], 6), "basis": "water_total", "unit": "g",
                          **({"item": items[key]} if items.get(key) else {})})
             done.add(key)
+        else:
+            gone.add((a.get("id"), a.get("name")))
+    p["tasks"] = tasks = [t for t in tasks if (S.add_of(t), t.get("name")) not in gone]
+    ids = {a.get("id") for a in adds}
     for k, d in doses.items():
         if k not in done:
-            adds.append({"name": SALTS[k].addition, "dose": round(d, 6), "basis": "water_total",
-                         "unit": "g", "stage": first, **({"item": items[k]} if items.get(k) else {})})
+            n = 1
+            while f"a{n}" in ids:
+                n += 1
+            ids.add(f"a{n}")
+            adds.append({"id": f"a{n}", "name": SALTS[k].addition, "dose": round(d, 6), "basis": "water_total",
+                         "unit": "g", **({"item": items[k]} if items.get(k) else {})})
+            if first:
+                S.add_row(tasks, stages, f"a{n}", SALTS[k].addition, first)
     p["additions"] = adds
     p["water"] = clean_plan_water({
         "sources": [{"id": s.get("id"), "uid": s.get("uid"), "name": s["name"], "share": x / vol,

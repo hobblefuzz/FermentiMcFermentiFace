@@ -80,12 +80,19 @@ CATEGORIES = [
                                                ("other", "Other")]),
         _f("species", "Species", hint="e.g. Aspergillus oryzae, Saccharomyces cerevisiae"),
         _f("strain", "Variety / strain", hint="e.g. Kyokai No. 7"),
+        _f("form", "Form", "select", options=[("dry", "Dry"), ("liquid", "Liquid")],
+           hint="yeast: dry (cfu/g, weighed in g) or liquid (cells per mL, measured in ml)"),
         _f("cfu_g", "cfu/g", "number", hint="colony-forming units per gram, as specified"),
-        _f("pitch", "Pitch factor", "number"),
+        _f("cells_ml", "Cells per mL", "number", hint="liquid yeast: as the maker says or counted"),
+        _f("pitch_rate", "Pitch rate", "number", "cells per kg rice",
+           hint="yeast: cells per kg of the total rice, as the maker says; empty: the Kyokai standard 3e9 "
+                "(300 g dry yeast of 1e10 cells/g per t of rice); a plan that takes the item as an addition copies it"),
         _f("dose_g_kg", "Koji-kin dose", "number", "g per kg koji rice",
            hint="koji spores: grams per kg of rice made into koji, as the maker says; a plan that takes the item "
                 "from the inventory copies it"),
         _f("cfu_g_lot", "cfu/g (certificate)", "number", level="lot", hint="when the lot's certificate says otherwise"),
+        _f("cells_ml_lot", "Cells per mL (count)", "number", level="lot",
+           hint="liquid yeast: the lot's own value (certificate or cell count)"),
     ]},
     {"key": "chem", "label": "Chemicals & additives", "unit": "g", "perishable": True, "fields": [
         _f("kind", "Type", "select", options=[("acid", "Acid"), ("salt", "Salt"), ("enzyme", "Enzyme"),
@@ -274,11 +281,27 @@ def clean_item(d, cats: dict) -> dict:
     """Columns of an item from a request body; cats: key -> category."""
     d = d if isinstance(d, dict) else {}
     cat = cats.get(d.get("category")) or cats["rice"]
+    d = {**d, "data": upgrade_item_data(d.get("data"))}
     return {"category": cat["key"], "name": text(d.get("name"), 80),
             "unit": d.get("unit") if d.get("unit") in UNITS else cat["unit"],
             "min_stock": num(d.get("min_stock"), 0), "price": num(d.get("price"), 0),
             "manufacturer_id": ref(d.get("manufacturer_id")), "supplier_id": ref(d.get("supplier_id")),
             "data": clean_fields(d.get("data"), cat, "item"), "note": text(d.get("note"), 2000)}
+
+
+PITCH_STANDARD = 3e9     # cells per kg rice (sake/recipe.py)
+
+
+def upgrade_item_data(data):
+    """Item fields stored before schema 12: a yeast's pitch factor (× the Kyokai
+    standard) is its pitch rate in cells per kg rice."""
+    if not isinstance(data, dict) or "pitch" not in data:
+        return data
+    data = dict(data)
+    f = num(data.pop("pitch"))
+    if f and f > 0 and num(data.get("pitch_rate")) is None:
+        data["pitch_rate"] = f * PITCH_STANDARD
+    return data
 
 
 def clean_lot(d, cat: dict, now: float) -> dict:
@@ -588,9 +611,6 @@ def needs(plan: dict, amounts: dict) -> list[dict]:
            {"what": "Kakemai (dry)", "amount": amounts.get("kakemai_g") or 0, "unit": "g", "uid": L.get("kakemai")}]
     if amounts.get("koji_kin_g"):
         out.append({"what": "Koji-kin", "amount": amounts["koji_kin_g"], "unit": "g", "uid": L.get("koji_kin")})
-    if (amounts.get("yeast") or {}).get("dry_g"):
-        out.append({"what": "Dry yeast", "amount": amounts["yeast"]["dry_g"], "unit": "g", "uid": L.get("yeast"),
-                    "name": "Dry yeast"})
     for a in amounts.get("additions") or []:
         if a.get("amount"):
             out.append({"what": a["name"], "amount": a["amount"], "unit": a.get("unit") or "g", "uid": a.get("item"),

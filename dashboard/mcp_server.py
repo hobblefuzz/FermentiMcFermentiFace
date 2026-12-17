@@ -28,6 +28,8 @@ import zipfile
 
 from flask import Blueprint, Response, current_app, g, jsonify, request
 
+from sake.schedule import added_at
+
 bp = Blueprint("mcp", __name__)
 
 NAME, TITLE, VERSION = "fermentimcfermentiface", "FermentiMcFermentiFace", "1.0"
@@ -253,16 +255,24 @@ def t_batch_plan(a):
     b = find_batch(a.get("batch"))
     full = api("GET", f"/api/batches/{b['id']}")
     p, am = full["plan"], full["amounts"]
+    at = added_at(p)
+
+    def adds_at(stage):                 # where the schedule adds them (days after the stage)
+        out = []
+        for x in am.get("additions", []):
+            w = at.get(x.get("id") or next((a["id"] for a in p["additions"] if a["name"] == x["name"]), None)) or {}
+            if w.get("stage") == stage and x.get("amount"):
+                off = w.get("offset") or 0
+                out.append(f'{x["name"]} {r(x["amount"], 2)} {x.get("unit") or "g"}' + (f" (+{off:g} d)" if off else ""))
+        return out
     stages = [clean({"stage": st["name"], "day": st["day"], "kakemai_g": r(sa.get("kakemai_g"), 0),
                      "koji_g": r(sa.get("koji_g"), 0), "water_ml": r(sa.get("water_ml"), 0),
-                     "additions": [f'{x["name"]} {r(x["amount"], 2)} {x.get("unit") or "g"}'
-                                   for x in am.get("additions", []) if x.get("stage") == st["name"] and x.get("amount")]})
+                     "additions": adds_at(st["name"])})
               for st in p["stages"] for sa in [next((x for x in am["stages"] if x["name"] == st["name"]), {})]]
     out = {"batch": b["name"], "status": b["status"], "frozen": b["status"] != "planned",
            "total": {"rice_g": r(am.get("rice_g"), 0), "koji_g": r(am.get("koji_g"), 0),
                      "kakemai_g": r(am.get("kakemai_g"), 0), "water_ml": r(am.get("water_ml"), 0)},
-           "stages": stages, "yeast": clean({"stage": p["yeast"].get("stage"), "dry_g": r((am.get("yeast") or {}).get("dry_g"), 1)}),
-           "targets": p.get("targets"), "tome_stage": p.get("tome_stage")}
+           "stages": stages, "targets": p.get("targets"), "tome_stage": p.get("tome_stage")}
     w = p.get("water")
     if w:
         out["brewing_water"] = {"profile": w["profile"].get("name"), "price_per_l": r(w.get("price_l"), 3),
@@ -464,7 +474,8 @@ TOOLS = [
          "entry is logged (done_by entry), else it can be ticked once the batch runs (done_by tick).",
          {**BATCH, "include_done": {"type": "boolean"}}, fn=t_batch_schedule),
     tool("batch_plan", "Batch plan",
-         "The recipe of a batch: stages with day, kakemai, koji and water, additions, yeast, targets, brewing "
+         "The recipe of a batch: stages with day, kakemai, koji and water, the additions the schedule adds at each "
+         "(acid, salts, yeast; days after the stage), targets, brewing "
          "water blend; for a started batch also what was logged per stage vs. the plan.", BATCH, fn=t_batch_plan),
     tool("batch_costs", "Batch costs", "Cost lines, total and price per litre of a batch, from the inventory: "
          "price_from lot = booked from a lot; item / blend = estimated (not booked yet) at the inventory item's price or "

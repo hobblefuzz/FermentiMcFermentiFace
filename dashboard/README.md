@@ -126,7 +126,8 @@ Page 💧 Water (`sake/water.py`, solver `sake/lp.py`):
   - per value a note when it cannot be reached with the selected waters and salts
   - *Adjust by hand*: own amounts, evaluated live
 - *Apply* writes the blend into a template or planned batch: `plan.water` (sources, shares,
-  price per L, profile) and the salts as additions per L of total water;
+  price per L, profile) and the salts as additions per L of total water, a new salt with a
+  task in the schedule at the first stage;
   the costs estimate the brewing water at the blend's price until water lots are booked
 
 ## Costs
@@ -205,7 +206,7 @@ log measurements, notes, additions and finished tasks. The tools run in the dash
 | `batch_status` | moromi day, last measurement (Baumé, SMV, ABV), forecast, reference course, logged / open stages, warnings, next tasks |
 | `batch_measurements` | measurements with computed values, notes |
 | `batch_schedule` | tasks with dates |
-| `batch_plan` | stages with kakemai / koji / water, additions, yeast, targets, brewing water; logged vs. plan |
+| `batch_plan` | stages with kakemai / koji / water, the additions (acid, salts, yeast) the schedule adds at each, targets, brewing water; logged vs. plan |
 | `batch_costs` | cost lines, total, price per litre |
 | `fermenter_status` | koji fermenter: temperatures, humidity, heater, fans, profile, setpoints |
 | `tracker_status` | moromi trackers: latest reading, min / max / mean and course over the last hours |
@@ -278,7 +279,7 @@ Grafana or Prometheus installations yet** — only against stand-ins in
 | PUT | `/api/batches/<id>/reference` | the reference course the batch is compared with (also after the start) |
 | GET | `/api/batches/<id>/koji` | koji lots with their fermenter run (chart data, key figures) and the detected runs |
 | GET | `/api/brewing/links` | which batch a tracker or a fermenter run belongs to |
-| GET | `/api/batches/<id>/schedule` | tasks with dates on the stages (additions and steps such as pressing); stages logged or moved shift what follows; a task with an action (addition, pressing, dilution, step) is done by its entry |
+| GET | `/api/batches/<id>/schedule` | tasks with dates on the stages (additions and steps such as pressing); stages logged or moved shift what follows; a task with an action (addition, pressing, dilution, step) is done by its entry; a task adding one addition (amounts `add:<id>`) may sit days after its stage |
 | PUT | `/api/batches/<id>/tasks` | the batch's tasks (any status) |
 | GET | `/api/batches/<id>/yield` | expected / pressed yield, dilution to the bottling ABV, costs |
 | GET | `/api/batches/<id>/export.xlsx` · `export.csv` · `schedule.ics` | workbook · measurements · open tasks as calendar |
