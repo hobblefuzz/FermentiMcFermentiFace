@@ -89,8 +89,10 @@ S = SUMMARY = {
     "brewing.templates_export": "All templates (?ids=1,2: these) as an exchange file",
     "brewing.template_export": "A template as an exchange file",
     "brewing.import_file": "Import an exchange file: new templates / batches (?dry=1: only report)",
-    "prefs.prefs": {"GET": "Dashboard settings: {devices, mode: normal | pro, lots_required}",
-                    "PUT": "Change the dashboard settings (devices on / off, mode, lots required in pro mode)"},
+    "prefs.prefs": {"GET": "Dashboard settings: {devices, brewing, sensory, mode: normal | pro, lots_required, theme}",
+                    "PUT": "Change the dashboard settings (parts on / off, mode, lots required in pro mode, colours)"},
+    "home.home": "Home page: what needs attention, running batches, tasks of the next days, timers, devices, "
+                 "latest tastings, sake cellar (by the parts switched on)",
     "brewing.batch_trace_route": "Trace of a batch (pro mode): inputs with their lots, gaps, product lots and buyers, balance",
     "brewing.batch_trace_xlsx": "Trace report of a batch (Excel)",
     "brewing.lot_trace_route": "Trace of a lot: balance, batches that used it, product lots, buyers (a product lot: its batch's inputs)",
@@ -201,7 +203,7 @@ S = SUMMARY = {
     "timers.timer_item": {"PUT": "Change a timer: label, duration, reminder", "DELETE": "Cancel a timer (nothing recorded)"},
     "timers.stop": "Stop a timer; {record: true} writes its time into the rice lot",
 }
-TAGS = [("Fermenter", ""), ("Tracker", "track"), ("Batches", "batches"), ("Recipes", ""), ("Water", "water"), ("Inventory", "inventory"),
+TAGS = [("Home", "home"), ("Fermenter", ""), ("Tracker", "track"), ("Batches", "batches"), ("Recipes", ""), ("Water", "water"), ("Inventory", "inventory"),
         ("System", "prefs"),
         ("Backup", "backup"), ("Access", "auth"), ("Integrations", "integrations"), ("API", "")]
 
@@ -221,6 +223,8 @@ def _tag(path: str) -> str:
         return "Water"
     if first in ("inventory", "partners", "trace"):
         return "Inventory"
+    if first == "home":
+        return "Home"
     if first in ("prefs", "power"):
         return "System"
     if first == "backup":

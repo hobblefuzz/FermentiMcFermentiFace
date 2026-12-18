@@ -50,6 +50,7 @@ import timers
 import openapi
 import brewing
 import prefs
+import home
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "data")
@@ -78,6 +79,7 @@ app.register_blueprint(openapi.bp)
 app.register_blueprint(mcp_server.bp)
 prefs.init(DATA)               # dashboard-wide view settings (Devices on / off)
 app.register_blueprint(prefs.bp)
+app.register_blueprint(home.bp)   # Home page (start page): attention, batches, tasks, devices, tastings, cellar
 integrations.init(app, DATA)   # MQTT / Home Assistant, InfluxDB, Prometheus, Grafana
 notify.init(app, DATA)         # push notifications: ntfy, Home Assistant
 timers.init(app, DATA)         # soaking / steaming timers

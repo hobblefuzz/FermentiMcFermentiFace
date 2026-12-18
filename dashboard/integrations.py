@@ -203,6 +203,22 @@ def collect(app, now: float | None = None, batches: bool | None = None) -> dict:
     """All current values: fermenter, trackers, running batches (cached for
     BATCH_EVERY; batches=True refreshes, False takes the cache)."""
     now = now or time.time()
+    ferm, trackers = devices_now(app, now)
+    with _lock:
+        due = batches is True or _cache["batches"] is None or (batches is None and now - _cache["ts"] >= BATCH_EVERY)
+        fresh = False
+        if due:
+            items = _get(app, "/api/batches") or []
+            _cache["batches"] = running(app, now, items)
+            _cache["other"] = [b["id"] for b in items if b["status"] != "running"]
+            _cache["ts"], fresh = now, True
+        bl, other = _cache["batches"], _cache["other"]
+    return {"ts": now, "fermenter": ferm, "trackers": trackers, "batches": bl, "other_batches": other,
+            "batches_fresh": fresh}
+
+
+def devices_now(app, now: float) -> tuple[dict, dict]:
+    """The fermenter's and the trackers' values now."""
     st = _get(app, "/api/status")
     tel, seen = st.get("telemetry") or {}, st.get("seen")
     prof, sp = st.get("profile") or {}, st.get("setpoints") or {}
@@ -221,24 +237,19 @@ def collect(app, now: float | None = None, batches: bool | None = None) -> dict:
         trackers[dev] = {"online": bool(last and now - last < grace), "seen": last,
                          "temp": _r(e.get("temp")), "batt": _r(e.get("batt")), "rh": _r(e.get("rh"), 1), "ts": e.get("ts"),
                          "alarm_min": _num(cfg_.get("alarm_min")), "alarm_max": _num(cfg_.get("alarm_max"))}
-    with _lock:
-        due = batches is True or _cache["batches"] is None or (batches is None and now - _cache["ts"] >= BATCH_EVERY)
-        fresh = False
-        if due:
-            items = _get(app, "/api/batches") or []
-            bl = []
-            for b in items:
-                if b["status"] == "running" and b.get("started"):
-                    try:
-                        bl.append(_batch(app, b, now))
-                    except Exception as e:               # noqa: BLE001 - one batch must not stop the rest
-                        print(f"[integrations] batch {b['name']}: {e}", flush=True)
-            _cache["batches"] = bl
-            _cache["other"] = [b["id"] for b in items if b["status"] != "running"]
-            _cache["ts"], fresh = now, True
-        bl, other = _cache["batches"], _cache["other"]
-    return {"ts": now, "fermenter": ferm, "trackers": trackers, "batches": bl, "other_batches": other,
-            "batches_fresh": fresh}
+    return ferm, trackers
+
+
+def running(app, now: float, items: list | None = None) -> list[dict]:
+    """The running batches' values now (uncached: the Home page reads them so)."""
+    out = []
+    for b in items if items is not None else _get(app, "/api/batches") or []:
+        if b["status"] == "running" and b.get("started"):
+            try:
+                out.append(_batch(app, b, now))
+            except Exception as e:                       # noqa: BLE001 - one batch must not stop the rest
+                print(f"[integrations] batch {b['name']}: {e}", flush=True)
+    return out
 
 
 def _batch(app, b: dict, now: float) -> dict:
@@ -269,7 +280,7 @@ def _batch(app, b: dict, now: float) -> dict:
             "tracker": (b.get("settings") or {}).get("tracker") or "",
             "end_criterion": fe.get("criterion"),
             "pressed": (f.get("press") or {}).get("source") == "logged",
-            "open_tasks": [{k: t.get(k) for k in ("id", "name", "ts", "temp", "amounts_text")} for t in open_],
+            "open_tasks": [{k: t.get(k) for k in ("id", "name", "ts", "temp", "amounts_text", "action")} for t in open_],
             "rows": A["rows"]}
 
 

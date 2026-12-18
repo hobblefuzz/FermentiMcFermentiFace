@@ -675,6 +675,8 @@ table.ivtable td:nth-child(3) { white-space:normal; min-width:160px; }
 
 /* Devices switched off (System → Settings, prefs.py) */
 body.nodevices .navgroup[data-group="devices"] { display:none; }
+body.nobrewing .navgroup[data-group="brewing"], body.nosensory .navgroup[data-group="sensory"] { display:none; }
+body:not(.nobrewing) .navbtn.nobrewonly { display:none; }        /* sensory only: the Inventory (sake cellar) there */
 table.costs .psrc { display:block; font-size:11px; color:var(--dim); }
 table.costs .psrc a { color:inherit; }
 
@@ -795,10 +797,11 @@ table.sntable tbody tr { cursor:pointer; }
 .sntraits { margin-top:.4rem; }
 .ivfilter select, .corrsel select { background:var(--input); border:1px solid var(--line); color:var(--fg); border-radius:6px; padding:.3rem; }
 table.sntable .narrowonly { display:none; margin-top:.15rem; color:var(--dim); }
-table.cktable .narrowonly { display:none; font-size:.78rem; color:var(--dim); }
+table.cktable .narrowonly, table.hmtaste .narrowonly { display:none; font-size:.78rem; color:var(--dim); }
+table.hmtaste .narrowonly.bad { color:var(--bad-fg); }
 @media (max-width:600px) {
-  table.sntable th.wide, table.sntable td.wide, table.cktable th.wide, table.cktable td.wide { display:none; }
-  table.sntable .narrowonly, table.cktable .narrowonly { display:block; }
+  table.sntable th.wide, table.sntable td.wide, table.cktable th.wide, table.cktable td.wide, table.hmtaste td.wide { display:none; }
+  table.sntable .narrowonly, table.cktable .narrowonly, table.hmtaste .narrowonly { display:block; }
 }
 
 /* tastings over time (brewing.js devCharts): one small chart per scale */
@@ -982,3 +985,34 @@ svg.scatter circle.dpt { fill:var(--c); stroke:var(--well); stroke-width:1.5; }
 .ckdone { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; margin:.2rem 0 .7rem; padding:.5rem .7rem;
   border:1px solid var(--rh); border-radius:8px; background:var(--well); font-size:.9rem; }
 ul.ckdrunk { margin:.2rem 0 0; padding-left:1.1rem; font-size:.85rem; color:var(--dim); columns:2 16rem; }
+/* Home page (home.js) */
+.hmgrid { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap:0 1rem; align-items:start; }
+.hmcard .subhead:first-child { margin-top:0; }
+ul.hmlist { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:.35rem; }
+ul.hmlist li { display:flex; align-items:baseline; gap:.5rem; }
+ul.hmlist li > :not(.hmico) { min-width:0; }
+ul.hmlist li.bad a { color:var(--bad-fg); font-weight:600; }
+ul.hmlist li.warn a { color:var(--warn-fg); }
+.hmattn { border-color:var(--heat); }
+.hmattn ul.hmlist li a { text-decoration:none; }
+.hmattn ul.hmlist li a:hover { text-decoration:underline; }
+.hmico { flex:0 0 1.3em; text-align:center; }
+.hmtime { font-variant-numeric:tabular-nums; color:var(--dim); margin-left:auto; }
+.hmbatch + .hmbatch { border-top:1px solid var(--line); margin-top:.8rem; padding-top:.8rem; }
+.hmbhead { display:flex; align-items:baseline; gap:.6rem; flex-wrap:wrap; margin-bottom:.5rem; }
+.hmbhead a { font-size:1.05rem; color:var(--strong); }
+.hmnext { margin-top:.45rem; color:var(--dim); }
+.hmtask { display:grid; grid-template-columns:auto 3rem 1fr auto; gap:.2rem .6rem; align-items:baseline; padding:.3rem 0;
+  border-bottom:1px solid var(--hair); }
+.hmtask.done .hmtn { text-decoration:line-through; color:var(--dim); }
+.hmtt { color:var(--dim); font-variant-numeric:tabular-nums; }
+.hmchip { font-size:.78rem; padding:.1rem .45rem; border-radius:999px; background:var(--chip); color:var(--fg); text-decoration:none; white-space:nowrap; }
+a.hmdev { color:inherit; text-decoration:none; display:block; }
+a.hmdev .stat:hover { border-color:var(--accent); }
+a.hmdev + .stats, .hmcard .stats + .stats { margin-top:.6rem; }
+@media (max-width:600px) {
+  .hmtask { grid-template-columns:auto 1fr; }
+  .hmtt { grid-column:2; grid-row:1; }
+  .hmtn { grid-column:1 / -1; }
+  .hmchip { grid-column:1 / -1; justify-self:start; }
+}

@@ -4,6 +4,11 @@ backups).
   devices        the Devices part (fermenter, tracker) is shown; off for a
                  dashboard used for brewing only: the navigation hides it,
                  the browser no longer polls the devices, their data stays
+  brewing        the Brewing part is shown (batches, templates, lab, …); off
+                 for tasting only: the navigation keeps the Inventory (for
+                 the sake cellar) and the Home page shows no batches
+  sensory        the Sensory part is shown (sakes, tastings, cellar on Home)
+                 At least one of the three stays on.
   mode           "normal" | "pro": pro shows traceability (trace back and
                  forward, recall reports, CSV for an ERP)
   lots_required  pro mode: every input of a batch needs a lot (from the
@@ -13,7 +18,8 @@ backups).
                  kept in that browser)
 
 Endpoints:
-  GET/PUT /api/prefs   {devices, mode, lots_required, theme}; the page reloads to apply a change
+  GET/PUT /api/prefs   {devices, brewing, sensory, mode, lots_required, theme}; the page reloads
+                       to apply a change; 400 if devices, brewing and sensory would all be off
 """
 
 from __future__ import annotations
@@ -25,7 +31,8 @@ from flask import Blueprint, jsonify, request
 
 bp = Blueprint("prefs", __name__)
 FILE = "prefs.json"
-DEFAULTS = {"devices": True, "mode": "normal", "lots_required": False, "theme": "dark"}
+DEFAULTS = {"devices": True, "brewing": True, "sensory": True, "mode": "normal", "lots_required": False, "theme": "dark"}
+PARTS = ("devices", "brewing", "sensory")
 MODES = ("normal", "pro")
 THEMES = ("dark", "light", "auto")
 DATA = None
@@ -48,7 +55,7 @@ def load() -> dict:
 
 
 def _clean(d: dict) -> dict:
-    out = {k: bool(d[k]) for k in ("devices", "lots_required") if k in d}
+    out = {k: bool(d[k]) for k in PARTS + ("lots_required",) if k in d}
     if d.get("mode") in MODES:
         out["mode"] = d["mode"]
     if d.get("theme") in THEMES:
@@ -74,6 +81,9 @@ def prefs():
     p = load()
     if request.method == "PUT":
         body = request.get_json(force=True, silent=True) or {}
-        p.update(_clean(body if isinstance(body, dict) else {}))
+        new = {**p, **_clean(body if isinstance(body, dict) else {})}
+        if not any(new[k] for k in PARTS):
+            return jsonify({"error": "keep at least one part on: devices, brewing or sensory"}), 400
+        p = new
         save(p)
     return jsonify(p)

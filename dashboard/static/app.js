@@ -624,7 +624,6 @@ function routeView() {
 
 function showView(name) {
   activeView = name;
-  localStorage.setItem("fmcff_view", name);
   document.querySelectorAll(".view").forEach(v => { v.hidden = (v.id !== "view-" + name); });
   document.querySelectorAll(".navbtn").forEach(b => {
     const on = b.dataset.view === name;
@@ -646,10 +645,8 @@ function showView(name) {
 function route() {
   if (window.beforeRoute && !window.beforeRoute()) return;   // e.g. unsaved recipe edits
   const v = routeView();
-  if (!v) {                          // no / unknown hash: last view used, else the fermenter
-    const last = localStorage.getItem("fmcff_view");
-    const ok = VIEWS.includes(last) && (DEVICES || !DEVICE_VIEWS.includes(last));
-    location.replace("#" + (ok ? last : DEVICES ? "fermenter" : "batches"));
+  if (!v) {                          // no / unknown hash: the start page
+    location.replace("#home");
     return;                          // replace() fires hashchange → route() again
   }
   window.scrollTo(0, 0);
@@ -1083,7 +1080,6 @@ new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(decorate)))
   .observe(document.querySelector("main"), { childList: true, subtree: true });
 
 if (DEVICES) { loadProfile(); loadManual(); loadProfiles(); loadTrackerDevices(); }
-$("prefDevices").checked = DEVICES;
 const PREF = window.PREFS || {};
 document.querySelectorAll('input[name="prefMode"]').forEach(el => { el.checked = el.value === (PREF.mode || "normal"); });
 $("prefLots").checked = !!PREF.lots_required;
@@ -1095,7 +1091,15 @@ const savePrefs = async (body, reload = true) => {
     if (reload) location.reload(); else Object.assign(PREF, await r.json());
   } catch (e) { alert("Could not save: " + e.message); location.reload(); }
 };
-$("prefDevices").onchange = () => savePrefs({ devices: $("prefDevices").checked });
+// the parts of the dashboard (devices, brewing, sensory): at least one stays on
+const PARTS = { prefDevices: "devices", prefBrewing: "brewing", prefSensory: "sensory" };
+Object.entries(PARTS).forEach(([id, k]) => {
+  $(id).checked = PREF[k] !== false;
+  $(id).onchange = () => {
+    if (!Object.keys(PARTS).some(x => $(x).checked)) { $(id).checked = true; alert("Keep at least one part on."); return; }
+    savePrefs({ [k]: $(id).checked });
+  };
+});
 document.querySelectorAll('input[name="prefMode"]').forEach(el => el.onchange = () => savePrefs({ mode: el.value }));
 $("prefLots").onchange = () => savePrefs({ lots_required: $("prefLots").checked }, false);
 document.querySelectorAll('input[name="prefTheme"]').forEach(el => {

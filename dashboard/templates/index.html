@@ -24,7 +24,7 @@
     })();
   </script>
 </head>
-<body class="{% if not prefs.devices %}nodevices{% endif %}{% if prefs.mode == 'pro' %} pro{% endif %}">
+<body class="{% if not prefs.devices %}nodevices{% endif %}{% if not prefs.brewing %} nobrewing{% endif %}{% if not prefs.sensory %} nosensory{% endif %}{% if prefs.mode == 'pro' %} pro{% endif %}">
   <header>
     <h1><img class="logo" src="/static/fmcff_logo.png" alt="">FermentiMcFermentiFace</h1>
     <button class="themebtn" id="themeBtn" type="button" aria-label="Colours of this browser">◐ <span id="themeLbl"></span></button>
@@ -34,6 +34,9 @@
     <nav class="sidenav" id="sidenav">
       <button class="navtoggle" id="navToggle" aria-expanded="false">☰ <span id="navCurrent">Menu</span></button>
       <div class="navgroups">
+        <div class="navgroup" data-group="home">
+          <div class="navitems"><button class="navbtn" data-view="home">🏠 Home</button></div>
+        </div>
         <div class="navgroup" data-group="devices">
           <button class="navhead">Devices</button>
           <div class="navitems">
@@ -60,6 +63,7 @@
           <button class="navhead">Sensory</button>
           <div class="navitems">
             <button class="navbtn" data-view="sensory">👃 Sakes &amp; tastings</button>
+            <button class="navbtn nobrewonly" data-view="inventory">📦 Inventory</button>
           </div>
         </div>
         <div class="navgroup" data-group="system">
@@ -73,6 +77,9 @@
 
     <main>
     <div id="backupDue" class="remind" hidden></div>
+    <!-- ══ HOME view (home.js) ═════════════════════════════ -->
+    <div id="view-home" class="view" hidden></div>
+
     <!-- ══ FERMENTER view ══════════════════════════════════ -->
     <div id="view-fermenter" class="view" hidden>
 
@@ -269,8 +276,11 @@
       <div class="card-head"><div class="htitle"><h2>Settings</h2></div></div>
       <div class="mgroups"><div class="mgroup"><h3>Parts of the dashboard</h3>
         <label class="chk"><input type="checkbox" id="prefDevices"> Devices: fermenter and tracker</label>
-        <div class="sub">Off for a dashboard used for brewing only: the Devices part is hidden and no longer
-          polled. Its data and settings stay; switching it on brings it back.</div>
+        <label class="chk"><input type="checkbox" id="prefBrewing"> Brewing: batches, recipes, lab</label>
+        <label class="chk"><input type="checkbox" id="prefSensory"> Sensory: sakes, tastings, sake cellar</label>
+        <div class="sub">What this dashboard is used for. A part switched off is hidden in the menu and on the
+          Home page (Devices: no longer polled); its data and settings stay, switching it on brings it back.
+          Sensory only: Home, Sakes &amp; tastings and the Inventory (for the sake cellar).</div>
       </div>
       <div class="mgroup"><h3>Mode</h3>
         <label class="chk"><input type="radio" name="prefMode" value="normal"> Normal</label>
@@ -306,6 +316,7 @@
   <script src="/static/water.js?v={{ v }}"></script>
   <script src="/static/inventory.js?v={{ v }}"></script>
   <script src="/static/sensory.js?v={{ v }}"></script>
+  <script src="/static/home.js?v={{ v }}"></script>
   <script src="/static/analysis.js?v={{ v }}"></script>
   <script src="/static/lab.js?v={{ v }}"></script>
   <script src="/static/titration.js?v={{ v }}"></script>
