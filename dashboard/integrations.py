@@ -219,7 +219,7 @@ def collect(app, now: float | None = None, batches: bool | None = None) -> dict:
         grace = max(300.0, 2.5 * (_num(e.get("interval_s")) or 60) + 60)
         cfg_ = e.get("config") or {}
         trackers[dev] = {"online": bool(last and now - last < grace), "seen": last,
-                         "temp": _r(e.get("temp")), "batt": _r(e.get("batt")), "ts": e.get("ts"),
+                         "temp": _r(e.get("temp")), "batt": _r(e.get("batt")), "rh": _r(e.get("rh"), 1), "ts": e.get("ts"),
                          "alarm_min": _num(cfg_.get("alarm_min")), "alarm_max": _num(cfg_.get("alarm_max"))}
     with _lock:
         due = batches is True or _cache["batches"] is None or (batches is None and now - _cache["ts"] >= BATCH_EVERY)
@@ -576,7 +576,8 @@ def ferm_lines(rows) -> list[str]:
 
 def tracker_lines(dev, rows) -> list[str]:
     return [x for r in rows if (x := line("tracker", {"device": dev},
-                                          {"temp": _f(r.get("temp")), "batt": _f(r.get("batt"))}, r["ts"]))]
+                                          {"temp": _f(r.get("temp")), "batt": _f(r.get("batt")),
+                                           "rh": _f(r.get("rh"))}, r["ts"]))]
 
 
 def moromi_lines(bid, name, rows) -> list[str]:

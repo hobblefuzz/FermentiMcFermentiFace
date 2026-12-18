@@ -193,6 +193,7 @@
         <div class="legend">
           <label class="lg core"><input type="checkbox" data-mseries="temp" checked> Temperature °C</label>
           <label class="lg batt"><input type="checkbox" data-mseries="batt" checked> Battery V</label>
+          <label class="lg rh" hidden><input type="checkbox" data-mseries="rh" checked> Humidity %</label>
         </div>
         <div class="btns">
           <button id="mCsv">⬇ CSV</button>
@@ -290,6 +291,7 @@
     <div id="backupCard"></div>
     <div id="accessCard"></div>
     <div id="intCard"></div>
+    <div id="haCard"></div>
     <div id="notifyCard"></div>
     </div><!-- /view-system -->
 
@@ -310,6 +312,7 @@
   <script src="/static/backup.js?v={{ v }}"></script>
   <script src="/static/access.js?v={{ v }}"></script>
   <script src="/static/integrations.js?v={{ v }}"></script>
+  <script src="/static/ha_source.js?v={{ v }}"></script>
   <script src="/static/notify.js?v={{ v }}"></script>
 </body>
 </html>

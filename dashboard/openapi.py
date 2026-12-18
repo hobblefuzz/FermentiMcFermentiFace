@@ -182,6 +182,13 @@ S = SUMMARY = {
     "integrations.history": "Send the stored history to InfluxDB once (runs in the background)",
     "integrations.prometheus": "Current values in the Prometheus text format",
     "integrations.grafana_json": "Grafana dashboard (Infinity plugin) for this dashboard",
+    # Home Assistant as a data source
+    "ha_source.settings": {"GET": "Home Assistant as a data source: settings (token masked) and read state",
+                           "PUT": "Change the Home Assistant source: URL, token, trackers and koji entities"},
+    "ha_source.test": "Reach Home Assistant and read the mapped entities ({url?, token?})",
+    "ha_source.entities": "Temperature and humidity sensors of Home Assistant",
+    "ha_source.fetch_history": "Fetch a time span from Home Assistant's recorder into the log ({target, since, until})",
+    "ha_source.koji": "Record the koji values from Home Assistant or stop ({record})",
     # notifications
     "notify.settings": {"GET": "Notification settings (secrets masked), channel state, last messages",
                         "PUT": "Change the notification settings (ntfy, Home Assistant, events, daily overview hour)"},
@@ -204,7 +211,7 @@ def _tag(path: str) -> str:
         return "Tracker"
     if first in ("batches", "schedule.ics", "timers"):
         return "Batches"
-    if first in ("integrations", "notify") or path == "/metrics":
+    if first in ("integrations", "notify", "ha") or path == "/metrics":
         return "Integrations"
     if first in ("templates", "references", "sake", "brewing", "import", "calc"):
         return "Recipes"

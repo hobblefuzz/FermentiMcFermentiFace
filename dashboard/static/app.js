@@ -40,6 +40,8 @@ const rgbaV = (v, a) => `rgba(${css(v)},${a})`;           // v: an "r,g,b" varia
 const fmt = v => (v === null || v === undefined) ? "--" : v;
 // numeric readings: always 2 decimals, in the plot tooltips AND the status tiles
 const fmt2 = v => (v === null || v === undefined || isNaN(v)) ? "--" : Number(v).toFixed(2);
+const HA_STALE_S = 3 * 3600;   // ha_source.STALE: a value not reported for longer is no longer logged
+const escH = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 // Parse the fan status string ("R--", "-T-", "RTI", "EMG", "OFF", …) into flags.
 function fanFlags(s) {
@@ -70,22 +72,41 @@ async function pollStatus() {
   try {
     const d = await (await fetch("/api/status")).json();
     const t = d.telemetry || {}, p = d.profile || {};
+    // Koji values from Home Assistant (System → Home Assistant as a data source): they are the log meanwhile
+    const k = d.koji_ha && d.koji_ha.record ? d.koji_ha : null;
+    const espOn = d.seen && Date.now() / 1000 - d.seen < 60;
     let h = "";
-    h += tile("Core", fmt2(t.core) + " °C");
-    h += tile("Chamber", fmt2(t.chamber) + " °C");
-    h += tile("Humidity", fmt2(t.rh) + " %");
-    h += tile("Heater", t.heater ? "ON" : "off", t.heater ? "hot" : "");
-    h += tile("Fan", fmt(t.fan));
-    h += tile("Mode", t.ext ? "external" : "local");
-    h += tile("Profile", p.running ? ((p.step || "running") + " · " + fmtDur(p.elapsed)) : "stopped", p.running ? "run" : "");
-    if (t.chamber_alarm) h += tile("Alarm", "OVERTEMP", "alarm");
-    if (t.core_fault) h += tile("Alarm", "Core sensor", "alarm");
+    if (k) {
+      const l = k.last || {};
+      h += tile("Koji values", "Home Assistant", k.error ? "alarm" : "run",
+                k.error ? escH(k.error) : (k.since ? "recording since " + fmtWhen(k.since) : "recording"));
+      h += tile("Core", fmt2(l.core) + " °C", "", l.value_ts ? fmtAgo(Date.now() / 1000 - l.value_ts) : "");
+      h += tile("Chamber", fmt2(l.chamber) + " °C");
+      h += tile("Humidity", fmt2(l.rh) + " %");
+    } else {
+      h += tile("Core", fmt2(t.core) + " °C");
+      h += tile("Chamber", fmt2(t.chamber) + " °C");
+      h += tile("Humidity", fmt2(t.rh) + " %");
+    }
+    if (!k || espOn) {
+      h += tile("Heater", t.heater ? "ON" : "off", t.heater ? "hot" : "");
+      h += tile("Fan", fmt(t.fan));
+      h += tile("Mode", t.ext ? "external" : "local");
+      h += tile("Profile", p.running ? ((p.step || "running") + " · " + fmtDur(p.elapsed)) : "stopped", p.running ? "run" : "");
+      if (t.chamber_alarm) h += tile("Alarm", "OVERTEMP", "alarm");
+      if (t.core_fault) h += tile("Alarm", "Core sensor", "alarm");
+    }
     live.className = "stats";
     live.innerHTML = h;
     profState.textContent = p.running ? ((p.step || "running") + " · " + fmtDur(p.elapsed)) : "stopped";
     profState.className = "pill" + (p.running ? " run" : "");
     const lg = $("logToggle");
-    if (lg) { lg.textContent = "Logging: " + (d.logging ? "ON" : "OFF"); lg.className = d.logging ? "go" : ""; }
+    if (lg) {
+      lg.textContent = k ? "Logging: Home Assistant" : "Logging: " + (d.logging ? "ON" : "OFF");
+      lg.className = k || d.logging ? "go" : "";
+      lg.disabled = !!k;
+      lg.title = k ? "The koji values come from Home Assistant: stop it under System → Home Assistant as a data source" : "";
+    }
   } catch (e) {
     live.className = "stats off";
     live.innerHTML = '<div class="stat"><div class="val">Server offline</div></div>';
@@ -100,7 +121,7 @@ const PLAUSIBLE = v => v != null && v > -20 && v < 80;   // reject sensor glitch
 // Which curves are drawn (toggled from the legend, persisted per browser).
 // Activity bands (heater / fan reasons) are intentionally always shown.
 let show  = { core: true, chamber: true, rh: true };
-let mShow = { temp: true, batt: true };
+let mShow = { temp: true, batt: true, rh: true };
 let CW = 900, CH = 360;          // logical (CSS-pixel) chart size
 let activeView = "";             // set by route() once the page has loaded
 let mRangeMin = 1440, mCW = 900, mCH = 300;        // tracker chart
@@ -355,11 +376,22 @@ function drawMoromi(rows) {
   let tmin, tmax;
   if (temps.length) { tmin = Math.min(...temps); tmax = Math.max(...temps); } else { tmin = 0; tmax = 30; }
   tmin = Math.floor(tmin - 1); tmax = Math.ceil(tmax + 1); if (tmax - tmin < 3) tmax = tmin + 3;
-  const hasBatt = mShow.batt && rows.some(r => r.batt != null);
+  // right axis: the battery of an own tracker, else the humidity (Home Assistant sources)
+  const anyBatt = rows.some(r => r.batt != null);
+  const hasBatt = mShow.batt && anyBatt;
+  const hums = !anyBatt && mShow.rh ? rows.filter(r => r.rh != null).map(r => r.rh) : [];
+  const hasRh = hums.length > 0;
   const bmin = 3.0, bmax = 4.3;
+  let hmin = 0, hmax = 100;
+  if (hasRh) {
+    hmin = Math.max(0, Math.floor(Math.min(...hums) / 5) * 5 - 5);
+    const span = Math.min(100, Math.max(20, Math.ceil((Math.max(...hums) + 5 - hmin) / 20) * 20));   // 4 steps of 5, 10, …
+    hmin = Math.min(hmin, 100 - span); hmax = hmin + span;
+  }
   const sx = ts => x0 + (ts - t0) / tSpan * (x1 - x0);
   const syT = v => y0 - (v - tmin) / (tmax - tmin) * (y0 - y1);
   const syB = v => y0 - (v - bmin) / (bmax - bmin) * (y0 - y1);
+  const syH = v => y0 - (v - hmin) / (hmax - hmin) * (y0 - y1);
 
   const steps = 4;
   for (let i = 0; i <= steps; i++) {
@@ -371,6 +403,10 @@ function drawMoromi(rows) {
     if (hasBatt) {
       const bv = bmin + (bmax - bmin) * i / steps;
       ctx.textAlign = "left"; ctx.fillStyle = css("--batt"); ctx.fillText(bv.toFixed(1), x1 + 6, syB(bv));
+    }
+    if (hasRh) {
+      const hv = hmin + (hmax - hmin) * i / steps;
+      ctx.textAlign = "left"; ctx.fillStyle = css("--rh"); ctx.fillText(hv.toFixed(0), x1 + 6, syH(hv));
     }
   }
   const smooth = pts => {
@@ -392,6 +428,7 @@ function drawMoromi(rows) {
   ctx.beginPath(); ctx.rect(x0, y1, x1 - x0, y0 - y1); ctx.clip();
   if (mShow.temp) series("temp", syT, css("--core"));
   if (hasBatt)    series("batt", syB, css("--batt"), [5, 4]);
+  if (hasRh)      series("rh", syH, css("--rh"), [5, 4]);
 
   // dots per sample (so even a single/sparse reading is visible)
   if (rows.length <= 300) {
@@ -404,6 +441,7 @@ function drawMoromi(rows) {
     };
     if (mShow.temp) dots("temp", syT, css("--core"));
     if (hasBatt)    dots("batt", syB, css("--batt"));
+    if (hasRh)      dots("rh", syH, css("--rh"));
   }
   ctx.restore();
 
@@ -412,7 +450,7 @@ function drawMoromi(rows) {
     const ts = t0 + tSpan * i / steps;
     ctx.fillText(mLabel(new Date(ts * 1000)), sx(ts), y0 + 6);
   }
-  mPlot = { rows, t0, tSpan, x0, x1, y0, y1, sx, syT, syB, hasBatt };
+  mPlot = { rows, t0, tSpan, x0, x1, y0, y1, sx, syT, syB, syH, hasBatt, hasRh };
 }
 
 // ─────────────────────────────────────── Moromi hover tooltip
@@ -437,6 +475,7 @@ function drawMoromiHover(row) {
   };
   if (mShow.temp)    dot(row.temp, mPlot.syT, css("--core"));
   if (mPlot.hasBatt) dot(row.batt, mPlot.syB, css("--batt"));
+  if (mPlot.hasRh)   dot(row.rh, mPlot.syH, css("--rh"));
   ctx.restore();
 }
 function mHideTip() {
@@ -458,6 +497,8 @@ function mOnHover(e) {
     html += `<div class="trow"><span>Temp</span><b class="core">${fmt2(row.temp)} °C</b></div>`;
   if (mShow.batt && row.batt != null)
     html += `<div class="trow"><span>Battery</span><b class="batt">${fmt2(row.batt)} V</b></div>`;
+  if (mShow.rh && row.rh != null)
+    html += `<div class="trow"><span>RH</span><b class="rh">${fmt2(row.rh)} %</b></div>`;
   mTip.innerHTML = html;
   mTip.hidden = false;
   const cssX = mPlot.sx(row.ts) * (rect.width / mCW);
@@ -480,24 +521,29 @@ async function pollMoromi() {
     // USB nodes have no battery — drop the then-meaningless legend entry.
     const bl = document.querySelector(".legend label.lg.batt");
     if (bl) bl.hidden = !rows.some(r => r.batt != null);
+    const hl = document.querySelector("#view-tracker .legend label.lg.rh");
+    if (hl) hl.hidden = rows.some(r => r.batt != null) || !rows.some(r => r.rh != null);
     const m = latest[mDevice];
     const now = Date.now() / 1000;
+    // Home Assistant sources: no interval, no "measure now", no battery
+    const ha = !!(m && m.source === "ha");
+    $("mMeasure").hidden = ha;
+    $("mcInterval").closest("label").hidden = ha;
     let h = "";
-    if (m && m.ts) {
+    if (ha) {
+      if (m.ts) h += tempTile(m, m.config || {});
+      if (m.rh != null) h += tile("Humidity", fmt2(m.rh) + " %");
+      const age = m.value_ts ? now - m.value_ts : null;
+      const bad = !!m.error || !m.ts || age == null || age > HA_STALE_S;
+      h += tile("Home Assistant", m.ts ? (age != null ? fmtAgo(age) : "–") : "no value yet", bad ? "alarm" : "run",
+                m.error ? escH(m.error) : "last value · " + escH((m.entities || {}).temp || ""));
+    } else if (m && m.ts) {
       const cfg = m.config || {};
       const alwaysOn = m.power === "usb";
       // Show the reading even when the sensor failed: temperature comes through
       // as null (loose plug / out-of-range / all-zeros glitch), but battery and
       // time are still useful — so flag the temp and keep the rest visible.
-      if (m.temp == null) {
-        h += tile("Temperature", "no reading", "alarm");
-      } else {
-        const lo = cfg.alarm_min, hi = cfg.alarm_max;
-        const tooLow = lo != null && m.temp < lo, tooHigh = hi != null && m.temp > hi;
-        const sub = tooLow ? `below ${fmt2(lo)} °C` : tooHigh ? `above ${fmt2(hi)} °C`
-          : (cfg.offset ? `incl. offset ${cfg.offset > 0 ? "+" : ""}${cfg.offset} °C` : "");
-        h += tile("Temperature", fmt2(m.temp) + " °C", (tooLow || tooHigh) ? "alarm" : "", sub);
-      }
+      h += tempTile(m, cfg);
       if (m.batt != null) h += tile("Battery", fmt2(m.batt) + " V");
       // Mains-powered nodes stay awake and ping every ~10 s — the age of that
       // heartbeat is the honest "is it alive" signal, not the reading time.
@@ -529,6 +575,15 @@ async function pollMoromi() {
     mLive.className = "stats off";
     mLive.innerHTML = '<div class="stat"><div class="val">offline</div></div>';
   }
+}
+
+function tempTile(m, cfg) {
+  if (m.temp == null) return tile("Temperature", "no reading", "alarm");
+  const lo = cfg.alarm_min, hi = cfg.alarm_max;
+  const tooLow = lo != null && m.temp < lo, tooHigh = hi != null && m.temp > hi;
+  const sub = tooLow ? `below ${fmt2(lo)} °C` : tooHigh ? `above ${fmt2(hi)} °C`
+    : (cfg.offset ? `incl. offset ${cfg.offset > 0 ? "+" : ""}${cfg.offset} °C` : "");
+  return tile("Temperature", fmt2(m.temp) + " °C", (tooLow || tooHigh) ? "alarm" : "", sub);
 }
 
 // ─────────────────────────────────────── links to the batches

@@ -22,6 +22,7 @@ Endpoints:
   /api/integrations, /metrics    MQTT / Home Assistant, InfluxDB, Prometheus, Grafana
                              (integrations.py)
   /api/notify                push notifications: ntfy, Home Assistant (notify.py)
+  /api/ha                    Home Assistant as a data source: trackers, koji values (ha_source.py)
   /api/timers                soaking / steaming / free timers, kept on the server (timers.py)
   GET  /                     live status page
 """
@@ -42,6 +43,7 @@ from curve import Profile
 import auth
 import backup
 import integrations
+import ha_source
 import mcp_server
 import notify
 import timers
@@ -79,6 +81,9 @@ app.register_blueprint(prefs.bp)
 integrations.init(app, DATA)   # MQTT / Home Assistant, InfluxDB, Prometheus, Grafana
 notify.init(app, DATA)         # push notifications: ntfy, Home Assistant
 timers.init(app, DATA)         # soaking / steaming timers
+# Home Assistant as a data source: trackers and koji values (rows in the telemetry DB)
+ha_source.init(app, DATA, db=lambda: _db(), seen=lambda dev, e: _ha_seen(dev, e),
+               offset=lambda dev: _tcfg(dev)["offset"])
 
 profile = Profile()
 profile.load(PROFILE_FILE)
@@ -180,7 +185,7 @@ def _db():
         ts REAL, core REAL, chamber REAL, rh REAL,
         heater INTEGER, fan1 INTEGER, fan2 INTEGER, fan TEXT)""")
     c.execute("CREATE TABLE IF NOT EXISTS events (ts REAL, name TEXT)")
-    c.execute("CREATE TABLE IF NOT EXISTS tracker (ts REAL, device TEXT, temp REAL, batt REAL)")
+    c.execute("CREATE TABLE IF NOT EXISTS tracker (ts REAL, device TEXT, temp REAL, batt REAL, rh REAL)")
     c.execute("CREATE INDEX IF NOT EXISTS tracker_dev_ts ON tracker(device, ts)")
     c.execute("CREATE INDEX IF NOT EXISTS telemetry_ts ON telemetry(ts)")
     return c
@@ -190,11 +195,13 @@ _last_step = -2   # index of the last-logged profile step (-2 = not running)
 logging_on = True # whether telemetry is written to the DB (auto-on at profile start)
 
 
-# Migrate older DBs that predate the `fan` (fan status) column.
-try:
-    _c = _db(); _c.execute("ALTER TABLE telemetry ADD COLUMN fan TEXT"); _c.commit(); _c.close()
-except Exception:
-    pass
+# Migrate older DBs that predate the `fan` (fan status) column and the
+# trackers' humidity (Home Assistant sources).
+for _sql in ("ALTER TABLE telemetry ADD COLUMN fan TEXT", "ALTER TABLE tracker ADD COLUMN rh REAL"):
+    try:
+        _c = _db(); _c.execute(_sql); _c.commit(); _c.close()
+    except Exception:
+        pass
 
 
 def current_setpoints():
@@ -212,7 +219,8 @@ def poll():
     last_telemetry = tel
     last_poll_ts = time.time()
 
-    if logging_on:
+    # While Home Assistant records the koji values, they are the log (one source at a time).
+    if logging_on and not ha_source.koji_recording():
         try:
             c = _db()
             c.execute("INSERT INTO telemetry (ts,core,chamber,rh,heater,fan1,fan2,fan) "
@@ -265,7 +273,17 @@ def status():
         "profile":   profile.to_dict(),
         "setpoints": current_setpoints(),
         "logging":   logging_on,
+        "koji_ha":   _koji_ha(),
     })
+
+
+def _koji_ha():
+    """Koji values from Home Assistant, where mapped: recording, since, the last values."""
+    k = ha_source.load()["koji"] if ha_source.DATA else None
+    if not k or not any(k[x] for x in ha_source.KOJI):
+        return None
+    return {"record": ha_source.koji_recording(), "since": k["since"], "last": ha_source.STATE.get("koji"),
+            "error": ha_source.STATE.get("error")}
 
 
 def _range(default_since):
@@ -469,7 +487,7 @@ def track():
     tracker_seen[dev] = now
     try:
         c = _db()
-        c.execute("INSERT INTO tracker VALUES (?,?,?,?)", (now, dev, temp, batt))
+        c.execute("INSERT INTO tracker (ts, device, temp, batt) VALUES (?,?,?,?)", (now, dev, temp, batt))
         c.commit(); c.close()
     except Exception as e:
         print("[db] track error:", e)
@@ -541,21 +559,34 @@ def track_reset():
 
 @app.route("/api/track/latest")
 def track_latest():
-    """Latest reading per tracker, plus last contact and current settings."""
+    """Latest reading per tracker, plus last contact and current settings.
+    Trackers from Home Assistant: source "ha", their entities and read errors."""
     out = {}
-    for dev in set(last_tracker) | set(tracker_seen):
+    ha = ha_source.devices()
+    for dev in set(last_tracker) | set(tracker_seen) | set(ha):
         e = dict(last_tracker.get(dev, {}))
         e["seen"] = tracker_seen.get(dev)
         e.setdefault("power", tracker_power.get(dev))
         e["config"] = _tcfg(dev)
+        if dev in ha:
+            ents = ha_source.STATE.get("entities") or {}
+            e.update(source="ha", entities=ha[dev], power=None,
+                     error="; ".join(f"{x}: {ents[x]['error']}" for x in ha[dev].values()
+                                     if x in ents and ents[x].get("error")) or None)
         out[dev] = e
     return jsonify(out)
+
+
+def _ha_seen(dev, e):
+    """A value of a tracker from Home Assistant (ha_source.py) for the live view."""
+    last_tracker[dev] = dict(e, interval_s=None, power=None)
+    tracker_seen[dev] = e["ts"]
 
 
 def _tracker_device_ids():
     """Every tracker id we know of: from the DB (survives a restart) plus the
     in-memory state, so a node that just reported shows up right away."""
-    devs = set(last_tracker) | set(tracker_seen)
+    devs = set(last_tracker) | set(tracker_seen) | set(ha_source.devices())
     try:
         c = _db()
         devs |= {r[0] for r in c.execute(
@@ -642,18 +673,18 @@ def track_log():
         return jsonify([{"ts": t, "temp": None if v is None else round(v, 3)}
                         for t, v in _tracker_temps(dev, since, until or time.time(), points)])
     c = _db()
-    rows = c.execute("SELECT ts,temp,batt FROM tracker WHERE device=? AND ts>=? AND ts<=? ORDER BY ts"
+    rows = c.execute("SELECT ts,temp,batt,rh FROM tracker WHERE device=? AND ts>=? AND ts<=? ORDER BY ts"
                      + (f" LIMIT {limit}" if limit else ""),
                      (dev, since, until if until is not None else float("inf"))).fetchall()
     c.close()
-    return jsonify([{"ts": r[0], "temp": r[1], "batt": r[2]} for r in rows])
+    return jsonify([{"ts": r[0], "temp": r[1], "batt": r[2], "rh": r[3]} for r in rows])
 
 
 @app.route("/api/track/export.csv")
 def track_export_csv():
     dev = request.args.get("device", "moromi")
     c = _db()
-    rows = c.execute("SELECT ts,temp,batt FROM tracker WHERE device=? ORDER BY ts",
+    rows = c.execute("SELECT ts,temp,batt,rh FROM tracker WHERE device=? ORDER BY ts",
                      (dev,)).fetchall()
     c.close()
 
@@ -665,10 +696,10 @@ def track_export_csv():
     buf = io.StringIO()
     buf.write("sep=;\r\n")
     w = csv.writer(buf, delimiter=";")
-    w.writerow(["timestamp", "datetime", "temp_c", "batt_v"])
+    w.writerow(["timestamp", "datetime", "temp_c", "batt_v", "rh_pct"])
     for r in rows:
         dt = datetime.datetime.fromtimestamp(r[0]).isoformat(sep=" ", timespec="seconds")
-        w.writerow([de(r[0]), dt, de(r[1]), de(r[2])])
+        w.writerow([de(r[0]), dt, de(r[1]), de(r[2]), de(r[3])])
     # Quote the filename and strip anything awkward — a device id may contain
     # spaces, which an unquoted Content-Disposition token can't carry (browsers
     # truncate the name there).
@@ -691,4 +722,5 @@ if __name__ == "__main__":
     integrations.scheduler(app) # sends to MQTT / InfluxDB, where switched on
     notify.scheduler(app)       # push notifications, where switched on
     timers.scheduler()          # timers that run out: push
+    ha_source.scheduler()       # reads Home Assistant, where switched on
     app.run(host="0.0.0.0", port=8080)

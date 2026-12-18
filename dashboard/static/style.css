@@ -964,3 +964,14 @@ table.tirows td { font-variant-numeric:tabular-nums; }
 svg.scatter circle.xring { fill:none; stroke:var(--fg); stroke-width:1.5; stroke-dasharray:2.5 2.5; opacity:.8; }
 svg.scatter circle.dpt { fill:var(--c); stroke:var(--well); stroke-width:1.5; }
 .legend .lgi i.ring.xr { border-style:dashed; }
+/* Home Assistant as a data source (ha_source.js) */
+#haCard .sub.ok { color:var(--rh); }
+#haCard .mgroup label.chk { margin-bottom:.4rem; }
+#haCard .mgroup > label:not(.chk), #haCard .hatr > label { margin-bottom:.45rem; }
+#haCard .mgroup .btns { margin:.1rem 0 .4rem; }
+#haCard .hatr { border-top:1px solid var(--line); padding-top:.55rem; margin-top:.3rem; }
+#haCard .hatr:first-of-type { border-top:0; padding-top:0; margin-top:0; }
+#haCard .hatr .btns button { font-size:.8rem; padding:.3rem .6rem; }
+#haCard .mgroup input.txt { width:100%; box-sizing:border-box; }
+#haCard .mgroup.hahist { grid-column:1 / -1; }
+#haCard .hahist label { display:inline-flex; margin-right:.8rem; }
