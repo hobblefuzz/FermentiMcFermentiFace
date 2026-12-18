@@ -2885,7 +2885,8 @@
       if (d.bottles) t.push(bottlesText(d.bottles) + (d.bottles.some(x => x.inv_item) ? " 📦" : ""));
       if (d.lot) t.push(`lot ${esc(d.lot)}`);
     }
-    if (d.temp_c != null) t.push(`${fx(d.temp_c, 1)} °C`);
+    if (d.temp_c != null) t.push(`${d.pu ? "peak " : ""}${fx(d.temp_c, 1)} °C`);
+    if (d.pu && d.pu.result && d.pu.result.pu != null) t.push(`${fx(d.pu.result.pu, 1)} PU${d.pu.result.reached ? "" : " (below " + fx(d.pu.result.target, 0) + ")"}`);
     if (d.hold_min != null) t.push(`${fx(d.hold_min, d.hold_min < 10 && d.hold_min % 1 ? 1 : 0)} min held`);
     if (d.method) t.push(esc(d.method));
     if (d.vessel) t.push(esc(d.vessel));
@@ -2969,7 +2970,10 @@
             <label>Or the volume bottled [L]<input type="number" step="0.01" id="fsVol" value="${v(d0.bottles ? null : d0.volume_l)}"></label>`
           : `<label>In the tank afterwards [L]<input type="number" step="0.01" id="fsVol" value="${v(d0.volume_l)}" placeholder="optional"></label>`}
           ${st === "hiire" || st === "storage" ? `<label>Temperature [°C]<input type="number" step="0.1" id="fsTemp" value="${v(d0.temp_c)}"></label>` : ""}
-          ${st === "hiire" ? `<label>Held for [min]<input type="number" step="0.5" id="fsHold" value="${v(d0.hold_min)}"></label>` : ""}
+          ${st === "hiire" ? `<label>Held for [min]<input type="number" step="0.5" id="fsHold" value="${v(d0.hold_min)}"></label>
+            <div class="fspu">${d0.pu ? `<span><b>${fx(d0.pu.result.pu, 1)} PU</b> ${d0.pu.mode === "readings" ? "measured" : "planned"}${d0.pu.result.reached ? " ✓" : ""}
+              · ${fx(d0.pu.result.minutes, 0)} min</span>` : "<span>No PU yet</span>"}
+              <button type="button" id="fsPU">${d0.pu ? "Change PU …" : "Calculate PU …"}</button>${d0.pu ? '<button type="button" id="fsPUx">Remove PU</button>' : ""}</div>` : ""}
           ${st === "storage" ? `<label>Vessel<input class="txt" id="fsVessel" maxlength="60" value="${esc(v(d0.vessel))}" placeholder="e.g. glass carboy, 5 °C fridge"></label>` : ""}
           ${st !== "bottling" && st !== "storage" ? `<label>Method<input class="txt" id="fsMethod" maxlength="60" list="fsMeth" value="${esc(v(d0.method))}" placeholder="optional">
             <datalist id="fsMeth">${m.map(x => `<option value="${esc(x)}">`).join("")}</datalist></label>` : ""}`;
@@ -3020,6 +3024,21 @@
           ev.note = $("fsNote").value; ev.ts = new Date($("fsTs").value).getTime() / 1000 || ev.ts; d0.lot = val("fsLot");
           draw(st); repropose();
         }));
+        if ($("fsPU")) $("fsPU").onclick = () => {     // to the pasteurisation module, back with the PU
+          const ts = new Date($("fsTs").value).getTime() / 1000;
+          const data = { step: "hiire", volume_l: val("fsVol"), temp_c: val("fsTemp") === "" ? null : +val("fsTemp"),
+                         hold_min: val("fsHold") === "" ? null : +val("fsHold"), method: val("fsMethod"), pu: d0.pu,
+                         ...(ev.task || d0.task ? { task: ev.task || d0.task } : {}) };
+          setDirty(false); form = null;
+          window.pasteurLink({ batch: b.id, name: b.name, event: ev.id ?? null, ts: isNaN(ts) ? null : ts, note: $("fsNote").value,
+                               data, back: location.hash.slice(1) });
+        };
+        if ($("fsPUx")) $("fsPUx").onclick = () => {
+          if (!confirm("Remove the PU from this step? (Saved with the step.)")) return;
+          delete d0.pu; ev.note = $("fsNote").value; ev.ts = new Date($("fsTs").value).getTime() / 1000 || ev.ts;
+          d0.temp_c = val("fsTemp"); d0.hold_min = val("fsHold"); d0.method = val("fsMethod"); d0.volume_l = val("fsVol");
+          draw(st); setDirty(true);
+        };
         $("fsStep").onchange = () => { keepBottles(); ev.ts = new Date($("fsTs").value).getTime() / 1000 || ev.ts; ev.note = $("fsNote").value; draw($("fsStep").value); };
         if ($("fsMore")) $("fsMore").onclick = () => { keepBottles(); bottles.push({ size_ml: null, count: null }); ev.note = $("fsNote").value; d0.lot = val("fsLot"); draw(st); };
         fb.querySelectorAll("input, textarea, select").forEach(el => el.addEventListener("input", () => setDirty(true)));
@@ -3033,6 +3052,7 @@
           const data = { step: st, volume_l: val("fsVol"), temp_c: val("fsTemp"), hold_min: val("fsHold"), method: val("fsMethod"),
                          vessel: val("fsVessel"), name: val("fsName"), lot: val("fsLot"),
                          bottles: st === "bottling" ? bottles.filter(x => x.size_ml && x.count) : undefined,
+                         pu: st === "hiire" ? d0.pu : undefined,
                          pack: st === "bottling" && $("fsPack") ? readPack($("fsPack")) : undefined };
           const task = ev.task || d0.task;                // the schedule task it does
           const body = { ts, kind: "step", data: { ...data, ...(task ? { task } : {}) }, note: $("fsNote").value };

@@ -4,7 +4,10 @@ and analyses of the finished sake (not part of the moromi course).
 Logged as batch events:
   kind "step":      {step, volume_l?, temp_c?, hold_min?, method?, vessel?,
                      name? (step "other"), bottles?: [{size_ml, count,
-                     inv_item?}], lot?, pack?: [{inv_lot | lot_ref, qty}]}
+                     inv_item?}], lot?, pack?: [{inv_lot | lot_ref, qty}],
+                     pu? (hiire: the run of the pasteurisation module,
+                     sake/pasteur.py clean_run: mode, phases | readings,
+                     model, result {pu, peak, minutes, target, reached})}
                     volume_l = in the tank after the step; bottling: what
                     went into bottles (the bottles, else volume_l);
                     inv_item: the product item the bottles go into as a lot,
@@ -25,6 +28,7 @@ import math
 from . import analysis as A
 from . import calc as CALC
 from . import inventory as INV
+from . import pasteur as PA
 from .numeric import xround
 
 # step kinds (keys stored in entries; ori-biki = racking, hiire = pasteurisation, storage = maturation)
@@ -73,6 +77,10 @@ def clean_step(data) -> dict:
         out["bottles"] = bottles[:MAX_BOTTLE_ROWS]
     if out["step"] == "bottling" and INV.pack_rows(d.get("pack")):
         out["pack"] = INV.pack_rows(d.get("pack"))
+    if out["step"] == "hiire" and isinstance(d.get("pu"), dict):     # the run from the pasteurisation module
+        run = PA.clean_run(d["pu"])
+        if run["result"]["pu"] is not None:
+            out["pu"] = run
     return out
 
 

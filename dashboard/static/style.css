@@ -894,3 +894,46 @@ table.cormat td.mx[data-x]:hover { outline:2px solid var(--fg); }
   .corrsel label { width:100%; display:grid; grid-template-columns:3.8rem minmax(0, 1fr); }
   .corrsel select { max-width:none; min-width:0; width:100%; }
 }
+
+/* ── Pasteurisation (lab.js) */
+.pzlink { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem 1rem; margin:.2rem 0 .8rem; padding:.55rem .8rem;
+  background:var(--info-bg); border:1px solid var(--info-line); border-radius:10px; color:var(--info-fg); font-size:.9rem; }
+.pzlink .btns { margin:0; }
+.pzbox { margin:.6rem 0; padding:.7rem; background:var(--well); border:1px solid var(--line); border-radius:10px; }
+table.pztable { width:auto; }
+table.pztable input { width:5.2rem; }
+table.pztable input.txt { width:7rem; min-width:0; }
+table.pztable td.pzm { text-align:right; min-width:3.5rem; font-variant-numeric:tabular-nums; }
+table.pztable tr.bad td { background:var(--fault-bg); }
+table.pztable button.x { padding:.15rem .5rem; }
+.pzrtab { max-height:340px; overflow:auto; }
+.pzstats { margin:.9rem 0 .7rem; }
+.stat.ok .sub { color:var(--ok-fg); } .stat.warn .sub { color:var(--warn-fg); }
+.pzest { margin-bottom:.7rem; }
+.pzchartw { margin-top:.4rem; }
+svg.pzchart { width:100%; height:auto; display:block; }
+svg.pzchart rect.sbg { fill:var(--well); }
+svg.pzchart line.g { stroke:var(--grid); stroke-width:1; }
+svg.pzchart line.ref { stroke:var(--dim); stroke-width:1.2; stroke-dasharray:5 4; }
+svg.pzchart text.tk { fill:var(--dim); font-size:11px; }
+svg.pzchart text.al { fill:var(--dim); font-size:12px; }
+svg.pzchart text.rl { fill:var(--dim); font-size:11px; }
+svg.pzchart path.pzt { fill:none; stroke:var(--core); stroke-width:2; stroke-linejoin:round; }
+svg.pzchart path.pzp { fill:none; stroke:var(--cham); stroke-width:2; stroke-linejoin:round; }
+svg.pzchart circle.pzdot { fill:var(--core); stroke:var(--well); stroke-width:1.5; }
+svg.pzchart line.cross { stroke:var(--dim); stroke-width:1; }
+svg.pzchart circle.pzhT { fill:var(--core); stroke:var(--card); stroke-width:2; }
+svg.pzchart circle.pzhP { fill:var(--cham); stroke:var(--card); stroke-width:2; }
+svg.pzchart rect.hitarea { cursor:crosshair; }
+table.pztab td { text-align:right; font-variant-numeric:tabular-nums; }
+.fspu { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem .7rem; font-size:.85rem; color:var(--dim); margin:.2rem 0 .5rem; }
+.fspu b { color:var(--fg); }
+.stat .sub button.mini { margin-left:.3rem; font-size:.72rem; padding:.1rem .45rem; }
+.pzgrid { display:grid; grid-template-columns:repeat(auto-fit, minmax(130px,1fr)); gap:.2rem .8rem; }
+.pzgrid input { width:100%; min-width:0; }
+@media (max-width:600px) {
+  table.pztable input { width:3.7rem; }
+  table.pztable input.txt { width:4.6rem; }
+  table.pztable th, table.pztable td { padding-left:.25rem; padding-right:.25rem; }
+  .pzgrid { grid-template-columns:1fr 1fr; }
+}

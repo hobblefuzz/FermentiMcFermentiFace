@@ -115,7 +115,7 @@ DEVICES = None   # () -> [device ids]: known trackers, set by init()
 RUNS = None      # () -> [{t0, t1, ongoing, steps}]: fermenter runs, set by init()
 SERIES = None    # (t0, t1) -> ([(ts, core, chamber, rh, heater)], steps): fermenter log
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 
 # Baseline = the layout of schema 3. init() creates it for a new database and
 # then applies the numbered migrations (MIGRATIONS) up to SCHEMA_VERSION, so a
@@ -160,7 +160,7 @@ CREATE TABLE IF NOT EXISTS reference_curves (
 
 RECORDS = ("templates", "batches", "batch_events", "reference_curves",    # tables with uid / who / deleted
            "water_sources", "water_profiles", "snapshots", "partners", "inv_items", "inv_lots", "inv_moves",
-           "sakes", "sake_tastings")
+           "sakes", "sake_tastings", "lab_records")
 AUDITED = RECORDS + ("meta",)
 JSON_COLS = {"plan", "frozen", "settings", "data", "value"}               # logged as JSON, not as text
 NOW = "((julianday('now') - 2440587.5) * 86400.0)"                       # unix time in SQL
@@ -495,8 +495,22 @@ def _m13(c):
         c.execute(f"CREATE UNIQUE INDEX {t}_uid ON {t}(uid)")
 
 
+def _m14(c):
+    """Schema 14: lab records (lab_api.py) — pasteurisation runs (sake/pasteur.py)
+    and, for the titration, the NaOH factor, the ethanol blank and the
+    titrations themselves: kind, ts, name, the batch they belong to (if
+    any), data, note. Records are only hidden (deleted), never removed."""
+    rec = "created REAL NOT NULL, updated REAL NOT NULL, uid TEXT, created_by TEXT, updated_by TEXT, deleted REAL"
+    c.execute("CREATE TABLE lab_records (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, ts REAL NOT NULL, "
+              "name TEXT NOT NULL DEFAULT '', batch_id INTEGER REFERENCES batches(id), "
+              f"data TEXT NOT NULL DEFAULT '{{}}', note TEXT NOT NULL DEFAULT '', {rec})")
+    c.execute("CREATE INDEX lab_records_kind ON lab_records(kind, ts)")
+    c.execute("CREATE INDEX lab_records_batch ON lab_records(batch_id)")
+    c.execute("CREATE UNIQUE INDEX lab_records_uid ON lab_records(uid)")
+
+
 MIGRATIONS = {4: _m4, 5: _m5, 6: _m6, 7: _m7, 8: _m8, 9: _m9, 10: _m10, 11: _m11, 12: _m12,
-              13: _m13}   # version -> step from version - 1
+              13: _m13, 14: _m14}   # version -> step from version - 1
 
 
 def _jrow(alias: str, cols: list[str]) -> str:
@@ -2212,3 +2226,4 @@ import inventory_api  # noqa: E402,F401  (inventory routes on bp; imported last,
 import trace_api  # noqa: E402,F401  (traceability routes on bp, pro mode)
 import sensory_api  # noqa: E402,F401  (Sensory view: sakes and their tastings)
 import analysis_api  # noqa: E402,F401  (Analysis view: several batches side by side)
+import lab_api  # noqa: E402,F401  (Lab: pasteurisation, titration)
