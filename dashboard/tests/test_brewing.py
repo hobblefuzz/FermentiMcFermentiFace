@@ -145,7 +145,7 @@ class BatchAnalysis(unittest.TestCase):
                                          "flask": " Pyk 1 ", "acidity": float("nan")})
         self.assertEqual(d, {"sg": 1.04, "flask": "Pyk 1"})
         self.assertEqual(B.clean_settings({"brix_offset": 99, "prices": {"rice_kg": 1}}, {"tracker": "moromi", "prices": {}}),
-                         {"tracker": "moromi", "brix_offset": 5.0, "abv_offset": 0.0, "moves": {}})   # no own price list
+                         {"tracker": "moromi", "brix_offset": 5.0, "abv_offset": 0.0, "moves": {}, "experiment": None})   # no own price list
         s = B.clean_settings({"fast_above": "0.9", "molality_warn": "", "stall_below": -1})
         self.assertEqual((s["fast_above"], s["stall_below"]), (0.9, 0.0))
         self.assertNotIn("molality_warn", s)                       # not given: the plan's limit applies
@@ -364,7 +364,7 @@ class Api(unittest.TestCase):
         self.assertEqual(len(self.c.get(f"/api/batches/{bid}/events").get_json()), 6)
 
         b = self.c.put(f"/api/batches/{bid}", json={"settings": {"tracker": "", "abv_offset": 0.4}}).get_json()
-        self.assertEqual(b["settings"], {"tracker": "", "brix_offset": 0.0, "abv_offset": 0.4, "moves": {}})
+        self.assertEqual(b["settings"], {"tracker": "", "brix_offset": 0.0, "abv_offset": 0.4, "moves": {}, "experiment": None})
         a = self.c.get(f"/api/batches/{bid}/analysis").get_json()
         self.assertIsNone(a["temp_source"])
         self.assertAlmostEqual(a["rows"][-1]["abv"], EXPECTED[5][4] + 0.4, places=9)

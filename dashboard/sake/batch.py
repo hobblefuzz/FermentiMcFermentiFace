@@ -77,7 +77,22 @@ WARN_DEFAULTS = P.WARN_DEFAULTS
 # moves: schedule anchors (stage name / "press") moved by hand -> unix time
 # (until schema 9 a batch kept its own price list here, "prices": dropped, the
 # costs come from the inventory)
-BATCH_SETTINGS = {"tracker": "", "brix_offset": 0.0, "abv_offset": 0.0, "moves": {}}
+BATCH_SETTINGS = {"tracker": "", "brix_offset": 0.0, "abv_offset": 0.0, "moves": {}, "experiment": None}
+
+
+def experiment(v) -> dict | None:
+    """A batch marked as an experiment: {what: what was varied, var: a quantity of the
+    correlation (sake/multi.py VARIABLES) or "", vs: ids of the batches to compare with}."""
+    if not isinstance(v, dict):
+        return None
+    what = str(v.get("what") or "").strip()[:120]
+    var = str(v.get("var") or "").strip()[:40]
+    var = var if var.replace("_", "").isalnum() else ""
+    vs = []
+    for x in (v.get("vs") if isinstance(v.get("vs"), list) else [])[:10]:
+        if str(x).isdigit() and int(x) > 0 and int(x) not in vs:
+            vs.append(int(x))
+    return {"what": what, "var": var, "vs": vs} if what or var else None
 
 MAX_OFFSET = 5.0
 
@@ -249,6 +264,8 @@ def clean_settings(new, base=None) -> dict:
         out["done_below"] = P.done_below(new["done_below"])
     if new.get("end_follows_forecast") is not None:
         out["end_follows_forecast"] = P.flag(new["end_follows_forecast"])
+    if "experiment" in new:
+        out["experiment"] = experiment(new.get("experiment"))
     if "moves" in new:                       # replaces the whole set
         mv = new.get("moves") if isinstance(new.get("moves"), dict) else {}
         out["moves"] = {str(k)[:60]: num(v) for k, v in mv.items() if num(v) is not None}

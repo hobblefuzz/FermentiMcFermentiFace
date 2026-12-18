@@ -848,7 +848,8 @@
         ${list.length ? `<div class="tablewrap"><table class="list">
           <thead><tr><th>Name</th><th>Status</th><th>Template</th><th>Start</th><th>Day [d]</th></tr></thead>
           <tbody>${list.map(b => `<tr data-href="#batches/${b.id}">
-            <td class="nm">${esc(b.name)}</td>
+            <td class="nm">${esc(b.name)}${b.settings && b.settings.experiment
+              ? ` <span class="chip xchip" title="${esc("Experiment: " + (b.settings.experiment.what || "–"))}">⚗</span>` : ""}</td>
             <td><span class="pill st-${b.status}">${STATUS[b.status] || b.status}</span></td>
             <td>${esc(tname(b.template_id))}</td>
             <td>${b.started ? fmtDate(b.started) : "–"}</td>
@@ -884,9 +885,11 @@
     let b;
     try { b = await api("GET", "/api/batches/" + id); }
     catch (e) { vb.innerHTML = `<section class="card"><p>${esc(e.message)}</p><a href="#batches">← Batches</a></section>`; return; }
-    const [tpls, devices] = await Promise.all([
+    const [tpls, devices, others, cat] = await Promise.all([
       templatesCache.length ? templatesCache : loadTemplates(),
-      fetch("/api/track/devices").then(r => r.json()).catch(() => [])]);
+      fetch("/api/track/devices").then(r => r.json()).catch(() => []),
+      api("GET", "/api/batches").catch(() => []),
+      api("GET", "/api/analysis/variables").then(r => r.variables).catch(() => [])]);
     const tpl = tpls.find(t => t.id === b.template_id);
     const planned = b.status === "planned", running = b.status === "running", started = !planned;
     const st = b.settings;
@@ -898,6 +901,8 @@
       if (running) meta += ` · <b>day ${Math.floor(day)}</b>`;
     }
     if (b.finished) meta += ` · finished ${fmtDate(b.finished)}`;
+    const X = st.experiment || {};
+    if (st.experiment) meta += ` · <span class="chip xchip" title="Marked as an experiment (Batch settings)">⚗ ${esc(X.what || "experiment")}</span>`;
     const tabOk = t => BTABS.some(x => x[0] === t);
     if (want === "sake") want = "product";             // the tab's name until the steps after pressing moved to Stages
     let tab = tabOk(want) ? want : tabOk(batchTabs[id]) ? batchTabs[id]
@@ -945,6 +950,17 @@
               <label>ABV offset [%] (added to the result)<input type="number" step="0.1" id="bAbvOff" value="${st.abv_offset}"></label>
               <div class="sub">After the start you find these with the measurements.</div>
             </div>` : ""}
+            <div class="mgroup"><h3>Experiment</h3>
+              <label>Varied<input class="txt" id="bXWhat" maxlength="120" value="${esc(X.what || "")}" placeholder="e.g. koji share 25 % instead of 20 %"></label>
+              <label>Quantity<select id="bXVar"><option value="">—</option>${[...new Set(cat.map(v => v.group))].map(g =>
+                `<optgroup label="${esc(g)}">${cat.filter(v => v.group === g).map(v =>
+                  `<option value="${v.key}"${v.key === X.var ? " selected" : ""}>${esc(v.label)}</option>`).join("")}</optgroup>`).join("")}</select></label>
+              <details class="xvs"><summary>Compared with${(X.vs || []).length ? `: ${(X.vs || []).length} batch${X.vs.length === 1 ? "" : "es"}` : " …"}</summary>
+                <div class="xvslist">${others.filter(o => o.id !== b.id).map(o =>
+                  `<label class="chk"><input type="checkbox" data-xvs="${o.id}"${(X.vs || []).includes(o.id) ? " checked" : ""}> ${esc(o.name)}</label>`).join("")
+                  || '<span class="sub">no other batch</span>'}</div></details>
+              <div class="sub">Marks the batch in the lists and the analysis; there "+ compared" picks it with these batches.</div>
+            </div>
           </div>
         </details>
       </section>
@@ -982,9 +998,12 @@
       onChange: () => setDirty(true), water: `batch/${id}`, beforeWater: async () => { if (dirty) await save(); } });
     const av = started ? analysisView($("bAnalysis"), b) : null;
     if (PRO) traceCard($("bTrace"), b).catch(() => {});
-    ["bName", "bTracker", "bBrixOff", "bAbvOff"].forEach(k => $(k) && $(k).addEventListener("input", () => setDirty(true)));
+    ["bName", "bTracker", "bBrixOff", "bAbvOff", "bXWhat", "bXVar"].forEach(k => $(k) && $(k).addEventListener("input", () => setDirty(true)));
+    vb.querySelectorAll("[data-xvs]").forEach(cb => cb.addEventListener("change", () => setDirty(true)));
     const save = async () => {
-      const body = { name: $("bName").value, settings: { tracker: $("bTracker").value } };
+      const experiment = { what: $("bXWhat").value, var: $("bXVar").value,
+                           vs: [...vb.querySelectorAll("[data-xvs]:checked")].map(cb => +cb.dataset.xvs) };
+      const body = { name: $("bName").value, settings: { tracker: $("bTracker").value, experiment } };
       if (planned) Object.assign(body.settings, { brix_offset: $("bBrixOff").value, abv_offset: $("bAbvOff").value });
       if (planned) body.plan = ed.plan();
       Object.assign(b, await api("PUT", "/api/batches/" + id, body));   // the same object: the schedule card sees the plan

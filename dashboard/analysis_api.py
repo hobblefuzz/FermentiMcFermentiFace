@@ -16,6 +16,9 @@ batches side by side.
   GET  /api/analysis/correlation?ids=…&x=…&y=…&method=spearman|pearson&control=…
                                        two quantities over the batches (sake/correlation.py)
   GET  /api/analysis/matrix?ids=…&vars=a,b,…&method=…   every pair of up to MAX_VARS quantities
+  GET  /api/analysis/days?ids=…&x=…&y=…&xmode=value|change&ymode=…&lag=0..3&method=…
+                                       two day values within the batches (sake/multi.py DAY_VARS,
+                                       sake/correlation.py within)
 """
 
 from __future__ import annotations
@@ -35,6 +38,7 @@ bp = BR.bp
 LIVE = BR.LIVE
 MAX_VARS = 15                   # quantities in one matrix
 _FIGS = {}                      # batch id -> (signature, figures): the analysis of a batch is not cheap
+_ROWS = {}                      # batch id -> (signature, analysis rows): for the day values
 
 
 def _ids(v) -> list[int]:
@@ -79,7 +83,8 @@ def analysis_batches():
             mdays = [r.moromi_day for r in valid if r.moromi_day is not None]
             out.append({"id": row["id"], "name": row["name"], "template": row["template"], "status": row["status"],
                         "started": row["started"], "finished": row["finished"], "measurements": len(valid),
-                        "moromi_days": max(mdays) if mdays else None, "origin": _origin(batch)})
+                        "moromi_days": max(mdays) if mdays else None, "origin": _origin(batch),
+                        "experiment": (batch.get("settings") or {}).get("experiment")})
         return jsonify(BR.B._finite(out))
 
 
@@ -103,7 +108,7 @@ def _table(c, ids):
     for row in _started_rows(c, ids):
         settings = BR.B.clean_settings(json.loads(row["settings"] or "{}"))
         batches.append({"id": row["id"], "name": row["name"], "started": row["started"], "status": row["status"],
-                        "origin": settings.get("origin")})
+                        "origin": settings.get("origin"), "experiment": settings.get("experiment")})
         figs[row["id"]] = _figures(c, row)
     return batches, {k: {b["id"]: figs[b["id"]].get(k) for b in batches} for k, *_ in M.VARIABLES}
 
@@ -182,7 +187,9 @@ def analysis_variables():
     with BR._conn() as c:
         batches, table = _table(c, _ids(request.args.get("ids")))
     return jsonify(BR.B._finite({"variables": _catalogue(), "batches": batches, "values": table,
-                                 "min_n": CR.MIN_N, "few_n": CR.FEW_N, "max_vars": MAX_VARS}))
+                                 "min_n": CR.MIN_N, "few_n": CR.FEW_N, "max_vars": MAX_VARS,
+                                 "day_variables": [{"key": k, "label": lbl, "unit": u, "decimals": d, "level": lv}
+                                                   for k, lbl, u, d, lv in M.DAY_VARS], "max_lag": M.MAX_LAG}))
 
 
 @bp.route("/api/analysis/variables.csv")
@@ -213,9 +220,47 @@ def analysis_correlation():
     with BR._conn() as c:
         batches, table = _table(c, _ids(a.get("ids")))
     res = CR.pair(table[x], table[y], a.get("method") or "spearman", table[z] if z and z not in (x, y) else None)
-    pts = [{"id": b["id"], "name": b["name"], "imported": bool(b["origin"]), "x": table[x][b["id"]],
+    pts = [{"id": b["id"], "name": b["name"], "imported": bool(b["origin"]), "experiment": b.get("experiment"), "x": table[x][b["id"]],
             "y": table[y][b["id"]], **({"z": table[z][b["id"]]} if z else {})} for b in batches]
     return jsonify(BR.B._finite({**res, "x": x, "y": y, "control": z if z not in (x, y) else None, "points": pts,
+                                 "min_n": CR.MIN_N, "few_n": CR.FEW_N}))
+
+
+def _day_rows(c, ids) -> list[dict]:
+    """[{id, name, origin, rows}] of the started batches (rows of the analysis, from a cache while nothing changed)."""
+    out = []
+    for row in _started_rows(c, ids):
+        ev = c.execute("SELECT COUNT(*), MAX(updated), MAX(deleted) FROM batch_events WHERE batch_id=?", (row["id"],)).fetchone()
+        sig = (BR.DB, row["updated"], tuple(ev), int(time.time() // 600) if row["status"] == "running" else None)
+        hit = _ROWS.get(row["id"])
+        if not hit or hit[0] != sig:
+            batch, a = _analyze(c, row)
+            hit = _ROWS[row["id"]] = (sig, a.get("rows") or [])
+        out.append({"id": row["id"], "name": row["name"], "origin": _origin(BR._batch(row)), "rows": hit[1]})
+    return out
+
+
+@bp.route("/api/analysis/days")
+def analysis_days():
+    a = request.args
+    keys = [v[0] for v in M.DAY_VARS]
+    x, y = a.get("x"), a.get("y")
+    if x not in keys or y not in keys:
+        return BR._err("pick two day values (x, y)")
+    xmode = a.get("xmode") if a.get("xmode") in M.DAY_MODES else "value"
+    ymode = a.get("ymode") if a.get("ymode") in M.DAY_MODES else "value"
+    lag = int(a.get("lag")) if str(a.get("lag") or "").isdigit() and int(a.get("lag")) <= M.MAX_LAG else 0
+    if x == y and xmode == ymode and lag == 0:
+        return BR._err("the same day value on both axes: pick another one, its change or a lag")
+    with BR._conn() as c:
+        batches = _day_rows(c, _ids(a.get("ids")))
+    groups = {b["id"]: M.day_pairs(b["rows"], x, y, xmode, ymode, lag) for b in batches}
+    res = CR.within(groups, a.get("method") or "spearman")
+    names = {b["id"]: b for b in batches}
+    for p in res["points"]:
+        p.update(name=names[p["id"]]["name"], imported=bool(names[p["id"]]["origin"]))
+    return jsonify(BR.B._finite({**res, "x": x, "y": y, "xmode": xmode, "ymode": ymode, "lag": lag,
+                                 "per_batch": [{"id": b["id"], "name": b["name"], "n": len(groups[b["id"]])} for b in batches],
                                  "min_n": CR.MIN_N, "few_n": CR.FEW_N}))
 
 

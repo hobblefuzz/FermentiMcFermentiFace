@@ -12,6 +12,12 @@ the batches.
 A reference course from the spread: per moromi day where at least two
 batches have a value, the mean with the observed SD (not below a floor, so
 a reference from very similar batches is not stricter than a measurement).
+
+Day values (the correlation within batches, sake/correlation.py within):
+per batch the valid measurements on their whole moromi day (several on one
+day: their mean; no values made up between measurements), as they are or
+as the change per day since the previous day with a value (at most MAX_GAP
+days before), and pairs of x on a day with y LAG days later.
 """
 
 from __future__ import annotations
@@ -32,6 +38,23 @@ COURSES = {  # key: (label, unit, row field)
 AXES = ("mday", "day")
 SD_FLOOR = {"baume": 0.2, "abv": 0.3}
 MIN_N = 2                       # batches a day needs for the band and for a reference point
+
+DAY_VARS = [  # key, label, unit, decimals, level (True: by default its change per day)
+    ("baume", "Baumé", "°Bé", 2, True),
+    ("abv", "ABV", "% vol", 2, True),
+    ("smv", "SMV", "", 1, True),
+    ("bmd", "BMD", "°Bé·d", 1, True),
+    ("dissolution", "Dissolution", "%", 1, True),
+    ("molality", "Molality", "mol/kg", 2, True),
+    ("acidity", "Acidity (san-do)", "", 2, True),
+    ("amino", "Amino acidity", "", 2, True),
+    ("delta_be", "ΔBé per day", "°Bé/d", 2, False),             # by fermentation (water taken out)
+    ("temp_mean", "Moromi temp., mean", "°C", 1, False),        # since the measurement before
+    ("temp_max", "Moromi temp., highest", "°C", 1, False),
+]
+DAY_MODES = ("value", "change")
+MAX_GAP = 2                     # days: a change per day only from a value at most this far back
+MAX_LAG = 3
 
 FIGURES = [  # key, group, label, unit, decimals
     ("rice_kg", "Plan", "Rice in all", "kg", 2),
@@ -94,6 +117,38 @@ def on_days(pts: list[tuple[float, float]]) -> dict[int, float]:
                 out[d] = y0 + (y1 - y0) * (d - x0) / (x1 - x0)
                 break
     return out
+
+
+def day_values(rows: list[dict], key: str) -> dict[int, float]:
+    """{whole moromi day: value} of the valid measurements (rows of the
+    analysis); acidity and amino from the measurement's own data."""
+    per = {}
+    for r in rows:
+        if r.get("excluded") or _f(r.get("moromi_day")) is None:
+            continue
+        v = _f((r.get("data") or {}).get(key)) if key in ("acidity", "amino") else _f(r.get(key))
+        if v is not None:
+            per.setdefault(round(r["moromi_day"]), []).append(v)
+    return {d: sum(v) / len(v) for d, v in sorted(per.items())}
+
+
+def changes(vals: dict[int, float]) -> dict[int, float]:
+    """The change per day on each day since the day with a value before (at most MAX_GAP back)."""
+    days, out = sorted(vals), {}
+    for a, b in zip(days, days[1:]):
+        if b - a <= MAX_GAP:
+            out[b] = (vals[b] - vals[a]) / (b - a)
+    return out
+
+
+def day_pairs(rows: list[dict], x: str, y: str, xmode="value", ymode="value", lag: int = 0) -> list[tuple]:
+    """[(day, x on the day, y LAG days later)] of one batch."""
+    xv, yv = day_values(rows, x), day_values(rows, y)
+    if xmode == "change":
+        xv = changes(xv)
+    if ymode == "change":
+        yv = changes(yv)
+    return [(d, xv[d], yv[d + lag]) for d in sorted(xv) if d + lag in yv]
 
 
 def stats(values) -> dict:

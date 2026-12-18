@@ -91,6 +91,49 @@ class Correlation(unittest.TestCase):
         self.assertTrue(all("q" in c for c in m["cells"]))
 
     @unittest.skipIf(flask is None, "Flask not installed")
+    def test_within(self):
+        lin = [(d, float(d), 2.0 * d) for d in range(1, 7)]
+        g = {1: lin, 2: [(d, x + 10, y + 50) for d, x, y in lin], 3: [(1, 5.0, 5.0)]}   # 3: one day only, left out
+        r = CR.within(g, "pearson")
+        self.assertEqual((r["n"], r["batches"], r["ids"]), (12, 2, [1, 2]))
+        self.assertAlmostEqual(r["r"], 1.0)
+        self.assertAlmostEqual(r["r1x"], 0.5)              # centred -2.5…2.5: 8.75 / 17.5
+        self.assertAlmostEqual(r["n_eff"], 12 * 0.75 / 1.25)
+        self.assertEqual((r["too_few"], r["few"]), (False, True))     # 7.2 - 1 left
+        self.assertEqual(r["p"], 0.0)
+        self.assertAlmostEqual(r["points"][6]["cx"], -2.5)  # batch 2 around its own mean
+        self.assertAlmostEqual(CR.within(g, "spearman")["r"], 1.0)
+        one = CR.within({1: lin}, "pearson")                # 6 days with a trend: about 3.6 independent
+        self.assertEqual((one["too_few"], one["r"]), (True, None))
+        self.assertAlmostEqual(one["n_eff"], 3.6)
+        alt = [(d, float((-1) ** d), float((-1) ** d) + 0.1 * (d % 3)) for d in range(1, 13)]
+        a = CR.within({1: alt}, "pearson")                   # r1 of both negative: their product positive
+        self.assertLess(a["n_eff"], 12)
+        self.assertEqual(CR.within({1: [(d, float(d), 1.0) for d in range(1, 8)]})["flat"], "y")
+
+    def test_day_values(self):
+        from sake import multi as M
+        rows = [{"moromi_day": 1, "baume": 8, "data": {"acidity": 1.0}}, {"moromi_day": 2.1, "baume": 7.4},
+                {"moromi_day": 2.9, "baume": 7.0, "data": {"acidity": 1.2}}, {"moromi_day": 5, "baume": 6, "excluded": True},
+                {"moromi_day": 6, "baume": 5.0}, {"moromi_day": None, "baume": 9}]
+        self.assertEqual(M.day_values(rows, "baume"), {1: 8.0, 2: 7.4, 3: 7.0, 6: 5.0})
+        self.assertEqual(M.day_values(rows, "acidity"), {1: 1.0, 3: 1.2})
+        ch = M.changes({1: 8.0, 3: 7.0, 6: 5.0})
+        self.assertEqual(ch, {3: -0.5})                     # 3 -> 6: more than MAX_GAP days
+        pairs = M.day_pairs(rows, "baume", "baume", "value", "change", 1)
+        self.assertEqual([(d, x) for d, x, _ in pairs], [(1, 8.0), (2, 7.4)])
+        self.assertAlmostEqual(pairs[0][2], -0.6)
+
+    def test_experiment(self):
+        from sake import batch as B
+        self.assertEqual(B.experiment({"what": " koji 25 % ", "var": "koji_pct", "vs": [3, "4", 3, "x", -1]}),
+                         {"what": "koji 25 %", "var": "koji_pct", "vs": [3, 4]})
+        self.assertIsNone(B.experiment({"what": "", "var": "", "vs": [1]}))
+        self.assertIsNone(B.experiment({"var": "drop;table"}))          # not a key: nothing left
+        s = B.clean_settings({"experiment": {"what": "x"}})
+        self.assertEqual(B.clean_settings({"tracker": "t"}, base=s)["experiment"]["what"], "x")   # kept on other changes
+        self.assertIsNone(B.clean_settings({"experiment": None}, base=s)["experiment"])
+
     def test_api(self):
         import brewing
         tmp = tempfile.TemporaryDirectory()
@@ -129,6 +172,27 @@ class Correlation(unittest.TestCase):
         csv = c.get(f"/api/analysis/variables.csv?ids={q}&point=1").get_data(as_text=True)
         self.assertIn("Acidity (mean) [0–5]", csv.splitlines()[0])
         self.assertEqual(len(csv.splitlines()), 7)
+        # the experiment mark and the day values
+        c.put(f"/api/batches/{ids[0]}", json={"settings": {"experiment": {"what": "more koji", "var": "koji_pct", "vs": [ids[1]]}}})
+        lst = {b["id"]: b for b in c.get("/api/analysis/batches").get_json()}
+        self.assertEqual(lst[ids[0]]["experiment"], {"what": "more koji", "var": "koji_pct", "vs": [ids[1]]})
+        self.assertIsNone(lst[ids[1]]["experiment"])
+        v = c.get(f"/api/analysis/variables?ids={q}").get_json()
+        self.assertIn("delta_be", [x["key"] for x in v["day_variables"]])
+        bid = ids[0]
+        t1 = c.get(f"/api/batches/{bid}/analysis").get_json()["settings"]["tomezoe_ts"]     # moromi day 1
+        for d in range(1, 9):
+            c.post(f"/api/batches/{bid}/events", json={"ts": t1 + (d - 1) * 86400 + 3600, "kind": "measurement", "data": {
+                "brix": 20 - d, "sg": 1.06 - 0.005 * d, "acidity": 1.0 + 0.1 * d + 0.05 * (d % 2), "amino": 0.8 + 0.07 * d}})
+        r = c.get(f"/api/analysis/days?ids={bid}&x=acidity&y=amino").get_json()
+        self.assertEqual((r["n"], r["batches"], r["xmode"], r["lag"]), (8, 1, "value", 0))
+        self.assertEqual([p["day"] for p in r["points"]], list(range(1, 9)))
+        self.assertEqual(r["points"][0]["name"], "b0")
+        r = c.get(f"/api/analysis/days?ids={bid}&x=acidity&y=amino&xmode=change&ymode=change&lag=1").get_json()
+        self.assertEqual((r["n"], r["lag"]), (6, 1))         # changes from day 2, y one day later
+        self.assertEqual(c.get(f"/api/analysis/days?ids={bid}&x=acidity&y=acidity").status_code, 400)
+        self.assertEqual(c.get(f"/api/analysis/days?ids={bid}&x=nope&y=amino").status_code, 400)
+        self.assertEqual(c.get(f"/api/analysis/days?ids={bid}&x=acidity&y=amino&lag=9").get_json()["lag"], 0)
 
 
 if __name__ == "__main__":

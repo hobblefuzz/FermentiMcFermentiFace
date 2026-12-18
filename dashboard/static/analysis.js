@@ -24,7 +24,7 @@
     NEG = hexRgb(cssv("--div-neg")); POS = hexRgb(cssv("--div-pos")); MID = hexRgb(cssv("--div-mid"));
   };
   pal();
-  const filter = { status: "", origin: "", tpl: "", q: "" };
+  const filter = { status: "", origin: "", tpl: "", q: "", exp: false };
   const st = { key: "baume", axis: "mday", spread: "sd", ref: "", hi: null };
   let list = null, chart = null;
 
@@ -45,6 +45,7 @@
               `<button class="chip${filter.status === k ? " on" : ""}" data-st="${k}">${l}</button>`).join("")}
             ${[["", "Own & imported"], ["own", "Own"], ["import", "Imported"]].map(([k, l]) =>
               `<button class="chip${filter.origin === k ? " on" : ""}" data-or="${k}">${l}</button>`).join("")}
+            <button class="chip${filter.exp ? " on" : ""}" id="anExp" title="Batches marked as an experiment (Batch settings)">⚗ Experiments</button>
             <select id="anTpl"><option value="">every template</option>${tpls.map(t =>
               `<option${filter.tpl === t ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>
             <input class="txt" id="anQ" placeholder="Search name …" value="${esc(filter.q)}">
@@ -62,12 +63,15 @@
     const rows = () => {
       const q = filter.q.trim().toLowerCase();
       const R = list.filter(b => (!filter.status || b.status === filter.status) && (!filter.tpl || b.template === filter.tpl)
-        && (!filter.origin || (filter.origin === "import") === !!b.origin) && (!q || b.name.toLowerCase().includes(q)));
+        && (!filter.origin || (filter.origin === "import") === !!b.origin) && (!q || b.name.toLowerCase().includes(q))
+        && (!filter.exp || !!b.experiment));
       $("anList").innerHTML = R.length ? `<div class="tablewrap"><table class="list sntable">
         <thead><tr><th class="pick"><input type="checkbox" id="anAll" title="All shown"></th><th>Batch</th><th class="wide">Template</th><th>Started</th>
           <th class="wide">Status</th><th>Moromi days</th><th class="wide">Measurements</th><th class="wide">Origin</th></tr></thead>
         <tbody>${R.map(b => `<tr data-id="${b.id}"><td class="pick"><input type="checkbox" data-pick="${b.id}"${picked.has(b.id) ? " checked" : ""}></td>
-          <td class="nm"><b>${esc(b.name)}</b></td><td class="nm wide">${esc(b.template || "–")}</td><td>${day(b.started)}</td>
+          <td class="nm"><b>${esc(b.name)}</b>${b.experiment ? ` <span class="chip xchip" title="${esc("Experiment — varied: " + (b.experiment.what || "–"))}">⚗ ${esc(b.experiment.what || "experiment")}</span>`
+            + ((b.experiment.vs || []).length ? ` <button class="chip" data-xpick="${b.id}" title="Pick this batch with the ${b.experiment.vs.length} it is compared with">+ compared</button>` : "") : ""}</td>
+          <td class="nm wide">${esc(b.template || "–")}</td><td>${day(b.started)}</td>
           <td class="wide">${esc(b.status)}</td><td>${b.moromi_days == null ? "–" : fx(b.moromi_days, 1)}</td><td class="wide">${b.measurements}</td>
           <td class="wide"${b.origin ? ` title="${esc(`from ${b.origin.app || "another dashboard"}, exported ${day(b.origin.exported)}, imported ${day(b.origin.imported)}`)}"` : ""}>
             ${b.origin ? "imported" : "own"}</td></tr>`).join("")}</tbody></table></div>`
@@ -75,8 +79,13 @@
       $("anList").querySelectorAll("input[data-pick]").forEach(cb => cb.onchange = () => {
         cb.checked ? picked.add(+cb.dataset.pick) : picked.delete(+cb.dataset.pick); sum();
       });
+      $("anList").querySelectorAll("[data-xpick]").forEach(bt => bt.onclick = () => {
+        const b = list.find(x => x.id === +bt.dataset.xpick);
+        [b.id, ...b.experiment.vs].filter(id => list.some(x => x.id === id)).forEach(id => picked.add(id));
+        rows(); sum();
+      });
       $("anList").querySelectorAll("tr[data-id]").forEach(tr => tr.onclick = e => {
-        if (e.target.closest("input")) return;
+        if (e.target.closest("input, button")) return;
         const cb = tr.querySelector("input"); cb.checked = !cb.checked; cb.onchange();
       });
       if ($("anAll")) $("anAll").onchange = () => {
@@ -87,6 +96,7 @@
     va.querySelectorAll("[data-st]").forEach(b => b.onclick = () => { filter.status = b.dataset.st; view(ids); });
     va.querySelectorAll("[data-or]").forEach(b => b.onclick = () => { filter.origin = b.dataset.or; view(ids); });
     $("anTpl").onchange = () => { filter.tpl = $("anTpl").value; rows(); };
+    $("anExp").onclick = () => { filter.exp = !filter.exp; view(ids); };
     $("anQ").oninput = () => { filter.q = $("anQ").value; rows(); };
     $("anGo").onclick = () => {
       const keep = list.filter(b => picked.has(b.id)).sort((a, b) => a.started - b.started).map(b => b.id);   // oldest first
@@ -236,7 +246,20 @@
     + "would be by chance (the values of the one shuffled against the other). The more pairs you look at, the more show up by "
     + "chance: q is p corrected for every pair looked at in this session (Benjamini-Hochberg). Control: the relation with a "
     + "third quantity taken out of both (partial correlation). Exploratory: a relation over batches says nothing about cause.";
-  const cs = { x: null, y: null, z: "", method: "spearman", mat: "", pick: null };
+  const cs = { x: null, y: null, z: "", method: "spearman", mat: "", pick: null, mode: "batches" };
+  const ds = { x: "temp_mean", y: "delta_be", xmode: "value", ymode: "value", lag: 0, off: new Set() };
+  let DY = {};
+  const DAY_HELP = "Two day values within the batches: the measurements on their moromi day (several on one day: their mean; "
+    + "nothing made up between measurements; the moromi temperature: its mean or highest value since the measurement before). "
+    + "Level quantities like Baumé or ABV mostly just move with the time, so by default "
+    + "their change per day counts (since the day with a value before, at most 2 days back). Lag: x on a day against y that many "
+    + "days later. Several batches: each around its own mean, so only what goes along within a batch counts, not differences "
+    + "between the batches. Days follow each other and are not independent: the interval and p use the effective number of "
+    + "points from the autocorrelation of both (Bretherton et al. 1999), and one degree of freedom less for each further batch. "
+    + "Exploratory: a relation over the days says nothing about cause.";
+  const modeBar = () => `<div class="ivfilter corrmode">${[["batches", "Over batches"], ["days", "Days within batches"]].map(([k, l]) =>
+    `<button class="chip${cs.mode === k ? " on" : ""}" data-cmode="${k}">${l}</button>`).join("")}</div>`;
+  const wireMode = (box, again) => box.querySelectorAll("[data-cmode]").forEach(b => b.onclick = () => { cs.mode = b.dataset.cmode; again(); });
   let V = null, Vkey = "", P = {}, MX = {};
   const sign = (r, d = 2) => (r > 0 ? "+" : r < 0 ? "−" : "±") + fx(Math.abs(r), d);
   const pfmt = p => p == null ? "–" : p < 0.001 ? "< 0.001" : fx(p, p < 0.01 ? 3 : 2);
@@ -253,7 +276,8 @@
     const box = $("anCorrBox");
     if (!box) return;
     const key = ids.join(",");
-    if (Vkey !== key) { V = await api("GET", `/api/analysis/variables?ids=${key}`); Vkey = key; P = {}; MX = {}; }
+    if (Vkey !== key) { V = await api("GET", `/api/analysis/variables?ids=${key}`); Vkey = key; P = {}; MX = {}; DY = {}; }
+    if (cs.mode === "days") return dayCorr(ids, colour, no);
     const vars = V.variables, byKey = Object.fromEntries(vars.map(v => [v.key, v]));
     const vals = k => Object.values(V.values[k] || {}).filter(v => v != null);
     const nOf = k => vals(k).length;
@@ -306,6 +330,7 @@
     box.innerHTML = `<div class="card-head"><div class="htitle"><h2>Correlation</h2><span class="help" data-tip="${esc(CORR_HELP)}">?</span></div>
         <div class="headbtns"><a class="btnlink" href="/api/analysis/variables.csv?ids=${key}" title="Every quantity per batch — German Excel: ; and a decimal comma">⬇ CSV</a>
           <a class="btnlink" href="/api/analysis/variables.csv?ids=${key}&point=1" title="Comma-separated, decimal point">⬇ CSV (point)</a></div></div>
+      ${modeBar()}
       <div class="corrsel">
         <label>X <select id="anX">${opts(cs.x)}</select></label>
         <label>Y <select id="anY">${opts(cs.y)}</select></label>
@@ -320,6 +345,7 @@
       </div>
       <div class="legend">${R.points.some(p => !colour(p.id)) ? `<span class="lgi dot"><i style="--c:${NEUTRAL}"></i>batch</span>` : ""}
         ${R.points.some(p => p.imported) ? `<span class="lgi"><i class="ring" style="--c:${NEUTRAL}"></i>imported</span>` : ""}
+        ${R.points.some(p => p.experiment) ? `<span class="lgi"><i class="ring xr" style="--c:${MEAN}"></i>⚗ experiment</span>` : ""}
         ${D.batches.filter(b => colour(b.id)).map(b => `<span class="lgi">${no(b.id)} ${esc(b.name)}</span>`).join("")}
         ${cs.method === "pearson" && R.r != null && !cs.z ? `<span class="lgi dash"><i style="--c:${MEAN}"></i>straight line (least squares)</span>` : ""}</div>
       ${missing.length ? `<p class="hint">Without both values: ${missing.map(esc).join(", ")}.</p>` : ""}
@@ -331,6 +357,7 @@
       <div id="anMx"></div>
       ${left.length ? `<p class="hint">Left out (fewer than ${V.min_n} batches with values, or the same in all): ${left.map(esc).join(", ")}.</p>` : ""}`;
     const again = () => corr(ids, colour, no).catch(fail);
+    wireMode(box, again);
     $("anX").onchange = () => { cs.x = $("anX").value; if (cs.x === cs.y) cs.y = vars.find(v => v.key !== cs.x && ok(v.key))?.key || cs.y; again(); };
     $("anY").onchange = () => { cs.y = $("anY").value; if (cs.x === cs.y) cs.x = vars.find(v => v.key !== cs.y && ok(v.key))?.key || cs.x; again(); };
     $("anZ").onchange = () => { cs.z = $("anZ").value; again(); };
@@ -345,6 +372,136 @@
     if ($("anSeenReset")) $("anSeenReset").onclick = e => { e.preventDefault(); sessionStorage.removeItem(seenKey(key)); again(); };
     scatterHover(R, lab);
     await matrix(key, mKeys, lab, again);
+  }
+
+  // ───────── days within the batches (sake/correlation.py within)
+  async function dayCorr(ids, colour, no) {
+    const box = $("anCorrBox"), key = ids.join(","), DV = V.day_variables, byK = Object.fromEntries(DV.map(v => [v.key, v]));
+    const on = D.batches.filter(b => !ds.off.has(b.id));
+    const dk = `${on.map(b => b.id).join(",")}|${ds.x}|${ds.xmode}|${ds.y}|${ds.ymode}|${ds.lag}|${cs.method}`;
+    let R = DY[dk], err = "";
+    if (!R && on.length) {
+      try { R = DY[dk] = await api("GET", `/api/analysis/days?ids=${on.map(b => b.id).join(",")}&x=${ds.x}&y=${ds.y}&xmode=${ds.xmode}`
+        + `&ymode=${ds.ymode}&lag=${ds.lag}&method=${cs.method}`); }
+      catch (e) { err = e.message; }
+    }
+    const unit = (v, mode) => mode === "change" ? (v.unit ? `${v.unit}/d` : "per day") : v.unit;
+    const lab = (k, mode, lag) => { const v = byK[k]; return `${v.label}${mode === "change" ? ", change per day" : ""}${unit(v, mode) ? ` [${unit(v, mode)}]` : ""}${lag ? ` · ${lag} day${lag === 1 ? "" : "s"} later` : ""}`; };
+    const sel = (id, k) => `<select id="${id}">${DV.map(v => `<option value="${v.key}"${v.key === k ? " selected" : ""}>${esc(v.label)}</option>`).join("")}</select>`;
+    const msel = (id, m) => `<select id="${id}">${[["value", "value"], ["change", "change per day"]].map(([k, l]) => `<option value="${k}"${k === m ? " selected" : ""}>${l}</option>`).join("")}</select>`;
+    const sym = cs.method === "spearman" ? "ρ" : "r", mname = cs.method === "spearman" ? "Spearman" : "Pearson";
+    let stats = "";
+    if (err) stats = `<p class="hint">${esc(err)}</p>`;
+    else if (!R) stats = '<p class="hint">Switch at least one batch on.</p>';
+    else if (R.flat) stats = `<p class="hint">${esc(R.flat === "x" ? byK[ds.x].label : byK[ds.y].label)} does not vary within the batches: nothing to relate.</p>`;
+    else {
+      const neff = R.n_eff == null ? "–" : fx(R.n_eff, 1);
+      stats = (R.r == null ? `<p class="hint">${R.n} day${R.n === 1 ? "" : "s"} with both values${R.n_eff != null ? `, but only about ${neff} independent ones`
+          : ""}${R.batches > 1 ? ` in ${R.batches} batches` : ""}. A coefficient from ${R.min_n} effective points on${R.batches > 1 ? " (after one for each further batch)" : ""}.</p>`
+        : `<div class="corrhero"><span class="dim">${mname} ${sym} within ${R.batches > 1 ? "the batches" : "the batch"}</span><b>${sign(R.r)}</b>
+          <span>${esc(R.words)} relation</span></div>`)
+        + `<div class="corrrows">
+          ${R.r != null ? `<div class="trow"><span>95 % interval</span><b>${R.ci ? `${sign(R.ci[0])} … ${sign(R.ci[1])}` : "–"}</b></div>
+          <div class="trow"><span>p <small class="dim">(t, effective n)</small></span><b>${pfmt(R.p)}</b></div>` : ""}
+          <div class="trow"><span>Days with both values</span><b>${R.n}</b></div>
+          <div class="trow"><span>… as independent points</span><b>${neff}</b></div>
+          <div class="trow"><span>Day to next day <small class="dim">(x · y)</small></span><b>${R.r1x == null ? "–" : sign(R.r1x)} · ${R.r1y == null ? "–" : sign(R.r1y)}</b></div>
+          <div class="trow"><span>Batches</span><b>${R.batches} of ${on.length}</b></div>
+        </div>
+        <p class="hint">${R.few ? "Few independent points: the interval is wide. " : ""}${R.batches > 1 ? "Each batch around its own mean: differences between the batches do not count. " : ""}Exploratory: what goes along over the days can come from anything that changed with the time — it says nothing about cause.</p>`;
+    }
+    box.innerHTML = `<div class="card-head"><div class="htitle"><h2>Correlation</h2><span class="help" data-tip="${esc(DAY_HELP)}">?</span></div></div>
+      ${modeBar()}
+      <div class="corrsel">
+        <label>X ${sel("dyX", ds.x)}</label><label>as ${msel("dyXm", ds.xmode)}</label>
+        <label>Y ${sel("dyY", ds.y)}</label><label>as ${msel("dyYm", ds.ymode)}</label>
+        <label>Y later by <select id="dyLag">${Array.from({ length: V.max_lag + 1 }, (_, i) => `<option value="${i}"${i === ds.lag ? " selected" : ""}>${i} day${i === 1 ? "" : "s"}</option>`).join("")}</select></label>
+        <span class="ivfilter">${[["spearman", "Spearman ρ"], ["pearson", "Pearson r"]].map(([k, l]) =>
+          `<button class="chip${cs.method === k ? " on" : ""}" data-method="${k}">${l}</button>`).join("")}</span>
+      </div>
+      <div class="ivfilter"><span class="dim">Batches:</span>${D.batches.map(b => {
+        const n = R && R.per_batch ? (R.per_batch.find(x => x.id === b.id) || {}).n : null;
+        return `<button class="chip${ds.off.has(b.id) ? "" : " on"}" data-dyb="${b.id}">${no(b.id)} ${esc(b.name)}${n != null ? ` <small>${n}</small>` : ""}</button>`;
+      }).join("")}</div>
+      <div class="corrgrid">
+        <div class="chart-wrap" id="anScW">${R && !err ? dayScatter(R, colour, lab) : ""}<div class="tip" id="anScT" hidden></div></div>
+        <div class="corrstats">${stats}</div>
+      </div>
+      ${R && R.points.length ? `<div class="legend">${R.points.some(p => !colour(p.id)) ? `<span class="lgi dot"><i style="--c:${NEUTRAL}"></i>a day of a batch</span>` : ""}
+        ${R.points.some(p => p.imported && !colour(p.id)) ? `<span class="lgi"><i class="ring" style="--c:${NEUTRAL}"></i>imported</span>` : ""}
+        ${D.batches.filter(b => colour(b.id) && R.points.some(p => p.id === b.id)).map(b => `<span class="lgi dot"><i style="--c:${colour(b.id)}"></i>${esc(b.name)}</span>`).join("")}
+        ${R.batches > 1 ? "<span>each batch around its own mean</span>" : ""}</div>` : ""}`;
+    const again = () => corr(ids, colour, no).catch(fail);
+    wireMode(box, again);
+    const setVar = (axis, k) => { ds[axis] = k; ds[axis + "mode"] = byK[k].level ? "change" : "value"; };
+    $("dyX").onchange = () => { setVar("x", $("dyX").value); again(); };
+    $("dyY").onchange = () => { setVar("y", $("dyY").value); again(); };
+    $("dyXm").onchange = () => { ds.xmode = $("dyXm").value; again(); };
+    $("dyYm").onchange = () => { ds.ymode = $("dyYm").value; again(); };
+    $("dyLag").onchange = () => { ds.lag = +$("dyLag").value; again(); };
+    box.querySelectorAll("[data-method]").forEach(b => b.onclick = () => { cs.method = b.dataset.method; again(); });
+    box.querySelectorAll("[data-dyb]").forEach(b => b.onclick = () => {
+      const id = +b.dataset.dyb; ds.off.has(id) ? ds.off.delete(id) : ds.off.add(id); again();
+    });
+    if (R && !err) dayHover(R, lab);
+  }
+
+  // the day values: one batch as they are; several each around its own mean (what the coefficient looks at)
+  function dayPts(R) {
+    const by = {};
+    R.points.forEach(p => (by[p.id] = by[p.id] || []).push(p));
+    const many = R.batches > 1;
+    return R.points.map(p => {
+      const g = by[p.id], mx = g.reduce((s, q) => s + q.x, 0) / g.length, my = g.reduce((s, q) => s + q.y, 0) / g.length;
+      return { ...p, px: many ? p.x - mx : p.x, py: many ? p.y - my : p.y };
+    });
+  }
+
+  function dayScatter(R, colour, lab) {
+    const pts = dayPts(R);
+    [W, H] = ($("anCorrBox").clientWidth || 800) < 560 ? [370, 300] : [560, 340];
+    if (!pts.length) return '<p class="hint">No day has both values.</p>';
+    const pad = (a, b) => { const s = (b - a) || Math.abs(a) * 0.1 || 1; return [a - s * 0.06, b + s * 0.06]; };
+    const tx = ticks(...pad(Math.min(...pts.map(p => p.px)), Math.max(...pts.map(p => p.px))));
+    const ty = ticks(...pad(Math.min(...pts.map(p => p.py)), Math.max(...pts.map(p => p.py))));
+    const X = v => ML + (v - tx.lo) / (tx.hi - tx.lo) * (W - ML - MR), Y = v => MT + (1 - (v - ty.lo) / (ty.hi - ty.lo)) * (H - MT - MB);
+    const dx = Math.max(0, -Math.floor(Math.log10(tx.step) + 1e-9)), dy = Math.max(0, -Math.floor(Math.log10(ty.step) + 1e-9));
+    const many = R.batches > 1, lx = lab(R.x, R.xmode, 0) + (many ? " − batch mean" : ""), ly = lab(R.y, R.ymode, R.lag) + (many ? " − batch mean" : "");
+    const order = pts.map((p, i) => [p, i]).sort((a, b) => (colour(a[0].id) ? 1 : 0) - (colour(b[0].id) ? 1 : 0));
+    const marks = order.map(([p]) => {
+      const c = colour(p.id);
+      return c ? `<circle class="dpt" style="--c:${c}" cx="${X(p.px)}" cy="${Y(p.py)}" r="5"/>`
+        : `<circle class="pt${p.imported ? " imp" : ""}" cx="${X(p.px)}" cy="${Y(p.py)}" r="4.5"/>`;
+    }).join("");
+    const hits = pts.map((p, i) => `<circle class="hit" data-i="${i}" cx="${X(p.px)}" cy="${Y(p.py)}" r="10"/>`).join("");
+    return `<svg class="scatter" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(ly)} over ${esc(lx)}, one point per day">
+      <rect class="sbg" x="${ML}" y="${MT}" width="${W - ML - MR}" height="${H - MT - MB}" rx="4"/>
+      ${tx.ticks.map(v => `<line class="g" x1="${X(v)}" x2="${X(v)}" y1="${MT}" y2="${H - MB}"/><text class="tk" x="${X(v)}" y="${H - MB + 15}" text-anchor="middle">${fx(v, dx)}</text>`).join("")}
+      ${ty.ticks.map(v => `<line class="g" x1="${ML}" x2="${W - MR}" y1="${Y(v)}" y2="${Y(v)}"/><text class="tk" x="${ML - 6}" y="${Y(v) + 3.5}" text-anchor="end">${fx(v, dy)}</text>`).join("")}
+      <text class="al" x="${(ML + W - MR) / 2}" y="${H - 6}" text-anchor="middle">${esc(lx)}</text>
+      <text class="al" transform="translate(13 ${(MT + H - MB) / 2}) rotate(-90)" text-anchor="middle">${esc(ly)}</text>
+      ${marks}${hits}</svg>`;
+  }
+
+  function dayHover(R, lab) {
+    const wrap = $("anScW"), tip = $("anScT"), svg = wrap && wrap.querySelector("svg");
+    if (!svg) return;
+    const pts = dayPts(R), dec = k => (V.day_variables.find(v => v.key === k) || {}).decimals ?? 2;
+    const show = el => {
+      const p = pts[+el.dataset.i];
+      tip.innerHTML = `<div class="t">${esc(p.name)} · moromi day ${p.day}</div>
+        <div class="trow"><span>${esc(lab(R.x, R.xmode, 0))}</span><b>${fx(p.x, dec(R.x) + (R.xmode === "change" ? 1 : 0))}</b></div>
+        <div class="trow"><span>${esc(lab(R.y, R.ymode, 0))}${R.lag ? `, day ${p.day + R.lag}` : ""}</span><b>${fx(p.y, dec(R.y) + (R.ymode === "change" ? 1 : 0))}</b></div>`;
+      const b = svg.getBoundingClientRect(), w = wrap.getBoundingClientRect(), k = b.width / W;
+      tip.hidden = false;
+      const left = b.left - w.left + (+el.getAttribute("cx")) * k, top = b.top - w.top + (+el.getAttribute("cy")) * k;
+      tip.style.left = Math.max(tip.offsetWidth / 2 + 2, Math.min(w.width - tip.offsetWidth / 2 - 2, left)) + "px";
+      tip.style.top = (top > tip.offsetHeight + 24 ? top - tip.offsetHeight - 14 : top + 16) + "px";
+    };
+    svg.querySelectorAll("circle.hit").forEach(c => {
+      c.onmouseenter = () => show(c); c.onclick = () => show(c);
+      c.onmouseleave = () => { tip.hidden = true; };
+    });
   }
 
   function ticks(lo, hi, n = 5) {
@@ -376,10 +533,10 @@
     }
     const order = [...pts].sort((a, b) => (colour(a.id) ? 1 : 0) - (colour(b.id) ? 1 : 0));   // highlighted on top
     const marks = order.map(p => {
-      const c = colour(p.id), x = X(p.x), y = Y(p.y);
-      if (!c) return `<circle class="pt${p.imported ? " imp" : ""}" cx="${x}" cy="${y}" r="5.5"/>`;
+      const c = colour(p.id), x = X(p.x), y = Y(p.y), xr = p.experiment ? `<circle class="xring" cx="${x}" cy="${y}" r="${c ? 13 : 9.5}"/>` : "";
+      if (!c) return `${xr}<circle class="pt${p.imported ? " imp" : ""}" cx="${x}" cy="${y}" r="5.5"/>`;
       const i = D.batches.length ? st.hi.indexOf(p.id) + 1 : 0;
-      return `<g class="hpt${p.imported ? " imp" : ""}" style="--c:${c}"><circle cx="${x}" cy="${y}" r="9"/><text x="${x}" y="${y + 3.6}">${i}</text></g>`;
+      return `${xr}<g class="hpt${p.imported ? " imp" : ""}" style="--c:${c}"><circle cx="${x}" cy="${y}" r="9"/><text x="${x}" y="${y + 3.6}">${i}</text></g>`;
     }).join("");
     const hits = pts.map(p => `<circle class="hit" data-id="${p.id}" cx="${X(p.x)}" cy="${Y(p.y)}" r="14"/>`).join("");
     return `<svg class="scatter" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(lab(cs.y))} over ${esc(lab(cs.x))}, one point per batch">
@@ -397,6 +554,7 @@
     const show = el => {
       const p = R.points.find(q => q.id === +el.dataset.id), dec = k => (V.variables.find(v => v.key === k) || {}).decimals ?? 2;
       tip.innerHTML = `<div class="t">${esc(p.name)}${p.imported ? " · imported" : ""}</div>
+        ${p.experiment ? `<div class="trow"><span>⚗ varied</span><b>${esc(p.experiment.what || "–")}</b></div>` : ""}
         <div class="trow"><span>${esc(lab(cs.x))}</span><b>${fx(p.x, dec(cs.x))}</b></div>
         <div class="trow"><span>${esc(lab(cs.y))}</span><b>${fx(p.y, dec(cs.y))}</b></div>
         ${cs.z ? `<div class="trow"><span>${esc(lab(cs.z))}</span><b>${p.z == null ? "–" : fx(p.z, dec(cs.z))}</b></div>` : ""}`;

@@ -1892,6 +1892,8 @@ def _x_batch_in(c, b: dict, i: int, plan_in, tmap: dict, notes: list, origin: di
         frozen = P.upgrade_frozen(f, info) if isinstance(f, dict) and {"stages", "sums"} <= set(f) else P.compute(plan)
     settings = B.clean_settings({**(b["settings"] if isinstance(b.get("settings"), dict) else {}), "tracker": "",
                                  **({"origin": origin} if origin else {})})
+    if settings.get("experiment"):                 # the batches it was compared with are the other dashboard's
+        settings["experiment"]["vs"] = []
     settings["moves"] = {ren.get(k, k): v for k, v in settings["moves"].items()}     # before schema 11
     tref = b.get("template") if isinstance(b.get("template"), dict) else {}
     tid = tmap.get(str(tref.get("uid")))

@@ -130,6 +130,8 @@ S = SUMMARY = {
     "brewing.analysis_correlation": "Two quantities over the batches (?ids=…&x=…&y=…&method=spearman|pearson&control=…): "
                                     "coefficient, 95 % interval, permutation p",
     "brewing.analysis_matrix": "Every pair of up to 15 quantities (?ids=…&vars=a,b,…&method=…): r, n, p, q (Benjamini-Hochberg)",
+    "brewing.analysis_days": "Two day values within the batches (?ids=…&x=…&y=…&xmode=value|change&ymode=…&lag=0..3&method=…): "
+                             "each batch centred, r with the effective n from the autocorrelation",
     "brewing.lab_pasteur_model": {"GET": "Pasteurisation: the PU model (t_ref, T_ref, z, target PU, lower bound)",
                                   "PUT": "Change the PU model ({reset: true}: the defaults)"},
     "brewing.lab_pasteur_calc": "PU of planned phases or measured readings, the estimate (hold needed at the peak), the table 50–70 °C",

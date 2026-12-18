@@ -955,3 +955,12 @@ table.tirows td { font-variant-numeric:tabular-nums; }
 .tiproc a { color:var(--accent); }
 .tiused { font-size:.82rem; color:var(--dim); margin:.2rem 0; }
 .ivfilter.timeth { margin:.1rem 0 .55rem; }
+
+/* ── Experiment tag, correlation of day values (analysis.js) */
+.chip.xchip { cursor:default; padding:.05rem .45rem; font-size:.78rem; }
+.xvs summary { cursor:pointer; color:var(--dim); font-size:.88rem; margin:.2rem 0; }
+.xvslist { display:flex; flex-direction:column; gap:.15rem; max-height:12rem; overflow:auto; padding:.2rem 0; }
+.corrmode { margin:.2rem 0 .6rem; }
+svg.scatter circle.xring { fill:none; stroke:var(--fg); stroke-width:1.5; stroke-dasharray:2.5 2.5; opacity:.8; }
+svg.scatter circle.dpt { fill:var(--c); stroke:var(--well); stroke-width:1.5; }
+.legend .lgi i.ring.xr { border-style:dashed; }

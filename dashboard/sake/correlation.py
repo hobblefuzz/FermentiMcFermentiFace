@@ -17,6 +17,12 @@ for the Analysis view. Exploratory: a correlation says nothing about cause.
   bh          Benjamini-Hochberg q-values for several tests
   strength    words after Cohen (1988): below .1 none, .3 weak, .5 moderate,
               else strong
+  within      days within batches: each batch centred on its own means
+              (Spearman: on its own ranks first), pooled; neighbouring days
+              are not independent, so the interval and p use the effective
+              number n_eff = n (1 - r1x r1y) / (1 + r1x r1y) from the lag-1
+              autocorrelations of x and y (Bretherton et al. 1999), and one
+              degree of freedom more for each batch beyond the first
 
 No library beyond the standard one.
 """
@@ -213,6 +219,50 @@ def pair(xs: dict, ys: dict, method="spearman", zs: dict | None = None, perms: i
         r = coef(x, y, method)
         p = p_perm(x, y, method, perms) if r is not None else None
     out.update({"r": r, "ci": ci(r, n, method, 1 if zs is not None else 0), "p": p, "words": strength(r)})
+    return out
+
+
+def _lag1(series: list[list[tuple[int, float]]]) -> float | None:
+    """Lag-1 autocorrelation over the batches: neighbouring days of the same
+    batch (centred values) against all centred values."""
+    num = sum(a * b for s in series for (d0, a), (d1, b) in zip(s, s[1:]) if d1 - d0 == 1)
+    den = sum(a * a for s in series for _, a in s)
+    pairs = sum(1 for s in series for (d0, _), (d1, _) in zip(s, s[1:]) if d1 - d0 == 1)
+    return num / den if den > 1e-12 and pairs >= 2 else None
+
+
+def within(groups: dict, method="spearman") -> dict:
+    """groups: {batch id: [(day, x, y)]} -> the pooled within-batch coefficient
+    with n_eff; per point the centred values (cx, cy) as used."""
+    method = method if method in METHODS else "spearman"
+    used = {k: sorted(v) for k, v in groups.items() if len(v) >= 2}
+    n, k = sum(len(v) for v in used.values()), len(used)
+    out = {"n": n, "batches": k, "ids": list(used), "method": method, "r": None, "ci": None, "p": None, "words": "",
+           "n_eff": None, "r1x": None, "r1y": None, "flat": None, "too_few": True, "few": False, "points": []}
+    sx, sy = [], []
+    for bid, v in used.items():
+        xs, ys = [p[1] for p in v], [p[2] for p in v]
+        if method == "spearman":
+            xs, ys = ranks(xs), ranks(ys)
+        cx, cy = _centre(xs), _centre(ys)
+        sx.append([(p[0], a) for p, a in zip(v, cx)])
+        sy.append([(p[0], b) for p, b in zip(v, cy)])
+        out["points"] += [{"id": bid, "day": p[0], "x": p[1], "y": p[2], "cx": a, "cy": b} for p, a, b in zip(v, cx, cy)]
+    allx, ally = [a for s in sx for _, a in s], [b for s in sy for _, b in s]
+    for name, v in (("x", allx), ("y", ally)):
+        if n >= 2 and max(v) - min(v) <= 1e-12:
+            out["flat"] = name
+            return out
+    r1x, r1y = _lag1(sx), _lag1(sy)
+    prod = (r1x or 0.0) * (r1y or 0.0)
+    n_eff = n * (1 - prod) / (1 + prod) if prod > 0 else float(n)
+    out.update(r1x=r1x, r1y=r1y, n_eff=n_eff)
+    left = n_eff - (k - 1)                  # what the centring leaves
+    out["too_few"], out["few"] = left < MIN_N, MIN_N <= left < FEW_N
+    if out["too_few"] or n < 3:
+        return out
+    r = pearson(allx, ally)
+    out.update(r=r, ci=ci(r, n_eff, method, k - 1), p=p_t(r, n_eff, k - 1), words=strength(r))
     return out
 
 
