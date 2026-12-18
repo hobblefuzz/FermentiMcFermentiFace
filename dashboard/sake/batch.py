@@ -253,6 +253,10 @@ def clean_settings(new, base=None) -> dict:
         mv = new.get("moves") if isinstance(new.get("moves"), dict) else {}
         out["moves"] = {str(k)[:60]: num(v) for k, v in mv.items() if num(v) is not None}
     out["moves"] = dict(out.get("moves") or {})
+    org = new.get("origin") if "origin" in new else (base or {}).get("origin")
+    if isinstance(org, dict):                # where an imported batch came from (set by the import)
+        out["origin"] = {"app": str(org.get("app") or "")[:60], "exported": num(org.get("exported")),
+                         "imported": num(org.get("imported"))}
     return out
 
 

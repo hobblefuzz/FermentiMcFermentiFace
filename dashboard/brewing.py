@@ -1839,7 +1839,8 @@ def import_bundle(d, dry=False) -> dict:
                 out["templates"].append({"id": tid, "name": new, **({"from": name} if new != name else {})})
 
             for i, b in enumerate(batches_in):
-                out["batches"].append(_x_batch_in(c, b, i, plan_in, tmap, out["notes"]))
+                out["batches"].append(_x_batch_in(c, b, i, plan_in, tmap, out["notes"],
+                                                  {"app": out["app"], "exported": out["exported"], "imported": time.time()}))
             if dry:
                 raise _DryRun
     except _DryRun:
@@ -1847,7 +1848,7 @@ def import_bundle(d, dry=False) -> dict:
     return out
 
 
-def _x_batch_in(c, b: dict, i: int, plan_in, tmap: dict, notes: list) -> dict:
+def _x_batch_in(c, b: dict, i: int, plan_in, tmap: dict, notes: list, origin: dict | None = None) -> dict:
     name = str(b.get("name") or "").strip()[:100] or f"Imported batch {i + 1}"
     what = f'batch "{name}"'
     status = b.get("status") if b.get("status") in ("planned", "running", "finished") else "planned"
@@ -1868,7 +1869,8 @@ def _x_batch_in(c, b: dict, i: int, plan_in, tmap: dict, notes: list) -> dict:
     if status != "planned":                        # the amounts as frozen at the start
         f = b.get("frozen")
         frozen = P.upgrade_frozen(f, info) if isinstance(f, dict) and {"stages", "sums"} <= set(f) else P.compute(plan)
-    settings = B.clean_settings({**(b["settings"] if isinstance(b.get("settings"), dict) else {}), "tracker": ""})
+    settings = B.clean_settings({**(b["settings"] if isinstance(b.get("settings"), dict) else {}), "tracker": "",
+                                 **({"origin": origin} if origin else {})})
     settings["moves"] = {ren.get(k, k): v for k, v in settings["moves"].items()}     # before schema 11
     tref = b.get("template") if isinstance(b.get("template"), dict) else {}
     tid = tmap.get(str(tref.get("uid")))
@@ -2209,3 +2211,4 @@ def water_apply():
 import inventory_api  # noqa: E402,F401  (inventory routes on bp; imported last, it uses this module)
 import trace_api  # noqa: E402,F401  (traceability routes on bp, pro mode)
 import sensory_api  # noqa: E402,F401  (Sensory view: sakes and their tastings)
+import analysis_api  # noqa: E402,F401  (Analysis view: several batches side by side)

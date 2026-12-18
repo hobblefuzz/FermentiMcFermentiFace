@@ -784,7 +784,7 @@ table.cmptable tr.grp td { color:var(--fg); font-weight:600; padding-top:.7rem; 
 table.cmptable td.fault { color:#ff5c57; }
 table.cmptable .bar { display:inline-block; height:.5rem; border-radius:2px; background:var(--c); vertical-align:middle; margin-right:.4rem; }
 table.sntable td.pick, table.sntable th.pick { width:1.6rem; padding-right:0; }
-table.sntable td.pick input { transform:scale(1.2); cursor:pointer; accent-color:var(--accent); color-scheme:dark; }
+table.sntable td.pick input, table.sntable th.pick input { transform:scale(1.2); cursor:pointer; accent-color:var(--accent); color-scheme:dark; }
 @media (max-width:600px) {
   .devgrid { grid-template-columns:repeat(2, minmax(0, 1fr)); gap:.3rem .7rem; }
   .devp .devh { font-size:.75rem; }
@@ -792,3 +792,9 @@ table.sntable td.pick input { transform:scale(1.2); cursor:pointer; accent-color
   .devp circle.dot { r:6px; }
   .devp polyline.dline { stroke-width:2.6; }
 }
+
+/* Analysis (analysis.js) */
+.anhi .chip { display:inline-flex; align-items:center; gap:.35rem; }
+.anhi > .dim { font-size:.85rem; margin-right:.2rem; }
+table.cmptable th a { color:var(--fg); text-decoration:none; }
+table.cmptable th a:hover { text-decoration:underline; }
