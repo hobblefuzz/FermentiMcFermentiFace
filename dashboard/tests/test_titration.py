@@ -64,9 +64,26 @@ class Titration(unittest.TestCase):
         self.assertEqual(T.model({"korr_sando": 5, "v_ref": -1})["korr_sando"], 0.0)
         self.assertEqual(T.empty("titration", T.clean("titration", {"smv": 3})), "enter at least one titration (b or a)")
         self.assertEqual(T.clean("titration", {"b1": "1,32", "naoh_lot": "7", "sample": " Moromi "}),
-                         {"b1": 1.32, "naoh_lot": 7, "sample": "Moromi"})
+                         {"b1": 1.32, "naoh_lot": 7, "sample": "Moromi", "method": "ethanol"})
 
     @unittest.skipIf(flask is None, "Flask not installed")
+    def test_formol(self):
+        k = T.model()
+        d = {"method": "formol", "b1": 1.32, "b2": 1.36, "a1": 1.21, "a2": 1.17, "pre_ml": 1.45, "f": 1.0033,
+             "etoh_ml": 25, "etoh_lot": 3, "formol_lot": 4}
+        r = T.titrate(d, k, blank_rec={"id": 1, "ts": 0, "value": 0.05})
+        self.assertEqual((r["method"], r["blank"], r["blank_source"], r["etoh_final"], r["etoh_used_ml"]),
+                         ("formol", 0.0, "none", None, 0.0))           # no ethanol blank, no ethanol
+        self.assertAlmostEqual(r["amino"], 1.19 * 1.0033)               # = a × F for 10 ml (NTA 3-6-2)
+        self.assertEqual(r["checks"], [])
+        self.assertEqual((r["formol_used_ml"], r["formol_stock_ml"]), (10.0, 5.0))   # 2 × 5 ml, half of it stock
+        self.assertAlmostEqual(T.titrate(dict(d, blank=0.02), k)["amino"], 1.17 * 1.0033)   # entered blank still counts
+        c = T.clean("titration", d)
+        self.assertEqual((c["method"], c.get("formol_lot"), "etoh_ml" in c, "etoh_lot" in c), ("formol", 4, False, False))
+        c = T.clean("titration", dict(d, method="x"))
+        self.assertEqual((c["method"], c.get("etoh_lot"), "formol_lot" in c), ("ethanol", 3, False))
+        self.assertEqual(T.method({}), "ethanol")
+
     def test_api(self):
         import brewing
         tmp = tempfile.TemporaryDirectory()
@@ -109,6 +126,16 @@ class Titration(unittest.TestCase):
         self.assertAlmostEqual(t["summary"]["san_do"], 1.34 * f1)
         self.assertEqual(t["batch"], "B")
         self.assertIn(("E1", -50.0, "titration"), moves(etoh))
+        # formol: no ethanol, no ethanol blank; the formalin stock is booked
+        form = item("Formaldehyde solution 37 %", "ml")
+        fo1 = lot(form, 500, "FO1")
+        fm = c.post("/api/lab/records", json={"kind": "titration", "ts": T0 + 3600, "data": {
+            "method": "formol", "naoh_lot": n1, "etoh_lot": e1, "formol_lot": fo1, "a1": 1.21, "a2": 1.17}}).get_json()
+        self.assertEqual((fm["summary"]["method"], fm["summary"]["blank_source"], fm["summary"]["etoh_final"]), ("formol", "none", None))
+        self.assertAlmostEqual(fm["summary"]["amino"], 1.19 * f1)
+        self.assertEqual(moves(form), {("FO1", -5.0, "titration")})
+        self.assertEqual(len(moves(etoh)), 2)                                   # the blank and the ethanol titration only
+        c.delete(f"/api/lab/records/{fm['id']}")
         # a measurement refers to the record
         c.post(f"/api/batches/{bid}/start", json={"ts": T0 - 86400})
         e = c.post(f"/api/batches/{bid}/events", json={"ts": T0 + 3600, "kind": "measurement", "data": {

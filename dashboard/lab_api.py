@@ -15,7 +15,7 @@ A pasteurisation run of a batch is kept in its hiire step (batch event kind
 A titration's result is kept with the record as it was computed when saved
 (data.result: with the F and blank of that time); acidity and amino of a
 measurement or analysis refer to it (data.lab_id). What a lab record uses
-from inventory lots (NaOH ml, ethanol ml, KHP g) is booked as movements of
+from inventory lots (NaOH ml, ethanol ml, KHP g, formalin stock ml) is booked as movements of
 the record (inv_moves.lab_id), not as costs of a batch.
 """
 
@@ -101,7 +101,7 @@ def _eval(c, kind: str, d: dict, ts: float, k: dict | None = None) -> dict:
         et = _lot_item(c, d.get("etoh_lot"))
         return TI.blank(d, k, et and et["purity"])
     fr = _latest(c, "naoh_factor", "naoh_lot", d.get("naoh_lot"), ts)
-    br = _latest(c, "ethanol_blank", "etoh_lot", d.get("etoh_lot"), ts)
+    br = None if TI.method(d) == "formol" else _latest(c, "ethanol_blank", "etoh_lot", d.get("etoh_lot"), ts)
     f_rec = fr and {"id": fr["id"], "ts": fr["ts"], "value": (fr["data"].get("result") or {}).get("f")}
     b_rec = br and {"id": br["id"], "ts": br["ts"], "value": (br["data"].get("result") or {}).get("blank")}
     et = _lot_item(c, d.get("etoh_lot"))
@@ -120,7 +120,8 @@ def _wants(kind: str, d: dict, res: dict) -> list[tuple]:
     if kind == "ethanol_blank":
         return [(d.get("etoh_lot"), res["etoh_used_ml"], "ml", "ethanol"), (d.get("naoh_lot"), res["naoh_ml"], "ml", "NaOH")]
     if kind == "titration":
-        return [(d.get("naoh_lot"), res["naoh_ml"], "ml", "NaOH"), (d.get("etoh_lot"), res["etoh_used_ml"], "ml", "ethanol")]
+        return [(d.get("naoh_lot"), res["naoh_ml"], "ml", "NaOH"), (d.get("etoh_lot"), res["etoh_used_ml"], "ml", "ethanol"),
+                (d.get("formol_lot"), res.get("formol_stock_ml") or 0.0, "ml", "formalin")]
     return []
 
 
@@ -220,7 +221,7 @@ def _clean(c, kind: str, data, ts: float) -> tuple[dict | None, str | None]:
         err = TI.empty(kind, d)
         if err:
             return None, err
-        for key in ("naoh_lot", "khp_lot", "etoh_lot"):
+        for key in ("naoh_lot", "khp_lot", "etoh_lot", "formol_lot"):
             if d.get(key) and not _lot_item(c, d[key]):
                 return None, f"no such lot ({key.split('_')[0]})"
         d["result"] = _eval(c, kind, d, ts)
@@ -249,7 +250,8 @@ def _summary(kind: str, d: dict, lots=None) -> dict:
         return {k: r.get(k) for k in ("san_do", "amino", "f", "f_source", "blank", "blank_source", "amakara",
                                       "etoh_final")} | {"checks": r.get("checks") or [], "sample": d.get("sample"),
                                                         "smv": d.get("smv"), "event_id": d.get("event_id"),
-                                                        "naoh_lot": d.get("naoh_lot"), "etoh_lot": d.get("etoh_lot")}
+                                                        "naoh_lot": d.get("naoh_lot"), "etoh_lot": d.get("etoh_lot"),
+                                                        "formol_lot": d.get("formol_lot"), "method": TI.method(d)}
     return {}
 
 

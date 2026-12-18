@@ -954,3 +954,4 @@ table.tirows td { font-variant-numeric:tabular-nums; }
 .tiproc li { margin:.15rem 0; }
 .tiproc a { color:var(--accent); }
 .tiused { font-size:.82rem; color:var(--dim); margin:.2rem 0; }
+.ivfilter.timeth { margin:.1rem 0 .55rem; }
