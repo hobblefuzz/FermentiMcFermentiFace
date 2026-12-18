@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import math
 
+from . import tasting as TS
+
 DAY = 86400.0
 COURSES = {  # key: (label, unit, row field)
     "baume": ("Baumé", "°Bé", "baume"),
@@ -35,6 +37,8 @@ FIGURES = [  # key, group, label, unit, decimals
     ("rice_kg", "Plan", "Rice in all", "kg", 2),
     ("koji_pct", "Plan", "Koji share", "%", 0),
     ("water_ratio", "Plan", "Water ratio", "L/kg", 2),
+    ("pitch", "Plan", "Yeast pitch rate", "10⁹ cells/kg rice", 1),
+    ("kin", "Plan", "Koji-kin", "g/kg rice", 2),
     ("moromi_days", "Course", "Moromi days to pressing", "d", 1),
     ("temp_max", "Course", "Moromi temperature, highest", "°C", 1),
     ("temp_mean", "Course", "Moromi temperature, mean", "°C", 1),
@@ -52,6 +56,8 @@ FIGURES = [  # key, group, label, unit, decimals
     ("rating", "Sensory", "Overall (mean)", "/ 10", 1),
     ("tastings", "Sensory", "Tastings", "", 0),
 ]
+# for the correlation also the mean of every tasting scale
+VARIABLES = FIGURES + [("t_" + k, "Sensory", f"{label} (mean)", "0–5", 1) for k, label, *_ in TS.SCALES]
 
 
 def _f(v):
@@ -152,6 +158,9 @@ def figures(batch: dict, a: dict) -> dict:
     """Key figures of one batch from its record (with plan amounts) and its
     analysis payload (sake/batch.py analyze)."""
     am = batch.get("amounts") or {}
+    plan = batch.get("plan") or {}
+    pitch = next((_f(x.get("dose")) for x in plan.get("additions") or [] if x.get("basis") == "cells_rice"), None)
+    kin = _f((plan.get("rice") or {}).get("kin_g_per_kg"))
     rice_g, koji_g, water_ml = _f(am.get("rice_g")), _f(am.get("koji_g")), _f(am.get("water_ml"))
     s = a.get("settings") or {}
     tome = _f(s.get("tomezoe_ts"))
@@ -170,25 +179,28 @@ def figures(batch: dict, a: dict) -> dict:
         "rice_kg": rice_g / 1000 if rice_g else None,
         "koji_pct": 100 * koji_g / rice_g if rice_g and koji_g is not None else None,
         "water_ratio": water_ml / rice_g if rice_g and water_ml is not None else None,
+        "pitch": pitch / 1e9 if pitch else None,
+        "kin": kin or None,
         "moromi_days": (press_ts - tome) / DAY + 1 if press_ts is not None and tome is not None else None,
         "temp_max": max((v for _, v in temps), default=None),
         "temp_mean": _weighted_mean(temps),
         "drop_max": max(drops) if drops else None,
         "baume_end": last("baume"),
         "abv_end": last("abv"),
-        **{k: _f(latest.get(k)) for k in ("abv", "smv", "acidity", "amino", "ph")},
+        **{k: _f((latest.get(k) or {}).get("value")) for k in ("abv", "smv", "acidity", "amino", "ph")},
         "l_per_kg": _f(pressed.get("l_per_kg_rice")),
         "kasu_pct": _f(pressed.get("kasu_pct")),
         "cost_l": _f(((a.get("costs") or {}).get("per_l_genshu"))),
         "rating": _f(T.get("rating")),
         "tastings": len(T.get("rows") or []) or None,
         "ssi": T.get("ssi"),
+        **{"t_" + k: _f(v) for k, v in (T.get("mean") or {}).items()},
     }
     return out
 
 
-def figure_table(per_batch: dict[int, dict]) -> list[dict]:
+def figure_table(per_batch: dict[int, dict], catalogue=None) -> list[dict]:
     """Rows {key, group, label, unit, decimals, values: {id: v}, stats}."""
     return [{"key": k, "group": g, "label": lbl, "unit": u, "decimals": dec,
              "values": {bid: f.get(k) for bid, f in per_batch.items()},
-             "stats": stats(f.get(k) for f in per_batch.values())} for k, g, lbl, u, dec in FIGURES]
+             "stats": stats(f.get(k) for f in per_batch.values())} for k, g, lbl, u, dec in (catalogue or FIGURES)]

@@ -10,6 +10,12 @@ batches side by side.
                                        comma; ?point=1 for a decimal point)
   POST /api/analysis/reference         {ids, name}: a new reference course from the
                                        Baumé and ABV spread over the moromi day
+  GET  /api/analysis/variables?ids=…   one value per batch for every quantity of the
+                                       correlation (sake/multi.py VARIABLES)
+  GET  /api/analysis/variables.csv?ids=…  the same as CSV (a row per batch)
+  GET  /api/analysis/correlation?ids=…&x=…&y=…&method=spearman|pearson&control=…
+                                       two quantities over the batches (sake/correlation.py)
+  GET  /api/analysis/matrix?ids=…&vars=a,b,…&method=…   every pair of up to MAX_VARS quantities
 """
 
 from __future__ import annotations
@@ -21,11 +27,14 @@ from flask import Response, jsonify, request
 
 import brewing as BR
 import trace_api
+from sake import correlation as CR
 from sake import multi as M
 from sake import reference as RF
 
 bp = BR.bp
 LIVE = BR.LIVE
+MAX_VARS = 15                   # quantities in one matrix
+_FIGS = {}                      # batch id -> (signature, figures): the analysis of a batch is not cheap
 
 
 def _ids(v) -> list[int]:
@@ -72,6 +81,31 @@ def analysis_batches():
                         "started": row["started"], "finished": row["finished"], "measurements": len(valid),
                         "moromi_days": max(mdays) if mdays else None, "origin": _origin(batch)})
         return jsonify(BR.B._finite(out))
+
+
+def _figures(c, row) -> dict:
+    """The key figures of a started batch, from a cache while nothing changed
+    (a running batch: at most ten minutes old, its tracker logs on)."""
+    ev = c.execute("SELECT COUNT(*), MAX(updated), MAX(deleted) FROM batch_events WHERE batch_id=?", (row["id"],)).fetchone()
+    sig = (BR.DB, row["updated"], tuple(ev), int(time.time() // 600) if row["status"] == "running" else None)
+    hit = _FIGS.get(row["id"])
+    if hit and hit[0] == sig:
+        return hit[1]
+    batch, a = _analyze(c, row)
+    f = M.figures(batch, a)
+    _FIGS[row["id"]] = (sig, f)
+    return f
+
+
+def _table(c, ids):
+    """(batches [{id, name, started, origin}], {variable: {id: value}})."""
+    batches, figs = [], {}
+    for row in _started_rows(c, ids):
+        settings = BR.B.clean_settings(json.loads(row["settings"] or "{}"))
+        batches.append({"id": row["id"], "name": row["name"], "started": row["started"], "status": row["status"],
+                        "origin": settings.get("origin")})
+        figs[row["id"]] = _figures(c, row)
+    return batches, {k: {b["id"]: figs[b["id"]].get(k) for b in batches} for k, *_ in M.VARIABLES}
 
 
 def _load(c, ids):
@@ -137,3 +171,62 @@ def analysis_reference():
         except BR.sqlite3.IntegrityError:
             return BR._err(f'a reference named "{name}" already exists', 409)
         return jsonify({"id": rid, "name": name, "points": len(ref["points"])})
+
+
+def _catalogue():
+    return [{"key": k, "group": g, "label": lbl, "unit": u, "decimals": d} for k, g, lbl, u, d in M.VARIABLES]
+
+
+@bp.route("/api/analysis/variables")
+def analysis_variables():
+    with BR._conn() as c:
+        batches, table = _table(c, _ids(request.args.get("ids")))
+    return jsonify(BR.B._finite({"variables": _catalogue(), "batches": batches, "values": table,
+                                 "min_n": CR.MIN_N, "few_n": CR.FEW_N, "max_vars": MAX_VARS}))
+
+
+@bp.route("/api/analysis/variables.csv")
+def analysis_variables_csv():
+    point = request.args.get("point") in ("1", "true")
+    with BR._conn() as c:
+        batches, table = _table(c, _ids(request.args.get("ids")))
+    head = ["batch", "started", "origin"] + [f"{lbl} [{u}]" if u else lbl for _, _, lbl, u, _ in M.VARIABLES]
+    rnd = lambda v, d: round(v, d) if isinstance(v, (int, float)) else v
+    rows = [head] + [[b["name"], trace_api._day(b["started"]), "imported" if b["origin"] else "own",
+                      *[rnd(table[k][b["id"]], d) for k, _, _, _, d in M.VARIABLES]] for b in batches]
+    return Response(trace_api._csv(rows, point), mimetype="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": "attachment; filename=batch_variables.csv"})
+
+
+def _var(k):
+    return k if any(k == v[0] for v in M.VARIABLES) else None
+
+
+@bp.route("/api/analysis/correlation")
+def analysis_correlation():
+    a = request.args
+    x, y, z = _var(a.get("x")), _var(a.get("y")), _var(a.get("control")) if a.get("control") else None
+    if not x or not y:
+        return BR._err("pick two quantities (x, y)")
+    if x == y:
+        return BR._err("pick two different quantities")
+    with BR._conn() as c:
+        batches, table = _table(c, _ids(a.get("ids")))
+    res = CR.pair(table[x], table[y], a.get("method") or "spearman", table[z] if z and z not in (x, y) else None)
+    pts = [{"id": b["id"], "name": b["name"], "imported": bool(b["origin"]), "x": table[x][b["id"]],
+            "y": table[y][b["id"]], **({"z": table[z][b["id"]]} if z else {})} for b in batches]
+    return jsonify(BR.B._finite({**res, "x": x, "y": y, "control": z if z not in (x, y) else None, "points": pts,
+                                 "min_n": CR.MIN_N, "few_n": CR.FEW_N}))
+
+
+@bp.route("/api/analysis/matrix")
+def analysis_matrix():
+    keys = [k for k in dict.fromkeys(str(request.args.get("vars") or "").split(",")) if _var(k)]
+    if len(keys) < 2:
+        return BR._err("pick at least two quantities")
+    if len(keys) > MAX_VARS:
+        return BR._err(f"at most {MAX_VARS} quantities in one matrix")
+    with BR._conn() as c:
+        _, table = _table(c, _ids(request.args.get("ids")))
+    return jsonify(BR.B._finite({**CR.matrix(table, keys, request.args.get("method") or "spearman"),
+                                 "min_n": CR.MIN_N}))

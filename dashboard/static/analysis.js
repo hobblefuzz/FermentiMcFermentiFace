@@ -1,6 +1,7 @@
 "use strict";
 // Analysis (sake/multi.py, analysis_api.py): several started batches side by side — their courses with the spread
-// per day (mean ± SD or min–max), the key figures with their spread, and a reference course from the spread.
+// per day (mean ± SD or min–max), the key figures with their spread, a reference course from the spread, and the
+// correlation of two quantities over the batches (sake/correlation.py): scatter, coefficient, matrix.
 // Views: #analysis (pick batches), #analysis/<id>,<id>,… (the analysis of these batches).
 (() => {
   const { $, esc, fx, api, fail, fmtDate } = window.brewingKit;
@@ -125,7 +126,8 @@
           <div class="headbtns"><a class="btnlink" href="/api/analysis/figures.csv?ids=${B.map(b => b.id).join(",")}" title="German Excel: ; and a decimal comma">⬇ CSV</a>
             <a class="btnlink" href="/api/analysis/figures.csv?ids=${B.map(b => b.id).join(",")}&point=1" title="Comma-separated, decimal point">⬇ CSV (point)</a></div></div>
         <div class="tablewrap">${figTable(no)}</div>
-      </section>`;
+      </section>
+      <section class="card" id="anCorrBox"></section>`;
     $("anOut").querySelectorAll("[data-key]").forEach(b => b.onclick = () => { st.key = b.dataset.key; results(ids).catch(fail); });
     $("anOut").querySelectorAll("[data-axis]").forEach(b => b.onclick = () => { st.axis = b.dataset.axis; results(ids).catch(fail); });
     $("anOut").querySelectorAll("[data-spread]").forEach(b => b.onclick = () => { st.spread = b.dataset.spread; results(ids).catch(fail); });
@@ -147,6 +149,7 @@
       } catch (e) { fail(e); }
     };
     if ($("anChart")) await draw(C, colour, refOk);
+    await corr(ids, colour, no);
   }
 
   // linear between two points, nothing outside the series
@@ -214,10 +217,227 @@
       <th>Mean ± SD</th><th>Min–max</th><th>n</th></tr></thead><tbody>${body}${ssi}</tbody></table>`;
   }
 
+  // ───────── correlation of two quantities over the picked batches (one value per batch)
+  const NEUTRAL = "#8b97a6";
+  const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+  const NEG = hexRgb("#338ced"), POS = hexRgb("#eb6263"), MID = [56, 56, 56];     // diverging: blue – grey – red
+  const divRgb = r => (r < 0 ? NEG : POS).map((v, i) => Math.round(MID[i] + (v - MID[i]) * Math.min(1, Math.abs(r))));
+  const darkText = c => (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255 > 0.45;
+  const CORR_HELP = "Two quantities over the picked batches, one value per batch: is the one higher where the other is "
+    + "higher (positive) or lower (negative)? Spearman ρ looks only at the order of the values and is robust with few batches "
+    + "and outliers; Pearson r at a straight line. The 95 % interval shows how sure that is; p how likely such a coefficient "
+    + "would be by chance (the values of the one shuffled against the other). The more pairs you look at, the more show up by "
+    + "chance: q is p corrected for every pair looked at in this session (Benjamini-Hochberg). Control: the relation with a "
+    + "third quantity taken out of both (partial correlation). Exploratory: a relation over batches says nothing about cause.";
+  const cs = { x: null, y: null, z: "", method: "spearman", mat: "", pick: null };
+  let V = null, Vkey = "", P = {}, MX = {};
+  const sign = (r, d = 2) => (r > 0 ? "+" : r < 0 ? "−" : "±") + fx(Math.abs(r), d);
+  const pfmt = p => p == null ? "–" : p < 0.001 ? "< 0.001" : fx(p, p < 0.01 ? 3 : 2);
+  const seenKey = ids => "anSeen:" + ids;
+  const seenGet = ids => { try { return JSON.parse(sessionStorage.getItem(seenKey(ids)) || "{}"); } catch (e) { return {}; } };
+  const bhQ = (ps, i) => {                                  // Benjamini-Hochberg q of ps[i]
+    const order = ps.map((p, k) => [p, k]).sort((a, b) => a[0] - b[0]), m = ps.length;
+    let prev = 1; const q = new Array(m);
+    for (let k = m - 1; k >= 0; k--) { prev = Math.min(prev, order[k][0] * m / (k + 1)); q[order[k][1]] = Math.min(1, prev); }
+    return q[i];
+  };
+
+  async function corr(ids, colour, no) {
+    const box = $("anCorrBox");
+    if (!box) return;
+    const key = ids.join(",");
+    if (Vkey !== key) { V = await api("GET", `/api/analysis/variables?ids=${key}`); Vkey = key; P = {}; MX = {}; }
+    const vars = V.variables, byKey = Object.fromEntries(vars.map(v => [v.key, v]));
+    const vals = k => Object.values(V.values[k] || {}).filter(v => v != null);
+    const nOf = k => vals(k).length;
+    const varies = k => { const a = vals(k); return a.length >= 2 && Math.max(...a) - Math.min(...a) > 1e-9; };
+    const ok = k => nOf(k) >= V.min_n && varies(k);
+    const unitOf = v => v.key === "cost_l" ? `${D.currency}/L` : v.unit;
+    const lab = k => { const v = byKey[k]; return v ? v.label + (unitOf(v) ? ` [${unitOf(v)}]` : "") : k; };
+    if (!byKey[cs.x] || !byKey[cs.y] || cs.x === cs.y) {
+      const pref = [["temp_max", "acidity"], ["temp_mean", "drop_max"], ["koji_pct", "amino"], ["temp_max", "moromi_days"]];
+      const good = vars.filter(v => ok(v.key)).map(v => v.key);
+      const p = pref.find(([a, b]) => good.includes(a) && good.includes(b)) || (good.length >= 2 ? good.slice(0, 2) : [vars[0].key, vars[1].key]);
+      [cs.x, cs.y] = p;
+    }
+    if (cs.z && (!byKey[cs.z] || cs.z === cs.x || cs.z === cs.y)) cs.z = "";
+    const groups = [...new Set(vars.map(v => v.group))];
+    if (!cs.pick) {                                        // across the groups: what was done, how it went, what came out
+      const pre = ["koji_pct", "water_ratio", "temp_max", "temp_mean", "drop_max", "moromi_days", "acidity", "amino", "smv",
+        "t_acid", "t_umami", "t_body", "rating"].filter(ok);
+      cs.pick = pre.length >= 3 ? pre : [cs.x, cs.y];
+    }
+    if (!cs.mat) cs.mat = cs.pick.length >= 3 ? "_pick" : groups.find(g => vars.filter(v => v.group === g && ok(v.key)).length >= 3) || groups[0];
+    const opts = (sel, none) => (none ? `<option value="">${none}</option>` : "") + groups.map(g => `<optgroup label="${esc(g)}">${vars.filter(v => v.group === g).map(v => {
+      const n = nOf(v.key);
+      return `<option value="${v.key}"${v.key === sel ? " selected" : ""}${n ? "" : " disabled"}>${esc(v.label)}${unitOf(v) ? ` [${esc(unitOf(v))}]` : ""} · n ${n}</option>`;
+    }).join("")}</optgroup>`).join("");
+    const pk = `${cs.x}|${cs.y}|${cs.z}|${cs.method}`;
+    if (!P[pk]) P[pk] = await api("GET", `/api/analysis/correlation?ids=${key}&x=${cs.x}&y=${cs.y}&method=${cs.method}${cs.z ? `&control=${cs.z}` : ""}`);
+    const R = P[pk];
+    // every pair looked at in this session (these batches): q by Benjamini-Hochberg over them
+    const seen = seenGet(key), sk = `${[cs.x, cs.y].sort().join("~")}|${cs.z}|${cs.method}`;
+    if (R.p != null) { seen[sk] = R.p; sessionStorage.setItem(seenKey(key), JSON.stringify(seen)); }
+    const sks = Object.keys(seen), q = R.p != null ? bhQ(sks.map(k => seen[k]), sks.indexOf(sk)) : null;
+    const sym = cs.method === "spearman" ? "ρ" : "r", mname = cs.method === "spearman" ? "Spearman" : "Pearson";
+    const missing = R.points.filter(p => !R.ids.includes(p.id)).map(p => p.name);
+    let stats;
+    if (R.flat) stats = `<p class="hint">${esc(lab(R.flat === "x" ? cs.x : R.flat === "y" ? cs.y : cs.z))} has the same value in every batch with values: nothing to relate.</p>`;
+    else if (R.too_few) stats = `<p class="hint">${R.n} batch${R.n === 1 ? "" : "es"} with both values. A coefficient from ${V.min_n} on — below that one batch decides it.</p>`;
+    else stats = `<div class="corrhero"><span class="dim">${cs.z ? "partial " : ""}${mname} ${sym}</span><b>${R.r == null ? "–" : sign(R.r)}</b>
+        <span>${R.words ? esc(R.words) + (R.words === "no" ? " relation" : " relation") : ""}</span></div>
+      <div class="corrrows">
+        <div class="trow"><span>95 % interval</span><b>${R.ci ? `${sign(R.ci[0])} … ${sign(R.ci[1])}` : "–"}</b></div>
+        <div class="trow"><span>p <small class="dim">(${R.n <= 8 ? "every order" : "10 000 random orders"})</small></span><b>${pfmt(R.p)}</b></div>
+        <div class="trow"><span>q <small class="dim">(over ${sks.length} pair${sks.length === 1 ? "" : "s"} looked at <a href="#" id="anSeenReset" title="Start counting anew">reset</a>)</small></span><b>${pfmt(q)}</b></div>
+        <div class="trow"><span>Batches with both values</span><b>${R.n} of ${R.points.length}</b></div>
+      </div>
+      <p class="hint">${R.few ? `With ${V.min_n}–${V.few_n - 1} batches the interval is wide: one batch more or less can change a lot. ` : ""}${cs.z ? `With ${esc(lab(cs.z))} taken out of both. ` : ""}Exploratory: a relation over batches can come from anything that changed along with it — it says nothing about cause.</p>`;
+    // the matrix: a group or picked quantities
+    const mKeys = cs.mat === "_pick" ? cs.pick.filter(k => byKey[k]) : vars.filter(v => v.group === cs.mat && ok(v.key)).map(v => v.key).slice(0, V.max_vars);
+    const left = cs.mat === "_pick" ? [] : vars.filter(v => v.group === cs.mat && !ok(v.key)).map(v => v.label);
+    box.innerHTML = `<div class="card-head"><div class="htitle"><h2>Correlation</h2><span class="help" data-tip="${esc(CORR_HELP)}">?</span></div>
+        <div class="headbtns"><a class="btnlink" href="/api/analysis/variables.csv?ids=${key}" title="Every quantity per batch — German Excel: ; and a decimal comma">⬇ CSV</a>
+          <a class="btnlink" href="/api/analysis/variables.csv?ids=${key}&point=1" title="Comma-separated, decimal point">⬇ CSV (point)</a></div></div>
+      <div class="corrsel">
+        <label>X <select id="anX">${opts(cs.x)}</select></label>
+        <label>Y <select id="anY">${opts(cs.y)}</select></label>
+        <label>Control <select id="anZ">${opts(cs.z, "none")}</select></label>
+        <span class="ivfilter">${[["spearman", "Spearman ρ"], ["pearson", "Pearson r"]].map(([k, l]) =>
+          `<button class="chip${cs.method === k ? " on" : ""}" data-method="${k}">${l}</button>`).join("")}
+          <button class="chip" id="anSwap" title="Swap X and Y">⇄</button></span>
+      </div>
+      <div class="corrgrid">
+        <div class="chart-wrap" id="anScW">${scatter(R, colour, lab)}<div class="tip" id="anScT" hidden></div></div>
+        <div class="corrstats">${stats}</div>
+      </div>
+      <div class="legend">${R.points.some(p => !colour(p.id)) ? `<span class="lgi dot"><i style="--c:${NEUTRAL}"></i>batch</span>` : ""}
+        ${R.points.some(p => p.imported) ? `<span class="lgi"><i class="ring" style="--c:${NEUTRAL}"></i>imported</span>` : ""}
+        ${D.batches.filter(b => colour(b.id)).map(b => `<span class="lgi">${no(b.id)} ${esc(b.name)}</span>`).join("")}
+        ${cs.method === "pearson" && R.r != null && !cs.z ? `<span class="lgi dash"><i style="--c:${MEAN}"></i>straight line (least squares)</span>` : ""}</div>
+      ${missing.length ? `<p class="hint">Without both values: ${missing.map(esc).join(", ")}.</p>` : ""}
+      <h3 class="corrh">Matrix</h3>
+      <div class="ivfilter">${groups.map(g => `<button class="chip${cs.mat === g ? " on" : ""}" data-mat="${esc(g)}">${esc(g)}</button>`).join("")}
+        <button class="chip${cs.mat === "_pick" ? " on" : ""}" data-mat="_pick">Own pick …</button></div>
+      ${cs.mat === "_pick" ? `<details class="bset"><summary>${cs.pick.length} quantities (at most ${V.max_vars}) — change …</summary><div class="corrpick">${groups.map(g =>
+        `<fieldset><legend>${esc(g)}</legend>${vars.filter(v => v.group === g).map(v => `<label class="${ok(v.key) ? "" : "dim"}"><input type="checkbox" data-pk="${v.key}"${cs.pick.includes(v.key) ? " checked" : ""}${ok(v.key) ? "" : " disabled"}> ${esc(v.label)}</label>`).join("")}</fieldset>`).join("")}</div></details>` : ""}
+      <div id="anMx"></div>
+      ${left.length ? `<p class="hint">Left out (fewer than ${V.min_n} batches with values, or the same in all): ${left.map(esc).join(", ")}.</p>` : ""}`;
+    const again = () => corr(ids, colour, no).catch(fail);
+    $("anX").onchange = () => { cs.x = $("anX").value; if (cs.x === cs.y) cs.y = vars.find(v => v.key !== cs.x && ok(v.key))?.key || cs.y; again(); };
+    $("anY").onchange = () => { cs.y = $("anY").value; if (cs.x === cs.y) cs.x = vars.find(v => v.key !== cs.y && ok(v.key))?.key || cs.x; again(); };
+    $("anZ").onchange = () => { cs.z = $("anZ").value; again(); };
+    $("anSwap").onclick = () => { [cs.x, cs.y] = [cs.y, cs.x]; again(); };
+    box.querySelectorAll("[data-method]").forEach(b => b.onclick = () => { cs.method = b.dataset.method; again(); });
+    box.querySelectorAll("[data-mat]").forEach(b => b.onclick = () => { cs.mat = b.dataset.mat; again(); });
+    box.querySelectorAll("[data-pk]").forEach(cb => cb.onchange = () => {
+      const k = cb.dataset.pk;
+      if (cb.checked && cs.pick.length >= V.max_vars) { cb.checked = false; return; }
+      cs.pick = cb.checked ? [...cs.pick, k] : cs.pick.filter(x => x !== k); again();
+    });
+    if ($("anSeenReset")) $("anSeenReset").onclick = e => { e.preventDefault(); sessionStorage.removeItem(seenKey(key)); again(); };
+    scatterHover(R, lab);
+    await matrix(key, mKeys, lab, again);
+  }
+
+  function ticks(lo, hi, n = 5) {
+    if (!(hi - lo > 1e-9)) { lo -= 1; hi += 1; }
+    const raw = (hi - lo) / n, mag = 10 ** Math.floor(Math.log10(raw)), f = raw / mag;
+    const step = (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * mag;
+    const a = Math.floor(lo / step) * step, b = Math.ceil(hi / step) * step, out = [];
+    for (let v = a; v <= b + step / 2; v += step) out.push(+v.toPrecision(12));
+    return { lo: a, hi: b, step, ticks: out };
+  }
+  let W = 560, H = 340;                                     // a smaller frame on a phone: the text stays legible
+  const ML = 50, MR = 14, MT = 12, MB = 44;
+
+  function scatter(R, colour, lab) {
+    const pts = R.points.filter(p => p.x != null && p.y != null);
+    [W, H] = ($("anCorrBox").clientWidth || 800) < 560 ? [370, 300] : [560, 340];
+    if (!pts.length) return '<p class="hint">No batch has both values.</p>';
+    const pad = (a, b) => { const s = (b - a) || Math.abs(a) * 0.1 || 1; return [a - s * 0.06, b + s * 0.06]; };
+    const tx = ticks(...pad(Math.min(...pts.map(p => p.x)), Math.max(...pts.map(p => p.x))));
+    const ty = ticks(...pad(Math.min(...pts.map(p => p.y)), Math.max(...pts.map(p => p.y))));
+    const X = v => ML + (v - tx.lo) / (tx.hi - tx.lo) * (W - ML - MR), Y = v => MT + (1 - (v - ty.lo) / (ty.hi - ty.lo)) * (H - MT - MB);
+    const dx = Math.max(0, -Math.floor(Math.log10(tx.step) + 1e-9)), dy = Math.max(0, -Math.floor(Math.log10(ty.step) + 1e-9));
+    let line = "";
+    if (cs.method === "pearson" && R.r != null && !cs.z) {           // least squares over the batches with both values
+      const u = pts.filter(p => R.ids.includes(p.id)), mx = u.reduce((s, p) => s + p.x, 0) / u.length, my = u.reduce((s, p) => s + p.y, 0) / u.length;
+      const sxx = u.reduce((s, p) => s + (p.x - mx) ** 2, 0), b = u.reduce((s, p) => s + (p.x - mx) * (p.y - my), 0) / sxx;
+      const x0 = Math.min(...u.map(p => p.x)), x1 = Math.max(...u.map(p => p.x));
+      line = `<line class="fit" x1="${X(x0)}" y1="${Y(my + b * (x0 - mx))}" x2="${X(x1)}" y2="${Y(my + b * (x1 - mx))}"/>`;
+    }
+    const order = [...pts].sort((a, b) => (colour(a.id) ? 1 : 0) - (colour(b.id) ? 1 : 0));   // highlighted on top
+    const marks = order.map(p => {
+      const c = colour(p.id), x = X(p.x), y = Y(p.y);
+      if (!c) return `<circle class="pt${p.imported ? " imp" : ""}" cx="${x}" cy="${y}" r="5.5"/>`;
+      const i = D.batches.length ? st.hi.indexOf(p.id) + 1 : 0;
+      return `<g class="hpt${p.imported ? " imp" : ""}" style="--c:${c}"><circle cx="${x}" cy="${y}" r="9"/><text x="${x}" y="${y + 3.6}">${i}</text></g>`;
+    }).join("");
+    const hits = pts.map(p => `<circle class="hit" data-id="${p.id}" cx="${X(p.x)}" cy="${Y(p.y)}" r="14"/>`).join("");
+    return `<svg class="scatter" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(lab(cs.y))} over ${esc(lab(cs.x))}, one point per batch">
+      <rect class="sbg" x="${ML}" y="${MT}" width="${W - ML - MR}" height="${H - MT - MB}" rx="4"/>
+      ${tx.ticks.map(v => `<line class="g" x1="${X(v)}" x2="${X(v)}" y1="${MT}" y2="${H - MB}"/><text class="tk" x="${X(v)}" y="${H - MB + 15}" text-anchor="middle">${fx(v, dx)}</text>`).join("")}
+      ${ty.ticks.map(v => `<line class="g" x1="${ML}" x2="${W - MR}" y1="${Y(v)}" y2="${Y(v)}"/><text class="tk" x="${ML - 6}" y="${Y(v) + 3.5}" text-anchor="end">${fx(v, dy)}</text>`).join("")}
+      <text class="al" x="${(ML + W - MR) / 2}" y="${H - 6}" text-anchor="middle">${esc(lab(cs.x))}</text>
+      <text class="al" transform="translate(13 ${(MT + H - MB) / 2}) rotate(-90)" text-anchor="middle">${esc(lab(cs.y))}</text>
+      ${line}${marks}${hits}</svg>`;
+  }
+
+  function scatterHover(R, lab) {
+    const wrap = $("anScW"), tip = $("anScT"), svg = wrap && wrap.querySelector("svg");
+    if (!svg) return;
+    const show = el => {
+      const p = R.points.find(q => q.id === +el.dataset.id), dec = k => (V.variables.find(v => v.key === k) || {}).decimals ?? 2;
+      tip.innerHTML = `<div class="t">${esc(p.name)}${p.imported ? " · imported" : ""}</div>
+        <div class="trow"><span>${esc(lab(cs.x))}</span><b>${fx(p.x, dec(cs.x))}</b></div>
+        <div class="trow"><span>${esc(lab(cs.y))}</span><b>${fx(p.y, dec(cs.y))}</b></div>
+        ${cs.z ? `<div class="trow"><span>${esc(lab(cs.z))}</span><b>${p.z == null ? "–" : fx(p.z, dec(cs.z))}</b></div>` : ""}`;
+      const b = svg.getBoundingClientRect(), w = wrap.getBoundingClientRect(), k = b.width / W;
+      tip.hidden = false;
+      const left = b.left - w.left + (+el.getAttribute("cx")) * k, top = b.top - w.top + (+el.getAttribute("cy")) * k;
+      tip.style.left = Math.max(tip.offsetWidth / 2 + 2, Math.min(w.width - tip.offsetWidth / 2 - 2, left)) + "px";
+      tip.style.top = (top > tip.offsetHeight + 24 ? top - tip.offsetHeight - 14 : top + 16) + "px";
+    };
+    svg.querySelectorAll("circle.hit").forEach(c => {
+      c.onmouseenter = () => show(c); c.onclick = () => show(c);
+      c.onmouseleave = () => { tip.hidden = true; };
+    });
+  }
+
+  async function matrix(key, keys, lab, again) {
+    const box = $("anMx");
+    if (keys.length < 2) { box.innerHTML = '<p class="hint">At least two quantities with values of enough batches are needed for a matrix.</p>'; return; }
+    const mk = keys.join(",") + "|" + cs.method;
+    if (!MX[mk]) MX[mk] = await api("GET", `/api/analysis/matrix?ids=${key}&vars=${keys.join(",")}&method=${cs.method}`);
+    const M = MX[mk], cell = {};
+    M.cells.forEach(c => { cell[c.x + "|" + c.y] = c; cell[c.y + "|" + c.x] = c; });
+    const total = D.batches.length, sym = cs.method === "spearman" ? "ρ" : "r";
+    const td = (a, b) => {
+      const c = cell[a + "|" + b];
+      if (c.r == null) return `<td class="mx none" data-x="${a}" data-y="${b}" title="${esc(c.flat ? "the same value in every batch" : `${c.n} batches with both values: fewer than ${M.min_n}`)}">·</td>`;
+      const rgb = divRgb(c.r), star = c.q != null && c.q < 0.05;
+      return `<td class="mx" data-x="${a}" data-y="${b}" style="background:rgb(${rgb});color:${darkText(rgb) ? "#0c0f13" : "var(--fg)"}"
+        title="${esc(`${lab(a)} × ${lab(b)}: ${sym} ${sign(c.r)}, n ${c.n}, p ${pfmt(c.p)}, q ${pfmt(c.q)}`)}">${sign(c.r)}${star ? "*" : ""}${c.n < total ? `<small>${c.n}</small>` : ""}</td>`;
+    };
+    box.innerHTML = `<div class="tablewrap"><table class="cormat"><thead><tr><th></th>${keys.slice(0, -1).map((k, j) => `<th title="${esc(lab(k))}">${j + 1}</th>`).join("")}</tr></thead>
+      <tbody>${keys.map((a, i) => `<tr><th class="rl"><span class="dim">${i + 1}</span> ${esc(lab(a))}</th>${keys.slice(0, -1).map((b, j) =>
+        j < i ? td(a, b) : `<td class="mx void"></td>`).join("")}</tr>`).join("")}</tbody></table></div>
+      <div class="legend"><span class="lgi"><span class="divbar"></span></span><span>−1 negative · 0 none · +1 positive (${cs.method === "spearman" ? "Spearman ρ" : "Pearson r"})</span>
+        <span>* p below 5 % still after the correction for the ${M.cells.length} pairs of the matrix (Benjamini-Hochberg; p here from the t-distribution)${
+          M.cells.some(c => c.q != null && c.q < 0.05) ? "" : ` — none yet: with ${M.cells.length} pairs and ${total} batches only a very clear relation holds up`}</span>
+        <span>small number: batches with both values, if not all ${total}</span></div>
+      <p class="hint">Click a cell for its scatter.</p>`;
+    box.querySelectorAll("td.mx[data-x]").forEach(t => t.onclick = () => {
+      cs.x = t.dataset.y; cs.y = t.dataset.x; cs.z = "";            // the column across, the row up
+      again().then(() => $("anCorrBox").scrollIntoView({ behavior: "smooth", block: "start" }));
+    });
+  }
+
   window.addEventListener("resize", () => { if (chart && !va.hidden) chart.redraw(); });
   document.addEventListener("viewshown", e => {
     if (e.detail.view !== "analysis") return;
-    list = null; Dkey = "";                                 // fresh data each time the view opens
+    list = null; Dkey = ""; Vkey = "";                      // fresh data each time the view opens
     view(idsOf(e.detail.sub[0])).catch(fail);
   });
 })();

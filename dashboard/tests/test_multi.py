@@ -71,7 +71,8 @@ class Multi(unittest.TestCase):
                       {"ts": tome + 12 * DAY, "baume": 9.0, "abv": 1.0, "delta_be": 3.0, "excluded": True},
                       {"ts": tome + 25 * DAY, "baume": -1.0, "abv": 18.0, "delta_be": 0.1, "excluded": False}],
              "temps": [[t0, 20.0], [tome, 10.0], [tome + 10 * DAY, 14.0], [tome + 20 * DAY, 10.0], [tome + 30 * DAY, 30.0]],
-             "finishing": {"latest": {"abv": 17.5, "smv": 3.0, "acidity": 1.6}},
+             "finishing": {"latest": {"abv": {"value": 17.5, "ts": 1}, "smv": {"value": 3.0, "ts": 1},
+                                      "acidity": {"value": 1.6, "ts": 1}}},
              "costs": {"per_l_genshu": 4.2}, "tastings": {"rating": 7.5, "rows": [{}, {}], "ssi": "junshu"}}
         f = M.figures({"amounts": {"rice_g": 3500.0, "koji_g": 875.0, "water_ml": 4550.0}}, a)
         self.assertEqual((f["rice_kg"], f["koji_pct"], f["water_ratio"]), (3.5, 25.0, 1.3))

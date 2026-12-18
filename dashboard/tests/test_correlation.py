@@ -1,0 +1,135 @@
+"""Tests for sake/correlation.py against values worked out by hand (and as
+scipy / R give them): ranks with ties, Pearson, Spearman, Fisher's interval,
+the exact and the random permutation test, partial correlation,
+Benjamini-Hochberg, too few batches, no spread; and the correlation API."""
+
+import math
+import os
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, ".."))
+
+from sake import correlation as CR     # noqa: E402
+
+try:
+    import flask
+except ImportError:
+    flask = None
+
+
+class Correlation(unittest.TestCase):
+    def test_coefficients(self):
+        self.assertEqual(CR.ranks([10, 20, 20, 30]), [1, 2.5, 2.5, 4])
+        self.assertEqual(CR.ranks([3, 1, 2]), [3, 1, 2])
+        x, y = [1, 2, 3, 4, 5], [2, 4, 5, 4, 5]
+        self.assertAlmostEqual(CR.pearson(x, y), 0.7745966692, places=9)      # scipy.stats.pearsonr
+        self.assertAlmostEqual(CR.spearman(x, y), 0.7378647874, places=9)     # scipy.stats.spearmanr
+        self.assertIsNone(CR.pearson([1, 2, 3], [5, 5, 5]))
+        self.assertAlmostEqual(CR.pearson([1, 2, 3], [3, 2, 1]), -1.0)
+
+    def test_interval(self):
+        lo, hi = CR.ci(0.5, 20, "pearson")
+        self.assertAlmostEqual(lo, math.tanh(math.atanh(0.5) - 1.959964 / math.sqrt(17)))
+        self.assertAlmostEqual(lo, 0.0736, places=3)
+        self.assertAlmostEqual(hi, 0.7720, places=3)
+        lo2, hi2 = CR.ci(0.5, 20, "spearman")                  # a little wider (1.06)
+        self.assertTrue(lo2 < lo and hi2 > hi)
+        self.assertIsNone(CR.ci(0.5, 3))
+        self.assertIsNone(CR.ci(0.5, 4, controls=1))
+        self.assertIsNotNone(CR.ci(1.0, 10))                   # r = 1 does not break atanh
+
+    def test_permutation(self):
+        x = [1, 2, 3, 4, 5]
+        self.assertAlmostEqual(CR.p_perm(x, x), 2 / 120)        # exact: only the order and its reverse
+        self.assertEqual(CR.p_perm(x, [1, 1, 1, 1, 1]), None)
+        x12 = list(range(12))
+        self.assertAlmostEqual(CR.p_perm(x12, x12, "pearson"), 1 / 10001)      # random orders: (0 + 1) / (N + 1)
+        noise = [3, 9, 1, 7, 5, 11, 0, 8, 2, 10, 6, 4]
+        p1, p2 = CR.p_perm(x12, noise), CR.p_perm(x12, noise)
+        self.assertEqual(p1, p2)                                # seeded: the same data, the same p
+        self.assertTrue(0.05 < p1 <= 1)
+        r = 2 / math.sqrt(14)                                   # t = 2 with df 10
+        self.assertAlmostEqual(CR.p_t(r, 12), 0.07339, places=4)                # scipy.stats.t.sf(2, 10) * 2
+        self.assertAlmostEqual(CR.p_t(0.9, 9), 0.000943, places=6)               # t = 5.46, df 7
+        self.assertAlmostEqual(CR.p_t(0.0, 20), 1.0)
+        self.assertEqual((CR.p_t(1.0, 6), CR.p_t(0.5, 2), CR.p_t(None, 9)), (0.0, None, None))
+
+    def test_partial_bh_words(self):
+        z = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        x = [a + e for a, e in zip(z, [0.3, -0.2, 0.1, 0.4, -0.3, 0.2, -0.1, 0.3, -0.4, 0.1])]
+        y = [2 * a + e for a, e in zip(z, [-0.2, 0.4, -0.3, 0.1, 0.2, -0.4, 0.3, -0.1, 0.2, -0.3])]
+        xs, ys, zs = ({i: v[i] for i in range(10)} for v in (x, y, z))
+        raw, part = CR.pair(xs, ys, "pearson"), CR.pair(xs, ys, "pearson", zs)
+        self.assertGreater(raw["r"], 0.95)
+        rxy, rxz, ryz = CR.pearson(x, y), CR.pearson(x, z), CR.pearson(y, z)   # the textbook formula
+        self.assertAlmostEqual(part["r"], (rxy - rxz * ryz) / math.sqrt((1 - rxz ** 2) * (1 - ryz ** 2)))
+        self.assertLess(part["r"], raw["r"] - 0.2)              # mostly z: taken out
+        self.assertTrue(part["partial"])
+        self.assertEqual([round(q, 4) for q in CR.bh([0.01, 0.04, 0.03, 0.005])], [0.02, 0.04, 0.04, 0.02])  # R p.adjust BH
+        self.assertEqual(CR.bh([None, 0.5]), [None, 0.5])
+        self.assertEqual((CR.strength(0.05), CR.strength(0.2), CR.strength(-0.4), CR.strength(0.7)),
+                         ("no", "weak positive", "moderate negative", "strong positive"))
+
+    def test_pair_limits(self):
+        xs = {1: 1.0, 2: 2.0, 3: 3.0, 4: 4.0, 5: None, 6: 6.0}
+        ys = {1: 2.0, 2: 1.0, 3: 4.0, 4: 3.0, 5: 5.0}
+        r = CR.pair(xs, ys)
+        self.assertEqual((r["n"], r["r"], r["too_few"], r["ids"]), (4, None, True, [1, 2, 3, 4]))
+        flat = CR.pair({i: 1.0 for i in range(6)}, {i: float(i) for i in range(6)})
+        self.assertEqual((flat["flat"], flat["r"]), ("x", None))
+        ok = CR.pair({i: float(i) for i in range(6)}, {i: float(i % 3) for i in range(6)})
+        self.assertEqual((ok["n"], ok["few"], ok["too_few"]), (6, True, False))
+        self.assertTrue(ok["words"])
+        m = CR.matrix({"a": {i: float(i) for i in range(6)}, "b": {i: float(-i) for i in range(6)},
+                       "c": {i: float(i % 2) for i in range(6)}}, ["a", "b", "c"])
+        cells = {(c["x"], c["y"]): c for c in m["cells"]}
+        self.assertAlmostEqual(cells[("a", "b")]["r"], -1.0)
+        self.assertEqual(len(cells), 3)
+        self.assertTrue(all("q" in c for c in m["cells"]))
+
+    @unittest.skipIf(flask is None, "Flask not installed")
+    def test_api(self):
+        import brewing
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        brewing.init(tmp.name)
+        app = flask.Flask(__name__)
+        app.register_blueprint(brewing.bp)
+        c = app.test_client()
+        ids = []
+        for i in range(6):
+            bid = c.post("/api/batches", json={"name": f"b{i}", "template_id": 1}).get_json()["id"]
+            c.post(f"/api/batches/{bid}/start", json={"ts": 1_000_000})
+            c.post(f"/api/batches/{bid}/events", json={"ts": 1_000_000 + 40 * 86400, "kind": "analysis",
+                                                         "data": {"abv": 15 + i, "acidity": 1.2 + 0.1 * i, "smv": (-1) ** i}})
+            c.post(f"/api/batches/{bid}/events", json={"ts": 1_000_000 + 41 * 86400, "kind": "tasting",
+                                                         "data": {"scores": {"acid": 1 + 0.5 * i}, "rating": 7}})
+            ids.append(bid)
+        q = ",".join(map(str, ids))
+        v = c.get(f"/api/analysis/variables?ids={q}").get_json()
+        self.assertEqual(len(v["batches"]), 6)
+        self.assertEqual(v["values"]["acidity"][str(ids[2])], 1.4)
+        self.assertIn("t_acid", [x["key"] for x in v["variables"]])
+        r = c.get(f"/api/analysis/correlation?ids={q}&x=acidity&y=t_acid").get_json()
+        self.assertEqual((r["n"], round(r["r"], 6), r["words"]), (6, 1.0, "strong positive"))
+        self.assertAlmostEqual(r["p"], 2 / 720)
+        self.assertEqual(len(r["points"]), 6)
+        r = c.get(f"/api/analysis/correlation?ids={q}&x=acidity&y=rating").get_json()
+        self.assertEqual((r["flat"], r["r"]), ("y", None))       # every rating 7
+        r = c.get(f"/api/analysis/correlation?ids={q}&x=acidity&y=t_acid&control=abv&method=pearson").get_json()
+        self.assertTrue(r["partial"])
+        self.assertEqual(c.get(f"/api/analysis/correlation?ids={q}&x=acidity&y=acidity").status_code, 400)
+        self.assertEqual(c.get(f"/api/analysis/correlation?ids={q}&x=nope&y=abv").status_code, 400)
+        m = c.get(f"/api/analysis/matrix?ids={q}&vars=abv,acidity,smv,t_acid").get_json()
+        self.assertEqual(len(m["cells"]), 6)
+        self.assertEqual(c.get(f"/api/analysis/matrix?ids={q}&vars=abv").status_code, 400)
+        csv = c.get(f"/api/analysis/variables.csv?ids={q}&point=1").get_data(as_text=True)
+        self.assertIn("Acidity (mean) [0–5]", csv.splitlines()[0])
+        self.assertEqual(len(csv.splitlines()), 7)
+
+
+if __name__ == "__main__":
+    unittest.main()

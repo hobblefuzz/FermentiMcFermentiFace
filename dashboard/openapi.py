@@ -125,6 +125,11 @@ S = SUMMARY = {
     "brewing.analysis_view": "Several batches side by side (?ids=1,4&axis=mday|day): courses with the spread per day, key figures",
     "brewing.analysis_csv": "Key figures of several batches as CSV (?ids=…; ?point=1: decimal point)",
     "brewing.analysis_reference": "A new reference course from the Baumé and ABV spread of several batches {ids, name}",
+    "brewing.analysis_variables": "One value per batch for every quantity of the correlation (?ids=…)",
+    "brewing.analysis_variables_csv": "The quantities of the correlation as CSV, a row per batch (?ids=…; ?point=1)",
+    "brewing.analysis_correlation": "Two quantities over the batches (?ids=…&x=…&y=…&method=spearman|pearson&control=…): "
+                                    "coefficient, 95 % interval, permutation p",
+    "brewing.analysis_matrix": "Every pair of up to 15 quantities (?ids=…&vars=a,b,…&method=…): r, n, p, q (Benjamini-Hochberg)",
     "brewing.calc_quick": "Quick analysis of a sample without a batch: SG, Baumé, SMV, ABV, extract, san-do",
     "brewing.calc_blend": "Blend sake and water; open volumes are solved for the targets (ABV, SMV, acidity, amino, volume)",
     "brewing.calc_sources": "Pressed or analysed batches for blending: tank volume and the latest sake analysis",
