@@ -6,10 +6,28 @@
   <title>FermentiMcFermentiFace</title>
   <link rel="icon" href="/static/fmcff_logo.png">
   <link rel="stylesheet" href="/static/style.css?v={{ v }}">
+  <script>
+    // light / dark before the first paint: this browser's choice (◐ in the header), else the dashboard's default
+    (() => {
+      const mq = matchMedia("(prefers-color-scheme: light)");
+      window.THEME = { def: {{ (prefs.theme or "dark")|tojson }}, own: localStorage.getItem("fmcff_theme") || "" };
+      window.THEME.pick = () => window.THEME.own || window.THEME.def;
+      window.THEME.apply = () => {
+        const p = window.THEME.pick();
+        document.documentElement.dataset.theme = p === "auto" ? (mq.matches ? "light" : "dark") : p;
+      };
+      window.THEME.apply();
+      mq.addEventListener("change", () => {
+        if (window.THEME.pick() !== "auto") return;
+        window.THEME.apply(); document.dispatchEvent(new Event("themechange"));
+      });
+    })();
+  </script>
 </head>
 <body class="{% if not prefs.devices %}nodevices{% endif %}{% if prefs.mode == 'pro' %} pro{% endif %}">
   <header>
     <h1><img class="logo" src="/static/fmcff_logo.png" alt="">FermentiMcFermentiFace</h1>
+    <button class="themebtn" id="themeBtn" type="button" aria-label="Colours of this browser">◐ <span id="themeLbl"></span></button>
   </header>
 
   <div class="layout">
@@ -256,6 +274,13 @@
         <div class="sub">Pro adds the trace of each batch and lot (one step back to the suppliers, one step forward
           to the buyers), recall reports and CSV exports for an ERP. With "every input needs a lot", rice, koji-kin,
           additions and bottlings are only saved with a lot from the inventory or its lot number (tap water needs none).</div>
+      </div>
+      <div class="mgroup"><h3>Colours</h3>
+        <label class="chk"><input type="radio" name="prefTheme" value="dark"> Dark</label>
+        <label class="chk"><input type="radio" name="prefTheme" value="light"> Light</label>
+        <label class="chk"><input type="radio" name="prefTheme" value="auto"> Auto: as the system</label>
+        <div class="sub">The default for every browser. A browser can pick its own with ◐ in the header
+          (kept in that browser only): <span id="themeOwn"></span></div>
       </div></div>
     </section>
     <div id="backupCard"></div>

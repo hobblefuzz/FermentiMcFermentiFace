@@ -8,9 +8,12 @@ backups).
                  forward, recall reports, CSV for an ERP)
   lots_required  pro mode: every input of a batch needs a lot (from the
                  inventory or its number) before an entry is saved
+  theme          "dark" | "light" | "auto" (follows the system): the colours
+                 for every browser that has not picked its own (◐ in the header,
+                 kept in that browser)
 
 Endpoints:
-  GET/PUT /api/prefs   {devices, mode, lots_required}; the page reloads to apply a change
+  GET/PUT /api/prefs   {devices, mode, lots_required, theme}; the page reloads to apply a change
 """
 
 from __future__ import annotations
@@ -22,8 +25,9 @@ from flask import Blueprint, jsonify, request
 
 bp = Blueprint("prefs", __name__)
 FILE = "prefs.json"
-DEFAULTS = {"devices": True, "mode": "normal", "lots_required": False}
+DEFAULTS = {"devices": True, "mode": "normal", "lots_required": False, "theme": "dark"}
 MODES = ("normal", "pro")
+THEMES = ("dark", "light", "auto")
 DATA = None
 
 
@@ -47,6 +51,8 @@ def _clean(d: dict) -> dict:
     out = {k: bool(d[k]) for k in ("devices", "lots_required") if k in d}
     if d.get("mode") in MODES:
         out["mode"] = d["mode"]
+    if d.get("theme") in THEMES:
+        out["theme"] = d["theme"]
     return out
 
 

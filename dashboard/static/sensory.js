@@ -12,7 +12,9 @@
     + "Tick two or three sakes and Compare to see them side by side.";
   // the compare colours: three hues told apart safely on this background, also with a colour vision deficiency;
   // every sake also carries its number, so colour is never the only key
-  const CMP = ["#338ced", "#e76624", "#00a888"];
+  let CMP;                                          // the theme's three compare colours (style.css), read at each render
+  const pal = () => { CMP = ["--cmp1", "--cmp2", "--cmp3"].map(v => getComputedStyle(document.documentElement).getPropertyValue(v).trim()); };
+  pal();
   const picked = new Set();                                         // keys ticked in the list (s<id> / b<id>)
   let cmpMode = "mean";
   const back = `<a class="back" href="#sensory">← Sakes &amp; tastings</a>`;
@@ -305,6 +307,7 @@
 
   document.addEventListener("viewshown", e => {
     if (e.detail.view !== "sensory") return;
+    pal();
     const s = e.detail.sub;
     (s[0] === "new" ? newView() : s[0] === "compare" ? compareView(s[1]) : s[0] === "batch" && /^\d+$/.test(s[1] || "") ? batchView(+s[1])
       : /^\d+$/.test(s[0] || "") ? sakeView(+s[0]) : listView()).catch(fail);

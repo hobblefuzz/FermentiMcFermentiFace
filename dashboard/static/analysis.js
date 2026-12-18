@@ -11,9 +11,19 @@
     + "per whole day the spread over the batches (values between two measurements on a straight line, nothing beyond a batch's "
     + "first and last measurement). Key figures: plan, course, finished sake and tastings per batch, with mean ± SD and min–max. "
     + "Save as reference: per moromi day with values of at least two batches the mean Baumé and ABV with their SD.";
-  // highlighted batches: three colours told apart safely on this background, each also with its number
-  const CMP = ["#338ced", "#e76624", "#00a888"];
-  const GREY = "rgba(139,151,166,.5)", MEAN = "#e6e9ee", BAND = "rgba(230,233,238,.11)", REF = "#c9b27a";
+  // the theme's colours (style.css), read anew at each render: highlighted batches in three colours told apart
+  // safely on the surface, each also with its number; grey batches, mean, band, reference; the diverging matrix
+  const cssv = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+  let CMP, GREY, MEAN, BAND, BANDL, REF, NEUTRAL, NEG, POS, MID;
+  const pal = () => {
+    CMP = ["--cmp1", "--cmp2", "--cmp3"].map(cssv);
+    const fg = cssv("--fg-rgb");
+    GREY = `rgba(${cssv("--dim-rgb")},.5)`; MEAN = cssv("--fg"); BAND = `rgba(${fg},.11)`; BANDL = `rgba(${fg},.35)`;
+    REF = cssv("--ref"); NEUTRAL = cssv("--dim");
+    NEG = hexRgb(cssv("--div-neg")); POS = hexRgb(cssv("--div-pos")); MID = hexRgb(cssv("--div-mid"));
+  };
+  pal();
   const filter = { status: "", origin: "", tpl: "", q: "" };
   const st = { key: "baume", axis: "mday", spread: "sd", ref: "", hi: null };
   let list = null, chart = null;
@@ -113,7 +123,7 @@
           `<button class="chip${st.hi.includes(b.id) ? " on" : ""}" data-hi="${b.id}">${no(b.id)} ${esc(b.name)}</button>`).join("")}</div>
         ${C.band.length || Object.values(C.series).some(s => s.length) ? `<div class="chart-wrap"><canvas id="anChart"></canvas><div class="tip" id="anChartT" hidden></div></div>
         <div class="legend"><span class="lgi"><i style="--c:${MEAN}"></i>mean of the batches</span>
-          <span class="lgi"><i style="--c:rgba(230,233,238,.35)"></i>${st.spread === "sd" ? "± SD" : "min–max"} (days with ${D.min_n}+ batches)</span>
+          <span class="lgi"><i style="--c:${BANDL}"></i>${st.spread === "sd" ? "± SD" : "min–max"} (days with ${D.min_n}+ batches)</span>
           ${B.length > st.hi.length ? `<span class="lgi"><i style="--c:${GREY}"></i>other batches</span>` : ""}
           ${st.hi.map(id => `<span class="lgi">${no(id)} ${esc(B.find(b => b.id === id).name)}</span>`).join("")}
           ${refOk && st.ref ? `<span class="lgi dash"><i style="--c:${REF}"></i>reference</span>` : ""}</div>
@@ -218,9 +228,6 @@
   }
 
   // ───────── correlation of two quantities over the picked batches (one value per batch)
-  const NEUTRAL = "#8b97a6";
-  const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
-  const NEG = hexRgb("#338ced"), POS = hexRgb("#eb6263"), MID = [56, 56, 56];     // diverging: blue – grey – red
   const divRgb = r => (r < 0 ? NEG : POS).map((v, i) => Math.round(MID[i] + (v - MID[i]) * Math.min(1, Math.abs(r))));
   const darkText = c => (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255 > 0.45;
   const CORR_HELP = "Two quantities over the picked batches, one value per batch: is the one higher where the other is "
@@ -437,7 +444,7 @@
   window.addEventListener("resize", () => { if (chart && !va.hidden) chart.redraw(); });
   document.addEventListener("viewshown", e => {
     if (e.detail.view !== "analysis") return;
-    list = null; Dkey = ""; Vkey = "";                      // fresh data each time the view opens
+    list = null; Dkey = ""; Vkey = ""; pal();               // fresh data (and the theme's colours) each time
     view(idsOf(e.detail.sub[0])).catch(fail);
   });
 })();

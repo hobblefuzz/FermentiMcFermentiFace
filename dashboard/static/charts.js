@@ -26,6 +26,7 @@
 //   area   pts [[x, lo, hi], ...]           (filled between two lines; null breaks it)
 window.miniChart = (() => {
   const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  const rgba = (v, a) => `rgba(${css(v)},${a})`;           // v: an "r,g,b" variable of the theme
 
   function ticks(min, max, n, integer) {
     const span = max - min || 1, raw = span / n;
@@ -176,13 +177,13 @@ window.miniChart = (() => {
         const p = { ...p0, y: fitY(p0, "y", xmin, xmax), y2: fitY(p0, "y2", xmin, xmax) };
         const mk = ax => ax ? (v => b.bot - (v - ax.min) / ((ax.max - ax.min) || 1) * (b.bot - b.top)) : null;
         const sy = mk(p.y), sy2 = mk(p.y2);
-        ctx.fillStyle = "rgba(255,255,255,.025)";             // each panel its own framed area
+        ctx.fillStyle = css("--tint");             // each panel its own framed area
         ctx.fillRect(x0, b.top, x1 - x0, b.bot - b.top);
         ctx.textBaseline = "middle";
         const nT = Math.max(2, Math.min(5, Math.round((b.bot - b.top) / 40)));
         ticks(p.y.min, p.y.max, nT).forEach(v => {
           const y = sy(v); if (y < b.top - 0.5 || y > b.bot + 0.5) return;
-          ctx.strokeStyle = "#1c232b"; ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke();
+          ctx.strokeStyle = css("--chart-grid"); ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke();
           ctx.fillStyle = p.y.color || css("--dim"); ctx.textAlign = "right";
           ctx.fillText((p.y.fmt || String)(v), x0 - 6, y);
         });
@@ -195,7 +196,7 @@ window.miniChart = (() => {
         ctx.beginPath(); ctx.rect(x0, b.top, x1 - x0, b.bot - b.top); ctx.clip();
         (p.layers || []).forEach(L => layer(ctx, L, sx, L.axis === "y2" ? sy2 : sy, b, x0, x1));
         ctx.restore();
-        ctx.strokeStyle = "#46515e"; ctx.lineWidth = 1.5; ctx.setLineDash([]);
+        ctx.strokeStyle = css("--chart-axis"); ctx.lineWidth = 1.5; ctx.setLineDash([]);
         ctx.strokeRect(x0, b.top, x1 - x0, b.bot - b.top);
         if (p.title) {
           ctx.fillStyle = css("--dim"); ctx.textAlign = "left"; ctx.textBaseline = "bottom";
@@ -214,7 +215,7 @@ window.miniChart = (() => {
       (spec.markers || []).forEach(m => {
         if (m.x < xmin || m.x > xmax) return;
         const x = sx(m.x);
-        ctx.strokeStyle = m.color || "rgba(255,255,255,.25)"; ctx.lineWidth = 1;
+        ctx.strokeStyle = m.color || rgba("--fg-rgb", .25); ctx.lineWidth = 1;
         ctx.setLineDash(m.dash || [2, 3]);
         ctx.beginPath(); ctx.moveTo(x, yTop); ctx.lineTo(x, yBot); ctx.stroke(); ctx.setLineDash([]);
         if (m.label) {                                 // vertical label along the line
@@ -230,12 +231,12 @@ window.miniChart = (() => {
       geo = { x0, x1, sx, yTop, yBot, xmin, xmax };
       if (sel) {                                       // brush while dragging to zoom
         const a = sx(Math.min(sel[0], sel[1])), b = sx(Math.max(sel[0], sel[1]));
-        ctx.fillStyle = "rgba(90,169,255,.16)"; ctx.fillRect(a, yTop, b - a, yBot - yTop);
-        ctx.strokeStyle = "rgba(90,169,255,.6)"; ctx.lineWidth = 1; ctx.strokeRect(a, yTop, b - a, yBot - yTop);
+        ctx.fillStyle = rgba("--accent-rgb", .16); ctx.fillRect(a, yTop, b - a, yBot - yTop);
+        ctx.strokeStyle = rgba("--accent-rgb", .6); ctx.lineWidth = 1; ctx.strokeRect(a, yTop, b - a, yBot - yTop);
       }
       if (hover) {
         const x = sx(hover.x);
-        ctx.strokeStyle = "rgba(255,255,255,.35)"; ctx.setLineDash([3, 3]); ctx.lineWidth = 1;
+        ctx.strokeStyle = rgba("--fg-rgb", .35); ctx.setLineDash([3, 3]); ctx.lineWidth = 1;
         ctx.beginPath(); ctx.moveTo(x, yTop); ctx.lineTo(x, yBot); ctx.stroke(); ctx.setLineDash([]);
       }
     }

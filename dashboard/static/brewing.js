@@ -9,6 +9,7 @@
 (() => {
   const $ = id => document.getElementById(id);
   const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  const rgbaV = (v, a) => `rgba(${css(v)},${a})`;         // v: an "r,g,b" variable of the theme
   const esc = s => String(s ?? "").replace(/[&<>"']/g,
     c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fx = (v, d = 0) => (v === null || v === undefined || isNaN(v)) ? "–" : Number(v).toFixed(d);
@@ -1403,11 +1404,11 @@
     const courseGroups = () => {
       const c = COL();
       return [["be", c.be, "Baumé", "dot"], ["abv", c.abv, "ABV [%]", "dot"], ["tgt", c.tgt, "target", "dash"],
-              ["fc", c.be, "forecast", "dash"], ["lin", "#8b97a6", "straight line", "dash"],
+              ["fc", c.be, "forecast", "dash"], ["lin", css("--dim"), "straight line", "dash"],
               ...(A.reference ? [["refbe", alpha(c.be, 0.3), "reference Baumé ± SD", "band"],
                                  ["refabv", alpha(c.abv, 0.3), "reference ABV ± SD", "band"]] : []),
               ...(A.forecast.converted ? [["conv", alpha(c.be, 0.7), "Baumé at today's water", "dot"]] : []),
-              ["marks", "rgba(230,233,238,.6)", "stages", "line"], ["dbe", "#6b7785", "ΔBé", "band"],
+              ["marks", rgbaV("--fg-rgb", .6), "stages", "line"], ["dbe", css("--pt"), "ΔBé", "band"],
               ["temp", c.t, "temperature", "line"]];
     };
     function legend() {
@@ -1452,11 +1453,11 @@
         y: { min: beR[0], max: beR[1], fmt: v => v.toFixed(1), color: c.be, label: "Baumé [°Bé]" },
         y2: { min: 0, max: abvMax, fmt: v => v.toFixed(0), color: c.abv, label: "ABV [%]" },
         layers: [
-          on("fc") && end && end.low != null && { type: "vband", x0: end.low, x1: end.high ?? xmax, color: "rgba(90,169,255,.12)" },
+          on("fc") && end && end.low != null && { type: "vband", x0: end.low, x1: end.high ?? xmax, color: rgbaV("--accent-rgb", .12) },
           ...(on("refabv") ? refLayers(rp, "day", "abv", c.abv, "y2") : []),
           ...(on("refbe") ? refLayers(rp, "day", "baume", c.be, "y") : []),
           on("tgt") && { type: "hline", y: f.target_be, color: c.tgt, dash: [5, 4], label: `target ${fx(f.target_be, 2)}` },
-          on("lin") && curves.linear && { type: "line", pts: curves.linear, color: "rgba(139,151,166,.75)", dash: [2, 4], width: 1.4 },
+          on("lin") && curves.linear && { type: "line", pts: curves.linear, color: rgbaV("--dim-rgb", .75), dash: [2, 4], width: 1.4 },
           on("fc") && curves.decay && { type: "line", pts: curves.decay, color: c.be, dash: [6, 4], width: 1.4 },
           // measured → converted to today's water: dashed drop line and a light dot
           on("conv") && f.converted && { type: "line", pts: rows.filter(r => r.baume_now != null && !r.excluded)
@@ -1472,12 +1473,12 @@
         weight: 1, title: "ΔBé [°Bé/d]",
         y: { min: Math.min(dR[0], 0), max: dR[1], fmt: v => v.toFixed(1) },
         layers: [
-          { type: "hline", y: s.stall_below, color: "rgba(255,138,128,.55)", dash: [3, 3] },
-          s.fast_above != null && { type: "hline", y: s.fast_above, color: "rgba(255,179,71,.55)", dash: [3, 3] },
+          { type: "hline", y: s.stall_below, color: rgbaV("--bad-rgb", .55), dash: [3, 3] },
+          s.fast_above != null && { type: "hline", y: s.fast_above, color: rgbaV("--heat-rgb", .55), dash: [3, 3] },
           { type: "bars", w: 1, pts: rows.filter(r => r.delta_be != null).map(r => [r.day, r.delta_be,
-            r.excluded ? "#3a444f" : r.diluted && r.dilution_be == null ? "#4a7fb5" : r.rate === "stall" ? "#ff8a80" : r.rate === "fast" ? c.heat : "#6b7785"]) },
+            r.excluded ? css("--grid2") : r.diluted && r.dilution_be == null ? css("--cham") : r.rate === "stall" ? css("--bad-fg") : r.rate === "fast" ? c.heat : css("--pt")]) },
           // on top: the part of a water addition (dilution), light blue
-          { type: "bars", w: 1, pts: rows.filter(r => r.dilution_be != null && !r.excluded).map(r => [r.day, r.delta_be_measured, "rgba(90,169,255,.5)", r.delta_be]) },
+          { type: "bars", w: 1, pts: rows.filter(r => r.dilution_be != null && !r.excluded).map(r => [r.day, r.delta_be_measured, rgbaV("--accent-rgb", .5), r.delta_be]) },
         ].filter(Boolean),
       });
       if (tR) panels.push({
@@ -1492,14 +1493,14 @@
       const logged = new Map();
       A.additions.forEach(a => { if (!logged.has(a.stage)) logged.set(a.stage, a.day); });
       const markers = !on("marks") ? [] : A.stages.filter(st => !st.step || logged.has(st.name)).map(st => logged.has(st.name)
-        ? { x: logged.get(st.name), label: st.name, color: "rgba(230,233,238,.5)", dash: [1, 0] }
+        ? { x: logged.get(st.name), label: st.name, color: rgbaV("--fg-rgb", .5), dash: [1, 0] }
         : { x: st.day, label: st.name + " (plan)" });
       if (on("marks")) {
-        A.plan_vs_actual.other.forEach(a => markers.push({ x: a.day, label: a.stage, color: "rgba(90,169,255,.75)", dash: [1, 0] }));
+        A.plan_vs_actual.other.forEach(a => markers.push({ x: a.day, label: a.stage, color: rgbaV("--accent-rgb", .75), dash: [1, 0] }));
         if (f.press.day != null) markers.push({ x: f.press.day, label: `${endName(b.plan).toLowerCase()} (${f.press.source})`,
           color: c.press, dash: f.press.source === "logged" ? [1, 0] : undefined });
       }
-      if (now != null) markers.push({ x: now, label: "now", color: "rgba(230,233,238,.6)", dash: [1, 0] });
+      if (now != null) markers.push({ x: now, label: "now", color: rgbaV("--fg-rgb", .6), dash: [1, 0] });
       const hover = rows.map(r => ({ x: r.day, html: tipHtml(r), prio: true }));
       const step = Math.max(1, Math.floor(temps.length / 400));
       if (tR) temps.forEach((p, i) => { if (i % step === 0) hover.push({ x: p[0],
@@ -1538,9 +1539,9 @@
         layers: [
           abRef.length && { type: "line", pts: abRef, color: alpha(c.be, 0.55), dash: [1, 3], width: 1.2 },
           { type: "hline", y: f.target_be, color: c.tgt, dash: [5, 4] },
-          yEnd !== f.target_be && { type: "hline", y: yEnd, color: "rgba(90,169,255,.55)", dash: [2, 3], label: "end" },
-          abt && abt.low != null && { type: "hband", x0: abt.low, x1: abt.high ?? abt.value + 3, y: yEnd, color: "rgba(90,169,255,.3)" },
-          f.curves.ab && { type: "line", pts: f.curves.ab, color: "rgba(139,151,166,.75)", dash: [2, 4], width: 1.4 },
+          yEnd !== f.target_be && { type: "hline", y: yEnd, color: rgbaV("--accent-rgb", .55), dash: [2, 3], label: "end" },
+          abt && abt.low != null && { type: "hband", x0: abt.low, x1: abt.high ?? abt.value + 3, y: yEnd, color: rgbaV("--accent-rgb", .3) },
+          f.curves.ab && { type: "line", pts: f.curves.ab, color: rgbaV("--dim-rgb", .75), dash: [2, 4], width: 1.4 },
         ].filter(Boolean) });
       const byM = key => rows.filter(r => mday(r) && r[key] != null).map(r => [r.moromi_day, r[key], { hollow: r.excluded }, r]);
       small("cBMD", byM("bmd"), { fmt: v => v.toFixed(0), color: c.be, label: "BMD [°Bé·d]" }, { integer: true, xlabel: "Moromi day [d]", ymin: 5,
@@ -1550,8 +1551,8 @@
       small("cMol", byM("molality"), { fmt: v => v.toFixed(1), color: c.heat, label: "Molality [mol/kg]" }, {
         integer: true, xlabel: "Moromi day [d]", ymin: 0.3,
         xs: rx("molality"), ys: [A.limits.molality_warn, A.limits.molality_limit].filter(Boolean).concat(ry("molality")),   // 0 = off
-        layers: [A.limits.molality_warn && { type: "hline", y: A.limits.molality_warn, color: "rgba(255,179,71,.6)", dash: [3, 3], label: "caution" },
-                 A.limits.molality_limit && { type: "hline", y: A.limits.molality_limit, color: "rgba(255,138,128,.7)", dash: [3, 3], label: "yeast's limit" },
+        layers: [A.limits.molality_warn && { type: "hline", y: A.limits.molality_warn, color: rgbaV("--heat-rgb", .6), dash: [3, 3], label: "caution" },
+                 A.limits.molality_limit && { type: "hline", y: A.limits.molality_limit, color: rgbaV("--bad-rgb", .7), dash: [3, 3], label: "yeast's limit" },
                  ...refLayers(rp, "mday", "molality", c.heat, "y")].filter(Boolean) });
       return out;
     }
@@ -2463,7 +2464,7 @@
         weight: 0.7, title: "Heater on [%] · per hour",
         y: { min: 0, max: 100, fmt: v => v.toFixed(0), color: c.heat },
         layers: [{ type: "bars", w: 0.85, pts: hourly(r.series.map(p => [h(p[0]), p[4]]))
-          .map(([x, v]) => [x, 100 * v, "rgba(255,179,71,.6)"]) }],
+          .map(([x, v]) => [x, 100 * v, rgbaV("--heat-rgb", .6)]) }],
       }];
       const markers = r.steps.map(x => ({ x: h(x.ts), label: x.name }));
       const step = Math.max(1, Math.floor(r.series.length / 300));

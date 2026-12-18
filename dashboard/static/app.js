@@ -36,6 +36,7 @@ const live = $("live"), profState = $("profState"), profBody = $("profBody"),
 const mCanvas = $("mChart"), mLive = $("mLive"), mTip = $("mTip");
 
 const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const rgbaV = (v, a) => `rgba(${css(v)},${a})`;           // v: an "r,g,b" variable of the theme
 const fmt = v => (v === null || v === undefined) ? "--" : v;
 // numeric readings: always 2 decimals, in the plot tooltips AND the status tiles
 const fmt2 = v => (v === null || v === undefined || isNaN(v)) ? "--" : Number(v).toFixed(2);
@@ -189,7 +190,7 @@ function drawChart(rows) {
   const steps = 4;
   for (let i = 0; i <= steps; i++) {
     const v = tmin + (tmax - tmin) * i / steps, y = syT(v);
-    ctx.strokeStyle = "#1c232b"; ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke();
+    ctx.strokeStyle = css("--chart-grid"); ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke();
     // One decimal: with a narrow scale the steps are well under 1 °C, so whole
     // numbers would print duplicates (…10, 9, 9, 8…) down the axis.
     if (show.core || show.chamber) {
@@ -250,10 +251,10 @@ function drawChart(rows) {
   lastEvents.forEach(ev => {
     if (ev.ts < t0 || ev.ts > t1) return;
     const ex = sx(ev.ts);
-    ctx.strokeStyle = "rgba(176,123,255,.6)"; ctx.lineWidth = 1; ctx.setLineDash([2, 3]);
+    ctx.strokeStyle = css("--prof-line"); ctx.lineWidth = 1; ctx.setLineDash([2, 3]);
     ctx.beginPath(); ctx.moveTo(ex, y1); ctx.lineTo(ex, y0); ctx.stroke(); ctx.setLineDash([]);
     const nearRight = ex > (x0 + x1) / 2;
-    ctx.fillStyle = "#c9b3ff"; ctx.textAlign = nearRight ? "right" : "left";
+    ctx.fillStyle = css("--prof-text"); ctx.textAlign = nearRight ? "right" : "left";
     ctx.fillText(ev.name || "", ex + (nearRight ? -3 : 3), y1 + 2);
   });
   // time labels (below the activity bands)
@@ -280,13 +281,13 @@ function nearestRow(mx) {
 function drawHover(row) {
   const ctx = canvas.getContext("2d"), px = plot.sx(row.ts);
   ctx.save();
-  ctx.strokeStyle = "rgba(255,255,255,.28)"; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
+  ctx.strokeStyle = rgbaV("--fg-rgb", .28); ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
   ctx.beginPath(); ctx.moveTo(px, plot.y1); ctx.lineTo(px, plot.y0); ctx.stroke();
   ctx.setLineDash([]);
   const dot = (v, sy, color) => {
     if (v == null) return;
     ctx.fillStyle = color; ctx.beginPath(); ctx.arc(px, sy(v), 3.4, 0, 6.29); ctx.fill();
-    ctx.strokeStyle = "#0c0f13"; ctx.lineWidth = 1.2; ctx.stroke();
+    ctx.strokeStyle = css("--well"); ctx.lineWidth = 1.2; ctx.stroke();
   };
   if (show.core)    dot(row.core, plot.syT, css("--core"));
   if (show.chamber) dot(row.chamber, plot.syT, css("--cham"));
@@ -363,7 +364,7 @@ function drawMoromi(rows) {
   const steps = 4;
   for (let i = 0; i <= steps; i++) {
     const v = tmin + (tmax - tmin) * i / steps, y = syT(v);
-    ctx.strokeStyle = "#1c232b"; ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke();
+    ctx.strokeStyle = css("--chart-grid"); ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke();
     if (mShow.temp) {
       ctx.textAlign = "right"; ctx.fillStyle = css("--core"); ctx.fillText(v.toFixed(1), x0 - 6, y);
     }
@@ -426,13 +427,13 @@ function mNearestRow(mx) {
 function drawMoromiHover(row) {
   const ctx = mCanvas.getContext("2d"), px = mPlot.sx(row.ts);
   ctx.save();
-  ctx.strokeStyle = "rgba(255,255,255,.28)"; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
+  ctx.strokeStyle = rgbaV("--fg-rgb", .28); ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
   ctx.beginPath(); ctx.moveTo(px, mPlot.y1); ctx.lineTo(px, mPlot.y0); ctx.stroke();
   ctx.setLineDash([]);
   const dot = (v, sy, color) => {
     if (v == null) return;
     ctx.fillStyle = color; ctx.beginPath(); ctx.arc(px, sy(v), 3.4, 0, 6.29); ctx.fill();
-    ctx.strokeStyle = "#0c0f13"; ctx.lineWidth = 1.2; ctx.stroke();
+    ctx.strokeStyle = css("--well"); ctx.lineWidth = 1.2; ctx.stroke();
   };
   if (mShow.temp)    dot(row.temp, mPlot.syT, css("--core"));
   if (mPlot.hasBatt) dot(row.batt, mPlot.syB, css("--batt"));
@@ -1042,6 +1043,29 @@ const savePrefs = async (body, reload = true) => {
 $("prefDevices").onchange = () => savePrefs({ devices: $("prefDevices").checked });
 document.querySelectorAll('input[name="prefMode"]').forEach(el => el.onchange = () => savePrefs({ mode: el.value }));
 $("prefLots").onchange = () => savePrefs({ lots_required: $("prefLots").checked }, false);
+document.querySelectorAll('input[name="prefTheme"]').forEach(el => {
+  el.checked = el.value === (PREF.theme || "dark");
+  el.onchange = () => savePrefs({ theme: el.value });
+});
+
+// light / dark: ◐ in the header picks this browser's colours (index.html applies them before the first paint);
+// a change redraws the current view, whose charts read the theme's colours as they draw
+const THEME_NAMES = { "": "as the dashboard", auto: "auto", light: "light", dark: "dark" };
+function themeLabel() {
+  const own = window.THEME.own, eff = document.documentElement.dataset.theme;
+  $("themeLbl").textContent = own ? THEME_NAMES[own] : "";
+  $("themeBtn").title = `Colours of this browser: ${THEME_NAMES[own]}${own === "auto" || !own ? ` (now ${eff})` : ""}. Click to change.`;
+  if ($("themeOwn")) $("themeOwn").textContent = `this browser: ${THEME_NAMES[own]}${own ? "" : ` (${THEME_NAMES[window.THEME.def]})`}.`;
+}
+$("themeBtn").onclick = () => {
+  const order = ["", "auto", "light", "dark"], next = order[(order.indexOf(window.THEME.own) + 1) % order.length];
+  window.THEME.own = next;
+  if (next) localStorage.setItem("fmcff_theme", next); else localStorage.removeItem("fmcff_theme");
+  window.THEME.apply();
+  document.dispatchEvent(new Event("themechange"));
+};
+document.addEventListener("themechange", () => { themeLabel(); if (activeView) showView(activeView); });
+themeLabel();
 pollStatus();
 setInterval(pollStatus, 2000);
 setInterval(pollLog, 8000);
