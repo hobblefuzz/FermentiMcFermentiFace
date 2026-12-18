@@ -120,6 +120,7 @@ S = SUMMARY = {
     "brewing.sake_tasting_new": "Log a tasting of the sake {ts, data, note} (format as the batch tastings)",
     "brewing.sake_tasting": {"PUT": "Change a tasting of the sake", "DELETE": "Delete a tasting of the sake"},
     "brewing.sensory_batch": "An own batch for the Sensory view: its tastings and the latest sake analysis",
+    "brewing.sensory_compare": "Up to 3 sakes side by side (?ids=s1,b4: s = a sake, b = an own batch): values, figures, tastings",
     "brewing.calc_quick": "Quick analysis of a sample without a batch: SG, Baumé, SMV, ABV, extract, san-do",
     "brewing.calc_blend": "Blend sake and water; open volumes are solved for the targets (ABV, SMV, acidity, amino, volume)",
     "brewing.calc_sources": "Pressed or analysed batches for blending: tank volume and the latest sake analysis",

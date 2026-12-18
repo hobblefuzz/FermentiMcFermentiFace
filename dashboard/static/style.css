@@ -751,3 +751,44 @@ table.sntable .narrowonly { display:none; margin-top:.15rem; color:var(--dim); }
   table.sntable th.wide, table.sntable td.wide { display:none; }
   table.sntable .narrowonly { display:block; }
 }
+
+/* tastings over time (brewing.js devCharts): one small chart per scale */
+.tastegrid .tbox.tsdev { grid-column:1 / -1; }
+.devgrid { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(190px, 100%), 1fr)); gap:.4rem .9rem; }
+.devp .devh { display:flex; justify-content:space-between; align-items:baseline; gap:.4rem; font-size:.8rem; color:var(--dim); }
+.devp .devh b { color:var(--fg); font-weight:600; white-space:nowrap; }
+.devp .devh small { color:var(--dim); font-weight:400; margin-left:.3rem; }
+.devp svg { width:100%; height:auto; display:block; }
+.devp line.grid { stroke:#232b34; stroke-width:1; }
+.devp polyline.dline { fill:none; stroke:var(--accent); stroke-width:2; stroke-linejoin:round; stroke-linecap:round; }
+.devp circle.dot { fill:var(--accent); stroke:#0c0f13; stroke-width:2; }
+.devp circle.dot.cur { fill:var(--heat); }
+.devp circle.hit { fill:transparent; }
+.devp g:hover circle.dot { r:5.5; }
+.devx { font-size:.8rem; color:var(--dim); margin-top:.4rem; }
+
+/* compare (sensory.js): up to three sakes, colour by sake, always with its number */
+svg.wheel polygon.cmp { fill:var(--c); fill-opacity:.1; stroke:var(--c); stroke-width:2; stroke-linejoin:round; }
+svg.ssiquad g.cmp circle { fill:var(--c); stroke:#0f1318; stroke-width:2; }
+svg.ssiquad g.cmp text { fill:#0c0f13; font-size:11px; font-weight:700; text-anchor:middle; }
+ol.cmplegend { list-style:none; margin:.6rem 0; padding:0; display:flex; flex-wrap:wrap; gap:.5rem 1.4rem; }
+ol.cmplegend li { display:flex; align-items:center; gap:.5rem; }
+ol.cmplegend .sub { display:block; color:var(--dim); font-size:.8rem; }
+ol.cmplegend a { color:var(--fg); text-decoration:none; }
+ol.cmplegend a:hover { text-decoration:underline; }
+.cmpno { display:inline-flex; align-items:center; justify-content:center; width:1.35rem; height:1.35rem; border-radius:50%;
+  background:var(--c); color:#0c0f13; font-size:.75rem; font-weight:700; flex:none; }
+table.cmptable th, table.cmptable td { text-align:left; vertical-align:top; }
+table.cmptable th:first-child, table.cmptable td:first-child { color:var(--dim); white-space:nowrap; }
+table.cmptable tr.grp td { color:var(--fg); font-weight:600; padding-top:.7rem; border-bottom:1px solid var(--line); }
+table.cmptable td.fault { color:#ff5c57; }
+table.cmptable .bar { display:inline-block; height:.5rem; border-radius:2px; background:var(--c); vertical-align:middle; margin-right:.4rem; }
+table.sntable td.pick, table.sntable th.pick { width:1.6rem; padding-right:0; }
+table.sntable td.pick input { transform:scale(1.2); cursor:pointer; accent-color:var(--accent); color-scheme:dark; }
+@media (max-width:600px) {
+  .devgrid { grid-template-columns:repeat(2, minmax(0, 1fr)); gap:.3rem .7rem; }
+  .devp .devh { font-size:.75rem; }
+  .devp .devh small { display:none; }
+  .devp circle.dot { r:6px; }
+  .devp polyline.dline { stroke-width:2.6; }
+}

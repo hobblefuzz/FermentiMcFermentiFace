@@ -84,6 +84,15 @@ class Sensory(unittest.TestCase):
         self.assertEqual((d["batch"]["name"], d["analysis"]["abv"], d["analysis"]["smv"], len(d["tastings"]["rows"])),
                          ("own", 17.5, 3.0, 1))
         self.assertEqual(c.get("/api/sensory/batches/999").status_code, 404)
+        # compare: sakes and batches by key, unknown keys left out, at most MAX_COMPARE
+        x = c.get(f"/api/sensory/compare?ids=s{sid},b{bid},x1,b999,s{sid}").get_json()
+        self.assertEqual([(i["key"], i["kind"], i["figures_from"], len(i["tastings"]["rows"])) for i in x["items"]],
+                         [(f"s{sid}", "sake", "label", 2), (f"b{bid}", "batch", "analysis", 1)])
+        self.assertEqual((x["items"][1]["figures"]["abv"], x["items"][0]["tastings"]["rating"], x["max"]), (17.5, 8.0, 3))
+        self.assertNotIn("vocab", x["items"][0]["tastings"])
+        self.assertIn("tasting", x["vocab"])
+        self.assertEqual(len(c.get(f"/api/sensory/compare?ids=s{sid},b{bid},s{sid},b{bid},s1,b1").get_json()["items"]), 2)
+        self.assertEqual(c.get("/api/sensory/compare").get_json()["items"], [])
         # tasting and sake deleted: hidden, kept in the audit log
         c.delete(f"/api/sensory/sakes/{sid}/tastings/{tid}")
         self.assertEqual(len(c.get(f"/api/sensory/sakes/{sid}").get_json()["tastings"]["rows"]), 1)

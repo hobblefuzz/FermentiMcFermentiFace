@@ -13,6 +13,9 @@ the audit log; deleting hides a record.
   GET  /api/sensory/batches/<id>       an own batch: its tastings and the latest
                                        analysis of the finished sake (its tastings
                                        are batch events: /api/batches/<id>/events)
+  GET  /api/sensory/compare?ids=s1,b4  up to MAX_COMPARE sakes side by side (s = a sake,
+                                       b = an own batch): values, figures (label or
+                                       latest analysis), tasting summary with the rows
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ from sake import tasting as TS
 
 bp = BR.bp
 LIVE = BR.LIVE
+MAX_COMPARE = 3     # the charts tell at most three colours apart safely (also with a colour vision deficiency)
 
 
 def _summary(events: list[dict], full: bool = True) -> dict:
@@ -151,3 +155,36 @@ def sensory_batch(bid):
         events = BR._events(c, bid)
         return jsonify(BR.B._finite({"batch": b, "analysis": SN.latest_analysis(events),
                                      "tastings": _summary(events)}))
+
+
+def _compare_item(c, key: str) -> dict | None:
+    kind, num = key[:1], key[1:]
+    if kind not in ("s", "b") or not num.isdigit():
+        return None
+    if kind == "s":
+        row = _get(c, int(num))
+        if not row:
+            return None
+        s = _sake_row(row)
+        d = s["data"]
+        return {"key": key, "kind": "sake", "id": s["id"], "name": s["name"], "data": d,
+                "figures": {k: d[k] for k in SN.ANALYSIS if d.get(k) is not None}, "figures_from": "label",
+                "tastings": {k: v for k, v in _summary(_tastings(c, s["id"])).items() if k != "vocab"}}
+    row = BR._get_batch(c, int(num))
+    if not row:
+        return None
+    b = BR._batch(row, full=False)
+    events = BR._events(c, b["id"])
+    return {"key": key, "kind": "batch", "id": b["id"], "name": b["name"], "data": {}, "status": b["status"],
+            "started": b["started"], "figures": SN.latest_analysis(events), "figures_from": "analysis",
+            "tastings": {k: v for k, v in _summary(events).items() if k != "vocab"}}
+
+
+@bp.route("/api/sensory/compare")
+def sensory_compare():
+    keys = [k.strip() for k in str(request.args.get("ids") or "").split(",") if k.strip()]
+    keys = list(dict.fromkeys(keys))[:MAX_COMPARE]
+    with BR._conn() as c:
+        items = [x for x in (_compare_item(c, k) for k in keys) if x]
+        return jsonify(BR.B._finite({"items": items, "max": MAX_COMPARE,
+                                     "vocab": SN.vocab() | {"tasting": TS.vocab()}, "currency": BR._currency(c)}))

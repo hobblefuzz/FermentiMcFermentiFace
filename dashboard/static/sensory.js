@@ -1,13 +1,20 @@
 "use strict";
 // Sensory view (sake/sensory.py, sensory_api.py): every sake with tastings — own batches (their tastings are batch
 // events) and sakes not brewed here (bought, given, tasted out) with their label values.
-// Views: #sensory (list), #sensory/new, #sensory/<id> (a sake), #sensory/batch/<id> (an own batch).
+// Views: #sensory (list), #sensory/new, #sensory/<id> (a sake), #sensory/batch/<id> (an own batch),
+// #sensory/compare/<keys> (up to three side by side; keys s<id> for a sake, b<id> for a batch, e.g. s2,b5).
 (() => {
   const { $, esc, fx, api, fail, fmtDate, setDirty, tastings: TK } = window.brewingKit;
   const vs = $("view-sensory");
   const HELP = "Every sake you tasted. Your own batches appear here as soon as they have a tasting (taste them under "
     + "Product analysis of the batch, or here). Other sakes (bought, given, tasted out) you add with + Sake, with what the label "
-    + "says. A tasting follows the steps of a systematic tasting, the same as in a batch: appearance, nose, palate, conclusion.";
+    + "says. A tasting follows the steps of a systematic tasting, the same as in a batch: appearance, nose, palate, conclusion. "
+    + "Tick two or three sakes and Compare to see them side by side.";
+  // the compare colours: three hues told apart safely on this background, also with a colour vision deficiency;
+  // every sake also carries its number, so colour is never the only key
+  const CMP = ["#338ced", "#e76624", "#00a888"];
+  const picked = new Set();                                         // keys ticked in the list (s<id> / b<id>)
+  let cmpMode = "mean";
   const back = `<a class="back" href="#sensory">← Sakes &amp; tastings</a>`;
   const filter = { src: "", grade: "", q: "" };
   const tile = (lbl, val, sub) => `<div class="stat"><div class="lbl">${lbl}</div><div class="val">${val}</div><div class="sub">${sub}</div></div>`;
@@ -26,7 +33,7 @@
     const own = D.rows.filter(r => r.kind === "batch").length;
     vs.innerHTML = `<section class="card">
       <div class="card-head"><div class="htitle"><h2>Sakes &amp; tastings</h2><span class="help" data-tip="${esc(HELP)}">?</span></div>
-        <div class="headbtns"><button class="go" data-go="#sensory/new">+ Sake</button></div></div>
+        <div class="headbtns"><button id="snCmp" disabled>Compare</button><button class="go" data-go="#sensory/new">+ Sake</button></div></div>
       ${D.rows.length ? `<div class="stats">
         ${tile("Sakes", D.rows.length, `${own} own batch${own === 1 ? "" : "es"} · ${D.rows.length - own} other${D.rows.length - own === 1 ? "" : "s"}`)}
         ${tile("Tastings", D.rows.reduce((s, r) => s + r.n, 0), "in all")}
@@ -40,18 +47,28 @@
       </div>
       <div id="snRows"></div>
     </section>`;
+    const keyOf = r => (r.kind === "batch" ? "b" : "s") + r.id;
+    for (const k of [...picked]) if (!D.rows.some(r => keyOf(r) === k)) picked.delete(k);   // deleted meanwhile
+    const pickState = () => {
+      const n = picked.size;
+      $("snCmp").disabled = n < 2;
+      $("snCmp").textContent = n ? `Compare (${n})` : "Compare";
+      $("snCmp").title = n < 2 ? "Tick two or three sakes in the list" : "";
+      vs.querySelectorAll("input[data-pick]").forEach(cb => { cb.disabled = !cb.checked && n >= CMP.length; });
+    };
     const rows = () => {
       const q = filter.q.trim().toLowerCase();
       const R = D.rows.filter(r => (!filter.src || r.kind === filter.src) && (!filter.grade || (r.data || {}).grade === filter.grade)
         && (!q || [r.name, (r.data || {}).brewery, (r.data || {}).region, (r.data || {}).country, r.template]
           .some(x => String(x || "").toLowerCase().includes(q))));
       $("snRows").innerHTML = R.length ? `<div class="tablewrap"><table class="list sntable">
-        <thead><tr><th>Name</th><th class="wide">Brewery</th><th class="wide">Grade</th><th>Tastings</th><th class="wide">Last</th><th>Overall</th><th>SSI</th><th class="wide">Aromas</th><th class="wide">Faults</th></tr></thead>
+        <thead><tr><th class="pick" title="Tick two or three to compare"></th><th>Name</th><th class="wide">Brewery</th><th class="wide">Grade</th><th>Tastings</th><th class="wide">Last</th><th>Overall</th><th>SSI</th><th class="wide">Aromas</th><th class="wide">Faults</th></tr></thead>
         <tbody>${R.map(r => { const d = r.data || {}, bad = new Set(r.faults.map(([k]) => k));
           const who = r.kind === "batch" ? `🍶 own batch <span class="dim">${esc(STATUS[r.status] || r.status)}</span>`
             : esc([d.brewery, d.region].filter(Boolean).join(", "));
           const grade = esc(short(optLabel(V.grades, d.grade))) + (d.polish != null ? ` <span class="dim">${fx(d.polish, 0)} %</span>` : "");
           return `<tr data-go="${r.kind === "batch" ? `#sensory/batch/${r.id}` : `#sensory/${r.id}`}">
+          <td class="pick"><input type="checkbox" data-pick="${keyOf(r)}"${picked.has(keyOf(r)) ? " checked" : ""} aria-label="Compare ${esc(r.name)}"></td>
           <td class="nm"><b>${esc(r.name)}</b>${(d.traits || []).length ? `<div class="dim small">${esc(d.traits.map(k => short(optLabel(V.traits, k))).join(" · "))}</div>` : ""}
             <div class="narrowonly small">${[who, grade.trim()].filter(Boolean).join(" · ")}</div></td>
           <td class="nm wide">${who || "–"}</td><td class="wide">${grade || "–"}</td>
@@ -62,7 +79,14 @@
       </table></div>`
         : `<p class="hint">${D.rows.length ? "Nothing matches the filter." : "No sakes yet. Add a sake you bought or were given (+ Sake), "
           + "or taste one of your batches (the batch → Product analysis → + Tasting)."}</p>`;
-      $("snRows").querySelectorAll("tr[data-go]").forEach(tr => tr.onclick = () => { location.hash = tr.dataset.go; });
+      $("snRows").querySelectorAll("tr[data-go]").forEach(tr => tr.onclick = e => {
+        if (!e.target.closest("td.pick")) location.hash = tr.dataset.go;
+      });
+      $("snRows").querySelectorAll("input[data-pick]").forEach(cb => cb.onchange = () => {
+        cb.checked ? picked.add(cb.dataset.pick) : picked.delete(cb.dataset.pick);
+        pickState();
+      });
+      pickState();
     };
     rows();
     vs.querySelectorAll("button[data-go]").forEach(b => b.onclick = () => { location.hash = b.dataset.go; });
@@ -71,6 +95,7 @@
       vs.querySelectorAll("[data-src]").forEach(x => x.classList.toggle("on", x === b));
       rows();
     });
+    $("snCmp").onclick = () => { location.hash = "#sensory/compare/" + [...picked].join(","); };
     $("snGrade").onchange = () => { filter.grade = $("snGrade").value; rows(); };
     $("snQ").oninput = () => { filter.q = $("snQ").value; rows(); };
   }
@@ -206,10 +231,82 @@
     render();
   }
 
+  // ───────── compare: two or three sakes side by side
+  async function compareView(keys) {
+    const D = await api("GET", `/api/sensory/compare?ids=${encodeURIComponent(keys || "")}`);
+    const TV = D.vocab.tasting, V = D.vocab, N = TK.termNames(TV), S = Object.fromEntries(TV.scales.map(x => [x.key, x]));
+    const radarAttrs = TV.scales.filter(x => x.radar);
+    const I = D.items.map((x, i) => ({ ...x, no: i + 1, color: CMP[i] }));
+    picked.clear(); I.forEach(x => picked.add(x.key));
+    const no = x => `<span class="cmpno" style="--c:${x.color}">${x.no}</span>`;
+    const who = x => x.kind === "batch" ? `own batch · ${esc(STATUS[x.status] || x.status)}`
+      : esc([x.data.brewery, x.data.region, x.data.country].filter(Boolean).join(", ")) || "–";
+    const link = x => x.kind === "batch" ? `#sensory/batch/${x.id}` : `#sensory/${x.id}`;
+    function render() {
+      // per sake what is compared: the mean of its tastings or its latest tasting
+      const P = I.map(x => { const T = x.tastings, last = T.rows[T.rows.length - 1];
+        if (!last) return { scores: {}, aromas: new Map(), faults: new Set(), rating: null, ssi: null, n: 0, of: 0 };
+        return cmpMode === "latest"
+          ? { scores: last.data.scores || {}, aromas: new Map((last.data.aromas || []).map(k => [k, 1])), faults: new Set(last.data.faults || []),
+              rating: last.data.rating, ssi: last.ssi, n: T.rows.length, of: 1, ts: last.ts }
+          : { scores: T.mean, aromas: new Map(T.aromas), faults: new Set(T.faults.map(([k]) => k)), rating: T.rating, ssi: T.ssi,
+              n: T.rows.length, of: T.rows.length, ts: last.ts }; });
+      const ssiL = k => (TV.ssi.find(q => q.key === k) || {}).label || "–";
+      const fig = (k, d) => I.map(x => x.figures[k] == null ? "–" : (k === "smv" ? (x.figures[k] > 0 ? "+" : "") : "") + fx(x.figures[k], d));
+      const row = (label, cells, cls = "") => `<tr class="${cls}"><td>${label}</td>${cells.map(c => `<td>${c}</td>`).join("")}</tr>`;
+      const head = `<thead><tr><th></th>${I.map(x => `<th>${no(x)} ${esc(x.name)}</th>`).join("")}</tr></thead>`;
+      const figures = `<table class="list cmptable">${head}<tbody>
+        ${row("Brewery", I.map(who))}
+        ${row("Grade", I.map(x => esc([optLabel(V.grades, x.data.grade), x.data.polish != null && `polished to ${fx(x.data.polish, 0)} %`].filter(Boolean).join(" · ")) || "–"))}
+        ${row("Rice · yeast", I.map(x => esc([x.data.rice, x.data.yeast].filter(Boolean).join(" · ")) || "–"))}
+        ${row("Style", I.map(x => esc((x.data.traits || []).map(k => short(optLabel(V.traits, k))).join(" · ")) || "–"))}
+        ${row("Figures from", I.map(x => x.figures_from === "label" ? "the label" : x.figures.ts ? `analysis ${fmtDate(x.figures.ts).slice(0, 10)}` : "no analysis yet"))}
+        ${row("Alcohol [% vol]", fig("abv", 1))}${row("SMV", fig("smv", 1))}${row("Acidity", fig("acidity", 1))}
+        ${row("Amino acidity", fig("amino", 1))}${I.some(x => x.figures.ph != null) ? row("pH", fig("ph", 2)) : ""}
+        ${I.some(x => x.data.price != null) ? row(`Price [${esc(D.currency)}]`, I.map(x => x.data.price == null ? "–"
+          : `${fx(x.data.price, 2)}${x.data.size_ml ? ` <span class="dim">${fx(x.data.size_ml, 0)} ml</span>` : ""}`)) : ""}
+        ${row("Tastings", P.map((p, i) => p.n ? `${p.n} <span class="dim">last ${fmtDate(I[i].tastings.rows[p.n - 1].ts).slice(0, 10)}</span>` : "none"))}
+        ${row("Overall", P.map(p => p.rating == null ? "–" : `<b>${fx(p.rating, 1)}</b> / 10`))}
+        ${row("SSI type", P.map(p => esc(ssiL(p.ssi))))}
+        <tr class="grp"><td colspan="${I.length + 1}">Palate${cmpMode === "latest" ? " · latest tasting" : " · mean of the tastings"}</td></tr>
+        ${TV.scales.filter(sc => P.some(p => p.scores[sc.key] != null)).map(sc => row(esc(sc.label), P.map((p, i) => p.scores[sc.key] == null ? "–"
+          : `<span class="bar" style="--c:${I[i].color}; width:${(p.scores[sc.key] / 5 * 3).toFixed(2)}rem"></span>${fx(p.scores[sc.key], 1)} <span class="dim">${esc(TK.lvl(S[sc.key], p.scores[sc.key]))}</span>`))).join("")}
+      </tbody></table>`;
+      // aromas: the terms any of them noted, by nose group; the cell says how often (of the tastings compared)
+      const noted = new Set(P.flatMap(p => [...p.aromas.keys()]));
+      const aromaRows = TV.groups.map((g, gi) => { const ts = g.terms.filter(t => noted.has(t.key));
+        return ts.length ? `<tr class="grp"><td colspan="${I.length + 1}">${gi + 1} ${esc(g.label)}</td></tr>`
+          + ts.map(t => `<tr><td>${esc(t.label)}</td>${P.map(p => { const c = p.aromas.get(t.key) || 0, f = p.faults.has(t.key);
+            return `<td class="${f ? "fault" : ""}">${c ? (cmpMode === "latest" ? "✓" : `${c} / ${p.of}`) + (f ? " · fault" : "") : ""}</td>`; }).join("")}</tr>`).join("") : ""; }).join("");
+      const series = P.map((p, i) => ({ scores: p.scores, cls: "cmp", color: I[i].color, title: `${I[i].no} ${I[i].name}` }));
+      vs.innerHTML = `<section class="card">
+        <div class="card-head"><div class="htitle">${back}<h2>Compare</h2></div>
+          <div class="headbtns">${[["mean", "Mean of all tastings"], ["latest", "Latest tasting"]].map(([k, l]) =>
+            `<button class="chip${cmpMode === k ? " on" : ""}" data-mode="${k}">${l}</button>`).join("")}</div></div>
+        ${I.length < 2 ? `<p class="hint">Tick two or three sakes in the <a href="#sensory">list</a> and press Compare.</p>` : `
+        <ol class="cmplegend">${I.map((x, i) => `<li>${no(x)}<span><a href="${link(x)}"><b>${esc(x.name)}</b></a>
+          <span class="sub">${who(x)} · ${P[i].n} tasting${P[i].n === 1 ? "" : "s"}</span></span></li>`).join("")}</ol>
+        <div class="tastegrid">
+          <div class="tbox"><h3 class="subhead">Palate</h3>${TK.radar(radarAttrs, series)}
+            <div class="legend">${I.map(x => `<span class="lgi">${no(x)} ${esc(x.name)}</span>`).join("")}</div></div>
+          <div class="tbox"><h3 class="subhead">SSI type</h3>${TK.ssiQuad(TV, P.map((p, i) => ({ scores: p.scores, cls: "cmp", color: I[i].color,
+              label: String(I[i].no), title: `${I[i].no} ${I[i].name}: ${ssiL(p.ssi)}` })))}
+            ${P.some(p => !p.ssi) ? '<p class="hint">A sake without nose intensity and body has no point.</p>' : ""}</div>
+          <div class="tbox tsdev"><h3 class="subhead">Figures</h3><div class="tablewrap">${figures}</div></div>
+          <div class="tbox tsdev"><h3 class="subhead">Aromas</h3>${aromaRows ? `<div class="tablewrap"><table class="list cmptable">${head}<tbody>${aromaRows}</tbody></table></div>
+            <p class="hint">${cmpMode === "latest" ? "✓ = noted in the latest tasting." : "How many of the sake's tastings noted the aroma."} Faults in red.</p>`
+            : '<p class="hint">No aromas noted yet.</p>'}</div>
+        </div>`}
+      </section>`;
+      vs.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => { cmpMode = b.dataset.mode; render(); });
+    }
+    render();
+  }
+
   document.addEventListener("viewshown", e => {
     if (e.detail.view !== "sensory") return;
     const s = e.detail.sub;
-    (s[0] === "new" ? newView() : s[0] === "batch" && /^\d+$/.test(s[1] || "") ? batchView(+s[1])
+    (s[0] === "new" ? newView() : s[0] === "compare" ? compareView(s[1]) : s[0] === "batch" && /^\d+$/.test(s[1] || "") ? batchView(+s[1])
       : /^\d+$/.test(s[0] || "") ? sakeView(+s[0]) : listView()).catch(fail);
   });
 })();

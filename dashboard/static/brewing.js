@@ -3229,7 +3229,7 @@
   const appearance = (V, d) => [optLabel(V.clarity[d.look], d.clarity) || optLabel(V.look, d.look), optLabel(V.colour_int, d.colour_int),
     optLabel(V.colour, d.colour), ...(d.marks || []).map(k => optLabel(V.marks, k))].filter(Boolean).join(" · ");
 
-  // palate radar (svg): series [{scores, cls}]
+  // palate radar (svg): series [{scores, cls, color?, title?}]; a colour comes in as --c (class cmp)
   function tasteWheel(attrs, series, size = 300) {
     const C = size / 2, R = size / 2 - 30, n = attrs.length;
     const at = (i, v) => { const a = -Math.PI / 2 + 2 * Math.PI * i / n; return [C + Math.cos(a) * R * v / 5, C + Math.sin(a) * R * v / 5]; };
@@ -3242,7 +3242,7 @@
       ${[1, 2, 3, 4, 5].map(r => `<polygon points="${poly(() => r)}" class="ring${r === 5 ? " outer" : ""}"/>`).join("")}
       ${attrs.map((x, i) => { const [px, py] = at(i, 5); return `<line x1="${C}" y1="${C}" x2="${px.toFixed(1)}" y2="${py.toFixed(1)}" class="spoke"/>`; }).join("")}
       ${series.filter(sr => sr.scores && attrs.some(x => sr.scores[x.key] != null)).map(sr =>
-        `<polygon points="${poly(x => sr.scores[x.key] || 0)}" class="${sr.cls}"/>`).join("")}
+        `<polygon points="${poly(x => sr.scores[x.key] || 0)}" class="${sr.cls}"${sr.color ? ` style="--c:${sr.color}"` : ""}>${sr.title ? `<title>${esc(sr.title)}</title>` : ""}</polygon>`).join("")}
       ${attrs.map(lbl).join("")}
     </svg>`;
   }
@@ -3283,7 +3283,7 @@
         `<span class="${bad.has(t.key) ? "fault" : ""}">${esc(t.label)}</span>`).join(", ") : ""}</li>`; }).join("")}</ol>`;
   };
 
-  // SSI's four types: nose intensity (up) × body (right); points [{scores, cls: pt | mean | cur, title}]
+  // SSI's four types: nose intensity (up) × body (right); points [{scores, cls: pt | mean | cur | cmp, title, color?, label?}]
   function ssiQuad(V, points, size = 260) {
     const pad = 22, W = size - 2 * pad, X = v => pad + W * v / 5, Y = v => pad + W * (1 - v / 5);
     const T = Object.fromEntries(V.ssi.map(s => [s.key, s]));
@@ -3296,8 +3296,36 @@
       ${q("soshu", pad + 6, pad + W - 19, "start")}${q("junshu", pad + W - 6, pad + W - 19, "end")}
       <text x="${pad + W / 2}" y="${size - 6}" text-anchor="middle" class="qa">body: light → full</text>
       <text x="10" y="${pad + W / 2}" text-anchor="middle" class="qa" transform="rotate(-90 10 ${pad + W / 2})">nose: faint → pronounced</text>
-      ${pts.map(p => `<circle cx="${X(p.scores.body).toFixed(1)}" cy="${Y(p.scores.nose).toFixed(1)}" r="${p.cls === "cur" ? 6 : p.cls === "mean" ? 5 : 3.5}" class="${p.cls}"><title>${esc(p.title || "")}</title></circle>`).join("")}
+      ${pts.map(p => { const x = X(p.scores.body).toFixed(1), y = Y(p.scores.nose).toFixed(1);
+        return p.cls === "cmp" ? `<g class="cmp" style="--c:${p.color}"><circle cx="${x}" cy="${y}" r="9"/><text x="${x}" y="${y}" dy="4">${esc(p.label)}</text><title>${esc(p.title || "")}</title></g>`
+          : `<circle cx="${x}" cy="${y}" r="${p.cls === "cur" ? 6 : p.cls === "mean" ? 5 : 3.5}" class="${p.cls}"><title>${esc(p.title || "")}</title></circle>`; }).join("")}
     </svg>`;
+  }
+
+  // how a sake develops: one small chart per scale (and the overall rating), the tastings along the time;
+  // cur = the tasting shown above (highlighted)
+  function devCharts(V, R, cur) {
+    const t0 = R[0].ts, t1 = R[R.length - 1].ts, span = t1 - t0;
+    const W = 220, H = 74, L = 6, Rt = 6, T = 8, B = 8;
+    const X = (r, i) => L + (W - L - Rt) * (span > 0 ? (r.ts - t0) / span : R.length > 1 ? i / (R.length - 1) : .5);
+    const day = ts => fmtDate(ts).slice(0, 5);
+    const panel = (label, max, get, fmtv, level) => {
+      const pts = R.map((r, i) => ({ r, x: X(r, i), v: get(r) })).filter(p => p.v != null);
+      if (!pts.length) return "";
+      const Y = v => T + (H - T - B) * (1 - v / max);
+      const lastp = pts[pts.length - 1];
+      return `<div class="devp"><div class="devh"><span>${esc(label)}</span><b>${fmtv(lastp.v)}<small>${esc(level ? level(lastp.v) : "")}</small></b></div>
+        <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)} over time">
+          ${[0, max / 2, max].map(v => `<line x1="${L}" x2="${W - Rt}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" class="grid"/>`).join("")}
+          ${pts.length > 1 ? `<polyline points="${pts.map(p => `${p.x.toFixed(1)},${Y(p.v).toFixed(1)}`).join(" ")}" class="dline"/>` : ""}
+          ${pts.map(p => `<g><circle cx="${p.x.toFixed(1)}" cy="${Y(p.v).toFixed(1)}" r="4" class="dot${p.r === cur ? " cur" : ""}"/>
+            <circle cx="${p.x.toFixed(1)}" cy="${Y(p.v).toFixed(1)}" r="11" class="hit"/>
+            <title>${esc(fmtDate(p.r.ts))}: ${fmtv(p.v)}${level ? " " + esc(level(p.v)) : ""}</title></g>`).join("")}
+        </svg></div>`;
+    };
+    const scales = V.scales.map(s => panel(s.label, 5, r => (r.data.scores || {})[s.key], v => fx(v, 1), v => lvl(s, v))).join("");
+    return `<div class="devgrid">${panel("Overall", 10, r => r.data.rating, v => fx(v, 1), null)}${scales}</div>
+      <div class="devx">Each chart from ${day(t0)} (left) to ${day(t1)} (right) · ${R.length} tastings${span > 0 ? ` in ${fx(span / 86400, 0)} days` : ""}</div>`;
   }
 
   // the tasting in words, in its steps
@@ -3359,6 +3387,8 @@
             <div class="tbox"><h3 class="subhead">SSI type</h3>${ssiQuad(V, pts)}
               ${cur.ssi ? "" : '<p class="hint">Needs the nose intensity and the body.</p>'}</div>
             <div class="tbox"><h3 class="subhead">Protocol</h3>${protocol(V, cur)}</div>
+            ${R.length > 1 ? `<div class="tbox tsdev"><h3 class="subhead">Over time</h3>${devCharts(V, R, cur)}
+              <p class="hint">One point per tasting, the highlighted one is shown above; the value on the right is the latest. Hover a point for its date and value.</p></div>` : ""}
           </div>
           <div class="tablewrap"><table class="list mtable">
             <thead><tr><th>Time</th><th>Taster</th><th>Sample</th><th>Serving</th><th>Quality</th><th>Overall</th><th>SSI</th><th>Aromas</th><th>Faults</th><th>Note</th></tr></thead>
@@ -4220,7 +4250,7 @@
 
   // helpers shared with water.js (loaded after this file)
   window.brewingKit = { $, esc, fx, api, fail, fmtDate, setDirty, flash,
-    tastings: { card: tastingsCard, radar: tasteWheel, aromaWheel, ssiQuad, termNames, lvl } };
+    tastings: { card: tastingsCard, radar: tasteWheel, aromaWheel, ssiQuad, termNames, lvl, devCharts } };
 
   // ───────────────────────────────────────── routing
   document.addEventListener("viewshown", e => {
