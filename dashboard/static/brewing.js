@@ -1335,7 +1335,10 @@
       yieldCard($("yieldBox"), b, A);
       const fc = finishCard($("finBox"), b, A, load);
       sakeAnalysesCard($("anaBox"), b, A, ins, load);
-      tastingsCard($("tasteBox"), b, A, load);
+      tastingsCard($("tasteBox"), A.tastings, {
+        save: (body, id) => id == null ? api("POST", `/api/batches/${b.id}/events`, body)
+          : api("PUT", `/api/batches/${b.id}/events/${id}`, body),
+        del: id => api("DELETE", `/api/batches/${b.id}/events/${id}`) }, load);
       costsCard($("costBox"), b, () => A, load);
       // a task with an action: its form (addition of the stage, pressing, dilution, step), naming the task
       const logTask = t => t.action === "addition" ? ac.open(t.anchor, t.id, addOf(t))
@@ -3323,9 +3326,10 @@
     </div>`;
   }
 
-  function tastingsCard(box, b, A, reload) {
+  // T: the tasting summary (sake/tasting.py summary); io: {save(body, id | null), del(id)} for a batch or a sake
+  function tastingsCard(box, T, io, reload) {
     let form = null, sel = null;
-    const T = A.tastings, V = T.vocab, R = T.rows, N = termNames(V);
+    const V = T.vocab, R = T.rows, N = termNames(V);
     const radar = V.scales.filter(s => s.radar), S = Object.fromEntries(V.scales.map(s => [s.key, s]));
     const last = R[R.length - 1];
     const radarSeries = scores => [...(R.length > 1 ? [{ scores: T.mean, cls: "mean" }] : []), { scores, cls: "cur" }];
@@ -3490,14 +3494,13 @@
           finish_style: $("tsFinStyle").value, quality: $("tsQuality").value, rating: $("tsRating").value, food: $("tsFood").value };
         const body = { ts, kind: "tasting", data, note: $("tsNote").value };
         try {
-          if (isNew) await api("POST", `/api/batches/${b.id}/events`, body);
-          else await api("PUT", `/api/batches/${b.id}/events/${ev.id}`, body);
+          await io.save(body, isNew ? null : ev.id);
           form = null; setDirty(false); await reload();
         } catch (e) { fail(e); }
       };
       if ($("tsDel")) $("tsDel").onclick = async () => {
         if (!confirm("Delete this tasting?")) return;
-        try { await api("DELETE", `/api/batches/${b.id}/events/${ev.id}`); form = null; setDirty(false); await reload(); } catch (e) { fail(e); }
+        try { await io.del(ev.id); form = null; setDirty(false); await reload(); } catch (e) { fail(e); }
       };
       if (!keep) fb.scrollIntoView({ behavior: "smooth", block: "start" });
     }
@@ -4216,7 +4219,8 @@
   }
 
   // helpers shared with water.js (loaded after this file)
-  window.brewingKit = { $, esc, fx, api, fail, fmtDate, setDirty, flash };
+  window.brewingKit = { $, esc, fx, api, fail, fmtDate, setDirty, flash,
+    tastings: { card: tastingsCard, radar: tasteWheel, aromaWheel, ssiQuad, termNames, lvl } };
 
   // ───────────────────────────────────────── routing
   document.addEventListener("viewshown", e => {

@@ -115,7 +115,7 @@ DEVICES = None   # () -> [device ids]: known trackers, set by init()
 RUNS = None      # () -> [{t0, t1, ongoing, steps}]: fermenter runs, set by init()
 SERIES = None    # (t0, t1) -> ([(ts, core, chamber, rh, heater)], steps): fermenter log
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 # Baseline = the layout of schema 3. init() creates it for a new database and
 # then applies the numbered migrations (MIGRATIONS) up to SCHEMA_VERSION, so a
@@ -159,7 +159,8 @@ CREATE TABLE IF NOT EXISTS reference_curves (
 """
 
 RECORDS = ("templates", "batches", "batch_events", "reference_curves",    # tables with uid / who / deleted
-           "water_sources", "water_profiles", "snapshots", "partners", "inv_items", "inv_lots", "inv_moves")
+           "water_sources", "water_profiles", "snapshots", "partners", "inv_items", "inv_lots", "inv_moves",
+           "sakes", "sake_tastings")
 AUDITED = RECORDS + ("meta",)
 JSON_COLS = {"plan", "frozen", "settings", "data", "value"}               # logged as JSON, not as text
 NOW = "((julianday('now') - 2440587.5) * 86400.0)"                       # unix time in SQL
@@ -474,7 +475,28 @@ def _m12(c):
             c.execute("UPDATE inv_items SET data=? WHERE id=?", (json.dumps(new), rid))
 
 
-MIGRATIONS = {4: _m4, 5: _m5, 6: _m6, 7: _m7, 8: _m8, 9: _m9, 10: _m10, 11: _m11, 12: _m12}   # version -> step from version - 1
+def _m13(c):
+    """Schema 13: the Sensory view (sake/sensory.py, routes in sensory_api.py).
+
+    sakes          sakes not brewed here (bought, given, tasted out): name,
+                   master data (brewery, grade, traits, rice, polishing ratio,
+                   analysis, bottled, price …), note
+    sake_tastings  their tastings, in the format of the batch tastings
+                   (sake/tasting.py): ts, data, note
+    Records are only hidden (deleted), never removed."""
+    rec = "created REAL NOT NULL, updated REAL NOT NULL, uid TEXT, created_by TEXT, updated_by TEXT, deleted REAL"
+    c.execute(f"CREATE TABLE sakes (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, "
+              f"data TEXT NOT NULL DEFAULT '{{}}', note TEXT NOT NULL DEFAULT '', {rec})")
+    c.execute("CREATE TABLE sake_tastings (id INTEGER PRIMARY KEY AUTOINCREMENT, "
+              "sake_id INTEGER NOT NULL REFERENCES sakes(id), ts REAL NOT NULL, "
+              f"data TEXT NOT NULL DEFAULT '{{}}', note TEXT NOT NULL DEFAULT '', {rec})")
+    c.execute("CREATE INDEX sake_tastings_sake ON sake_tastings(sake_id, ts)")
+    for t in ("sakes", "sake_tastings"):
+        c.execute(f"CREATE UNIQUE INDEX {t}_uid ON {t}(uid)")
+
+
+MIGRATIONS = {4: _m4, 5: _m5, 6: _m6, 7: _m7, 8: _m8, 9: _m9, 10: _m10, 11: _m11, 12: _m12,
+              13: _m13}   # version -> step from version - 1
 
 
 def _jrow(alias: str, cols: list[str]) -> str:
@@ -2186,3 +2208,4 @@ def water_apply():
 
 import inventory_api  # noqa: E402,F401  (inventory routes on bp; imported last, it uses this module)
 import trace_api  # noqa: E402,F401  (traceability routes on bp, pro mode)
+import sensory_api  # noqa: E402,F401  (Sensory view: sakes and their tastings)

@@ -203,7 +203,7 @@ details.plandetails > summary { cursor:pointer; user-select:none; background:var
   border:1px solid var(--line); border-radius:12px; padding:.8rem 1.1rem; color:var(--dim);
   font-weight:600; font-size:.9rem; text-transform:uppercase; letter-spacing:.04em; }
 details.plandetails[open] > summary { margin-bottom:1.1rem; }
-.mgroup input[type=datetime-local] { background:#0f1216; border:1px solid var(--line); color:var(--fg);
+.mgroup input[type=datetime-local], .mgroup input[type=month] { background:#0f1216; border:1px solid var(--line); color:var(--fg);
   border-radius:6px; padding:.32rem; color-scheme:dark; }
 .headbtns { display:flex; gap:.5rem; flex-wrap:wrap; }
 .headbtns button { background:#222a33; color:var(--fg); border:1px solid var(--line);
@@ -738,4 +738,16 @@ table.list tr.sel td { background:#16202b; }
   .tastegrid svg.aromawheel { max-width:260px; }
   ol.grplegend { columns:1; }
   .protocol .prow { grid-template-columns:5.5rem 1fr; }
+}
+
+/* Sensory view (sensory.js) */
+table.sntable td { vertical-align:top; }
+table.sntable .small { font-size:.8rem; font-weight:400; }
+table.sntable tbody tr { cursor:pointer; }
+.sntraits { margin-top:.4rem; }
+.ivfilter select { background:#0f1216; border:1px solid var(--line); color:var(--fg); border-radius:6px; padding:.3rem; }
+table.sntable .narrowonly { display:none; margin-top:.15rem; color:var(--dim); }
+@media (max-width:600px) {
+  table.sntable th.wide, table.sntable td.wide { display:none; }
+  table.sntable .narrowonly { display:block; }
 }
