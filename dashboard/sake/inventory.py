@@ -96,7 +96,9 @@ CATEGORIES = [
     ]},
     {"key": "chem", "label": "Chemicals & additives", "unit": "g", "perishable": True, "fields": [
         _f("kind", "Type", "select", options=[("acid", "Acid"), ("salt", "Salt"), ("enzyme", "Enzyme"),
-                                               ("sugar", "Sugar"), ("nutrient", "Nutrient"), ("other", "Other")]),
+                                               ("sugar", "Sugar"), ("nutrient", "Nutrient"),
+                                               ("reagent", "Lab reagent (titration)"), ("other", "Other")],
+           hint="lab reagent: NaOH solution, KHP, ethanol, indicators; the titration offers these lots first"),
         _f("purity_pct", "Pure substance", "number", "%",
            hint="share of the pure substance as sold, e.g. lactic acid 80 %; the next field says which substance"),
         _f("purity_of", "Pure substance refers to",

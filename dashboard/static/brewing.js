@@ -1645,6 +1645,16 @@
         }, 300);
       };
       if (!note) wireAcids("f", titr);
+      if ($("fTitr")) $("fTitr").onclick = async () => {        // to the titration, back with the acids
+        const p = payload();
+        let r = null;
+        try { r = await api("POST", `/api/batches/${b.id}/preview`, { ...p, id: ev.id }); } catch (e) { r = null; }
+        setDirty(false); form = null;
+        window.titrationLink({ batch: b.id, name: b.name, event: ev.id ?? null, ts: isNaN(p.ts) ? Date.now() / 1000 : p.ts,
+          what: "measurement", body: { ...p, ts: isNaN(p.ts) ? Date.now() / 1000 : p.ts },
+          smv: r && r.smv != null ? +r.smv.toFixed(1) : null, abv: r && r.abv != null ? +r.abv.toFixed(1) : null,
+          sample: r && r.day != null ? `Moromi day ${fx(r.day, 0)}` : "Moromi", lab_id: d.lab_id || null, back: location.hash.slice(1) });
+      };
       box.querySelectorAll("input, select, textarea").forEach(el => el.addEventListener("input", () => { setDirty(true); preview(); }));
       box.querySelectorAll('input[name="fMode"]').forEach(el => el.onchange = () => {
         $("fFlaskBox").hidden = mode() === "sg"; $("fSgBox").hidden = mode() !== "sg"; preview();
@@ -3178,14 +3188,24 @@
       const close = () => { form = null; fb.innerHTML = ""; setDirty(false); };
       $("saCancel").onclick = close;
       const num = id => { const x = $(id).value.trim().replace(",", "."); return x === "" || isNaN(+x) ? null : +x; };
-      $("saSave").onclick = async () => {
-        const ts = new Date($("saTs").value).getTime() / 1000;
-        if (isNaN(ts)) { alert("Pick a date and time."); return; }
+      const bodyOf = ts => {
         const data = { sample: $("saSample").value, temp_c: num("saTemp"), abv: num("saAbv"), smv: num("saSmv"), brix: num("saBrix"),
                        ...acidData("sa", titr), ph: num("saPh"), glucose: num("saGlc") };
         if (mode() === "sg") data.sg = num("saSg");
         else Object.assign(data, { flask: $("saFlask").value, flask_empty_g: num("saEmpty"), flask_water_g: num("saWater"), flask_sample_g: num("saSample_g") });
-        const body = { ts, kind: "analysis", data, note: $("saNote").value };
+        return { ts, kind: "analysis", data, note: $("saNote").value };
+      };
+      $("saTitr").onclick = () => {                              // to the titration, back with the acids
+        const t0 = new Date($("saTs").value).getTime() / 1000, ts = isNaN(t0) ? Date.now() / 1000 : t0;
+        setDirty(false); form = null;
+        window.titrationLink({ batch: b.id, name: b.name, event: ev.id ?? null, ts, what: "sake analysis", body: bodyOf(ts),
+          smv: num("saSmv"), abv: num("saAbv"), sample: SAMPLE_LBL[$("saSample").value] || "Sake", lab_id: d.lab_id || null,
+          back: location.hash.slice(1) });
+      };
+      $("saSave").onclick = async () => {
+        const ts = new Date($("saTs").value).getTime() / 1000;
+        if (isNaN(ts)) { alert("Pick a date and time."); return; }
+        const body = bodyOf(ts);
         try {
           if (isNew) await api("POST", `/api/batches/${b.id}/events`, body);
           else await api("PUT", `/api/batches/${b.id}/events/${ev.id}`, body);
@@ -3219,11 +3239,18 @@
         <label>NaOH [ml]<input type="number" step="0.05" min="0" id="${p}${k}Ml" value="${v(ml)}"></label>
         <label>${unit}<input type="number" step="0.01" min="0" id="${p}${k}" value="${v(sd)}"></label></div>`;
     return `<div class="sub">Titration: ${fx(t.sample_ml, 0)} ml sample, ${t.naoh_n} N NaOH${std ? " (ml = san-do)" : ""}</div>`
-      + pair("Acid", "Acidity", "San-do", d.acid_ml, d.acidity) + pair("Amino", "Amino acidity", "Amino-san-do", d.amino_ml, d.amino);
+      + pair("Acid", "Acidity", "San-do", d.acid_ml, d.acidity) + pair("Amino", "Amino acidity", "Amino-san-do", d.amino_ml, d.amino)
+      + `<div class="fspu" id="${p}Lab" data-lab="${d.lab_id || ""}"><button type="button" id="${p}Titr" title="The full titration (duplicates, NaOH factor, ethanol blank): the result comes back here">Titrate …</button>
+        ${d.lab_id ? `<a href="#titration/${d.lab_id}">🧪 from a titration</a>` : ""}</div>`;
   }
   function wireAcids(p, t) {
+    const unlink = () => {                         // typed by hand: no longer the titration's result
+      const box = $(p + "Lab");
+      if (box && box.dataset.lab) { box.dataset.lab = ""; const a = box.querySelector("a"); if (a) a.remove(); }
+    };
     for (const k of ["Acid", "Amino"]) {
       const ml = $(p + k + "Ml"), sd = $(p + k);
+      ml.addEventListener("input", unlink); sd.addEventListener("input", unlink);
       ml.addEventListener("input", () => { const x = numIn(ml); sd.value = x == null ? "" : +sanDo(x, t).toFixed(3); });
       sd.addEventListener("input", () => { ml.value = ""; });
     }
@@ -3232,6 +3259,8 @@
     const out = { acidity: numIn($(p + "Acid")), amino: numIn($(p + "Amino")),
                   acid_ml: numIn($(p + "AcidMl")), amino_ml: numIn($(p + "AminoMl")) };
     if (out.acid_ml != null || out.amino_ml != null) Object.assign(out, { titr_sample_ml: t.sample_ml, titr_naoh_n: t.naoh_n });
+    const lab = $(p + "Lab") && +$(p + "Lab").dataset.lab;
+    if (lab) out.lab_id = lab;                       // the titration record the acids came from
     return out;
   }
 

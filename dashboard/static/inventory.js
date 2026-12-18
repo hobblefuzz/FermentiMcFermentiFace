@@ -34,7 +34,7 @@
   const cat = k => D.categories.find(c => c.key === k);
   const catLabel = k => (cat(k) || { label: k }).label;
   const pname = id => { const p = D.partners.find(x => x.id === id); return p ? esc(p.name) : "–"; };
-  const qty = (x, u) => x == null ? "–" : `${+Number(x).toFixed(u === "g" && Math.abs(x) < 10 ? 2 : DEC[u] ?? 2)} ${u}`;
+  const qty = (x, u) => x == null ? "–" : `${+Number(x).toFixed((u === "g" || u === "ml") && Math.abs(x) < 10 ? 2 : DEC[u] ?? 2)} ${u}`;
   const money = x => x == null ? "–" : `${fx(x, 2)} ${esc(D.currency)}`;
   const pu = u => ({ g: "kg", ml: "L" })[u] || u;                 // price unit (sake/costs.py price_unit)
   const PER = u => u === "g" || u === "ml" ? 1000 : 1;
@@ -304,10 +304,11 @@
         <section class="card">
           <div class="card-head"><div class="htitle"><h2>Movements</h2></div></div>
           <div class="tablewrap"><table class="ptable">
-            <thead><tr><th>Time</th><th>Lot</th><th>Movement</th><th>Quantity</th><th>Batch / buyer</th><th>Note</th><th></th></tr></thead>
+            <thead><tr><th>Time</th><th>Lot</th><th>Movement</th><th>Quantity</th><th>Batch / buyer / lab</th><th>Note</th><th></th></tr></thead>
             <tbody>${it.moves.map(m => `<tr><td>${fmtDate(m.ts)}</td><td>${esc(m.lot || "–")}</td><td>${MOVE[m.kind] || m.kind}</td>
               <td class="out">${m.qty > 0 ? "+" : ""}${qty(m.qty, u)}</td><td>${m.batch ? `<a href="#batches/${m.batch_id}">${esc(m.batch)}</a>`
-                : m.partner ? `<a href="#inventory/partners/${m.partner_id}">${esc(m.partner)}</a>` : ""}</td>
+                : m.partner ? `<a href="#inventory/partners/${m.partner_id}">${esc(m.partner)}</a>`
+                : m.lab ? `<a href="#titration/${m.lab_id}">🧪 ${{ titration: "Titration", naoh_factor: "NaOH factor", ethanol_blank: "Ethanol blank" }[m.lab] || "Lab"}</a>` : ""}</td>
               <td class="nm">${esc(m.note)}</td><td>${["out", "correct", "discard"].includes(m.kind) ? `<button class="x" data-undo="${m.id}" title="Delete this movement">✕</button>` : ""}</td></tr>`).join("")
               || '<tr><td colspan="7" class="hint">No movements yet.</td></tr>'}</tbody>
           </table></div>

@@ -51,7 +51,7 @@ ITEM_COLS = ("id", "uid", "category", "name", "unit", "min_stock", "price", "man
              "note", "created", "updated")
 LOT_COLS = ("id", "uid", "item_id", "code", "supplier_id", "received", "best_before", "price", "blocked", "origin",
             "batch_id", "event_id", "note", "created", "updated")
-MOVE_COLS = ("id", "uid", "lot_id", "ts", "kind", "qty", "batch_id", "event_id", "partner_id", "note", "created")
+MOVE_COLS = ("id", "uid", "lot_id", "ts", "kind", "qty", "batch_id", "event_id", "partner_id", "lab_id", "note", "created")
 
 
 def _config(c) -> dict:
@@ -462,9 +462,11 @@ def _item_out(c, iid):
     it = items[0]
     names = {r["id"]: r["name"] for r in c.execute("SELECT id, name FROM batches")}
     pnames = {r["id"]: r["name"] for r in c.execute("SELECT id, name FROM partners")}
+    labs = {r["id"]: r["kind"] for r in c.execute("SELECT id, kind FROM lab_records")}
     for l in it["lots"]:
         l["batch"] = names.get(l["batch_id"])
-    it["moves"] = sorted(({**m, "lot": l["code"], "batch": names.get(m["batch_id"]), "partner": pnames.get(m["partner_id"])}
+    it["moves"] = sorted(({**m, "lot": l["code"], "batch": names.get(m["batch_id"]), "partner": pnames.get(m["partner_id"]),
+                           "lab": labs.get(m["lab_id"])}
                           for l in it["lots"] for m in moves.get(l["id"], [])),
                          key=lambda m: (m["ts"], m["id"]), reverse=True)
     return it

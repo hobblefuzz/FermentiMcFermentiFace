@@ -63,6 +63,9 @@ def acids(d: dict, out: dict) -> dict:
             raw = True
     if raw:
         out["titr_sample_ml"], out["titr_naoh_n"] = t["sample_ml"], t["naoh_n"]
+    lab = num(d.get("lab_id"))                      # the titration record it came from (lab_api.py)
+    if lab and lab > 0 and ("acidity" in out or "amino" in out):
+        out["lab_id"] = int(lab)
     return out
 
 

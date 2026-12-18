@@ -115,7 +115,7 @@ DEVICES = None   # () -> [device ids]: known trackers, set by init()
 RUNS = None      # () -> [{t0, t1, ongoing, steps}]: fermenter runs, set by init()
 SERIES = None    # (t0, t1) -> ([(ts, core, chamber, rh, heater)], steps): fermenter log
 
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 # Baseline = the layout of schema 3. init() creates it for a new database and
 # then applies the numbered migrations (MIGRATIONS) up to SCHEMA_VERSION, so a
@@ -509,8 +509,15 @@ def _m14(c):
     c.execute("CREATE UNIQUE INDEX lab_records_uid ON lab_records(uid)")
 
 
+def _m15(c):
+    """Schema 15: inventory movements of a lab record (lab_id: NaOH, ethanol and
+    KHP used by the titration, lab_api.py); not part of a batch's costs."""
+    c.execute("ALTER TABLE inv_moves ADD COLUMN lab_id INTEGER REFERENCES lab_records(id)")
+    c.execute("CREATE INDEX inv_moves_lab ON inv_moves(lab_id)")
+
+
 MIGRATIONS = {4: _m4, 5: _m5, 6: _m6, 7: _m7, 8: _m8, 9: _m9, 10: _m10, 11: _m11, 12: _m12,
-              13: _m13, 14: _m14}   # version -> step from version - 1
+              13: _m13, 14: _m14, 15: _m15}   # version -> step from version - 1
 
 
 def _jrow(alias: str, cols: list[str]) -> str:

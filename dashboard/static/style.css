@@ -937,3 +937,20 @@ table.pztab td { text-align:right; font-variant-numeric:tabular-nums; }
   table.pztable th, table.pztable td { padding-left:.25rem; padding-right:.25rem; }
   .pzgrid { grid-template-columns:1fr 1fr; }
 }
+
+/* ── Titration (titration.js) */
+.tihead { margin:.2rem 0 .7rem; }
+.tistats { margin:.9rem 0 .5rem; }
+ul.tichecks { margin:.3rem 0 .6rem; padding-left:1.1rem; color:var(--warn-fg); font-size:.85rem; }
+ul.tichecks li { list-style:none; margin-left:-1.1rem; }
+.okc { color:var(--ok-fg); }
+.tiwarn { color:var(--warn-fg); white-space:nowrap; cursor:help; }
+table.tirows { width:auto; margin-bottom:.4rem; }
+table.tirows input { width:5.5rem; }
+table.tirows td { font-variant-numeric:tabular-nums; }
+.tiproc { font-size:.88rem; line-height:1.45; max-width:880px; }
+.tiproc h4 { margin:1rem 0 .3rem; font-size:.9rem; }
+.tiproc ol, .tiproc ul { margin:.2rem 0 .4rem; padding-left:1.3rem; }
+.tiproc li { margin:.15rem 0; }
+.tiproc a { color:var(--accent); }
+.tiused { font-size:.82rem; color:var(--dim); margin:.2rem 0; }
