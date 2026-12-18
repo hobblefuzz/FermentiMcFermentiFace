@@ -16,6 +16,15 @@ the audit log; deleting hides a record.
   GET  /api/sensory/compare?ids=s1,b4  up to MAX_COMPARE sakes side by side (s = a sake,
                                        b = an own batch): values, figures (label or
                                        latest analysis), tasting summary with the rows
+  POST /api/sensory/sakes/<id>/cellar  bottles bought {received, shop | supplier_id, price
+                                       (per bottle) | price_total, qty, best_before (drink by),
+                                       code, note}: a lot of the sake's cellar item
+  POST /api/sensory/sakes/<id>/drink   bottles opened {qty = 1, ts, lot_id?, note}: from the
+                                       lot with the earliest drink-by unless given
+
+The sake cellar (inventory category cellar, inventory_api.py): a sake's page
+carries its bottles in stock, purchases and bottles drunk (cellar), the list
+the bottles in stock per sake.
 """
 
 from __future__ import annotations
@@ -26,6 +35,7 @@ import time
 from flask import jsonify, request
 
 import brewing as BR
+import inventory_api as IA
 from sake import sensory as SN
 from sake import tasting as TS
 
@@ -58,16 +68,17 @@ def _get(c, sid):
 
 def _detail(c, sid) -> dict:
     return {"sake": _sake_row(_get(c, sid)), "tastings": _summary(_tastings(c, sid)), "vocab": SN.vocab(),
-            "currency": BR._currency(c)}
+            "currency": BR._currency(c), "cellar": IA.cellar(c, sid),
+            "shops": [p["name"] for p in IA._partners(c) if "supplier" in p["roles"]]}
 
 
 @bp.route("/api/sensory")
 def sensory():
     with BR._conn() as c:
-        rows = []
+        rows, stock = [], IA.cellar_stock(c)
         for r in c.execute(f"SELECT * FROM sakes WHERE {LIVE} ORDER BY name COLLATE NOCASE"):
             s = _sake_row(r)
-            rows.append({"kind": "sake", "id": s["id"], "name": s["name"], "data": s["data"],
+            rows.append({"kind": "sake", "id": s["id"], "name": s["name"], "data": s["data"], "cellar": stock.get(s["id"]),
                          **_summary(_tastings(c, s["id"]), full=False)})
         events = {}
         for e in c.execute(f"SELECT * FROM batch_events WHERE kind='tasting' AND {LIVE} ORDER BY ts, id"):
@@ -98,6 +109,9 @@ def sake_item(sid):
         if not _get(c, sid):
             return BR._err("no such sake", 404)
         if request.method == "DELETE":
+            item = IA._cellar_item(c, sid)
+            if item:
+                return BR._err(f"the sake is in the cellar ({item['name']!r} in the inventory): delete it there first", 409)
             BR._delete(c, "sakes", sid)                 # its tastings stay with it, hidden too
             return jsonify({"ok": True})
         if request.method == "PUT":
@@ -105,6 +119,7 @@ def sake_item(sid):
             if err:
                 return BR._err(err)
             BR._update(c, "sakes", sid, name=x["name"], data=json.dumps(x["data"]), note=x["note"])
+            IA.cellar_rename(c, sid, x["name"])
         return jsonify(BR.B._finite(_detail(c, sid)))
 
 
@@ -188,3 +203,27 @@ def sensory_compare():
         items = [x for x in (_compare_item(c, k) for k in keys) if x]
         return jsonify(BR.B._finite({"items": items, "max": MAX_COMPARE,
                                      "vocab": SN.vocab() | {"tasting": TS.vocab()}, "currency": BR._currency(c)}))
+
+
+@bp.route("/api/sensory/sakes/<int:sid>/cellar", methods=["POST"])
+def sake_cellar(sid):
+    """Bottles of the sake bought: a purchase (lot) of its cellar item."""
+    with BR._conn() as c:
+        try:
+            IA.cellar_buy(c, sid, BR._body())
+        except IA.BookingError as e:
+            return BR._err(str(e), e.code)
+        return jsonify(BR.B._finite(_detail(c, sid)))
+
+
+@bp.route("/api/sensory/sakes/<int:sid>/drink", methods=["POST"])
+def sake_drink(sid):
+    """Bottles of the sake opened (a drink movement); the response names it (drunk)."""
+    with BR._conn() as c:
+        if not _get(c, sid):
+            return BR._err("no such sake", 404)
+        try:
+            mid = IA.cellar_drink(c, sid, BR._body())
+        except IA.BookingError as e:
+            return BR._err(str(e), e.code)
+        return jsonify(BR.B._finite({**_detail(c, sid), "drunk": mid}))

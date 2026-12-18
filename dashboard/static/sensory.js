@@ -1,7 +1,7 @@
 "use strict";
 // Sensory view (sake/sensory.py, sensory_api.py): every sake with tastings — own batches (their tastings are batch
 // events) and sakes not brewed here (bought, given, tasted out) with their label values.
-// Views: #sensory (list), #sensory/new, #sensory/<id> (a sake), #sensory/batch/<id> (an own batch),
+// Views: #sensory (list), #sensory/new, #sensory/<id> (a sake; /taste opens a new tasting), #sensory/batch/<id> (an own batch),
 // #sensory/compare/<keys> (up to three side by side; keys s<id> for a sake, b<id> for a batch, e.g. s2,b5).
 (() => {
   const { $, esc, fx, api, fail, fmtDate, setDirty, tastings: TK } = window.brewingKit;
@@ -9,7 +9,8 @@
   const HELP = "Every sake you tasted. Your own batches appear here as soon as they have a tasting (taste them under "
     + "Product analysis of the batch, or here). Other sakes (bought, given, tasted out) you add with + Sake, with what the label "
     + "says. A tasting follows the steps of a systematic tasting, the same as in a batch: appearance, nose, palate, conclusion. "
-    + "Tick two or three sakes and Compare to see them side by side.";
+    + "Tick two or three sakes and Compare to see them side by side. Bottles you buy go into the cellar of the sake "
+    + "(+ Bottles bought): purchases, what is left, drink-by dates, bottles drunk; the same bottles are in the Inventory (Sake cellar).";
   // the compare colours: three hues told apart safely on this background, also with a colour vision deficiency;
   // every sake also carries its number, so colour is never the only key
   let CMP;                                          // the theme's three compare colours (style.css), read at each render
@@ -41,7 +42,7 @@
         ${tile("Tastings", D.rows.reduce((s, r) => s + r.n, 0), "in all")}
       </div>` : ""}
       <div class="ivfilter">
-        ${[["", "All"], ["batch", "Own batches"], ["sake", "Other sakes"]].map(([k, l]) =>
+        ${[["", "All"], ["batch", "Own batches"], ["sake", "Other sakes"], ["cellar", "🍶 In the cellar"]].map(([k, l]) =>
           `<button class="chip${filter.src === k ? " on" : ""}" data-src="${k}">${l}</button>`).join("")}
         <select id="snGrade"><option value="">every grade</option>${V.grades.map(g =>
           `<option value="${g.key}"${filter.grade === g.key ? " selected" : ""}>${esc(g.label)}</option>`).join("")}</select>
@@ -60,7 +61,8 @@
     };
     const rows = () => {
       const q = filter.q.trim().toLowerCase();
-      const R = D.rows.filter(r => (!filter.src || r.kind === filter.src) && (!filter.grade || (r.data || {}).grade === filter.grade)
+      const src = r => !filter.src || (filter.src === "cellar" ? r.cellar > 0 : r.kind === filter.src);
+      const R = D.rows.filter(r => src(r) && (!filter.grade || (r.data || {}).grade === filter.grade)
         && (!q || [r.name, (r.data || {}).brewery, (r.data || {}).region, (r.data || {}).country, r.template]
           .some(x => String(x || "").toLowerCase().includes(q))));
       $("snRows").innerHTML = R.length ? `<div class="tablewrap"><table class="list sntable">
@@ -71,7 +73,7 @@
           const grade = esc(short(optLabel(V.grades, d.grade))) + (d.polish != null ? ` <span class="dim">${fx(d.polish, 0)} %</span>` : "");
           return `<tr data-go="${r.kind === "batch" ? `#sensory/batch/${r.id}` : `#sensory/${r.id}`}">
           <td class="pick"><input type="checkbox" data-pick="${keyOf(r)}"${picked.has(keyOf(r)) ? " checked" : ""} aria-label="Compare ${esc(r.name)}"></td>
-          <td class="nm"><b>${esc(r.name)}</b>${(d.traits || []).length ? `<div class="dim small">${esc(d.traits.map(k => short(optLabel(V.traits, k))).join(" · "))}</div>` : ""}
+          <td class="nm"><b>${esc(r.name)}</b>${r.cellar > 0 ? ` <span class="ckn" title="bottles in the cellar">🍶 ${fx(r.cellar, 0)}</span>` : ""}${(d.traits || []).length ? `<div class="dim small">${esc(d.traits.map(k => short(optLabel(V.traits, k))).join(" · "))}</div>` : ""}
             <div class="narrowonly small">${[who, grade.trim()].filter(Boolean).join(" · ")}</div></td>
           <td class="nm wide">${who || "–"}</td><td class="wide">${grade || "–"}</td>
           <td>${r.n}</td><td class="wide">${r.last ? fmtDate(r.last).slice(0, 10) : "–"}</td><td>${r.rating == null ? "–" : fx(r.rating, 1)}</td>
@@ -165,8 +167,9 @@
   }
 
   // ───────── a sake with its tastings
-  async function sakeView(sid) {
+  async function sakeView(sid, taste) {
     let D = await api("GET", `/api/sensory/sakes/${sid}`);
+    let buy = false, drunk = null;                     // the purchase form open; the drink movement just booked
     const reload = async () => { D = await api("GET", `/api/sensory/sakes/${sid}`); render(); };
     const io = {
       save: (body, id) => id == null ? api("POST", `/api/sensory/sakes/${sid}/tastings`, body)
@@ -185,12 +188,15 @@
         ["From", esc(d.source || "")]].filter(([, x]) => x);
       vs.innerHTML = `<section class="card" id="snHead">
         <div class="card-head"><div class="htitle">${back}</div>
-          <div class="headbtns"><button id="snEdit">Edit</button><button id="snDel" class="stop">Delete</button></div></div>
-        <div class="bhead"><div class="ivname">${esc(s.name)}</div></div>
+          <div class="headbtns">${D.cellar ? "" : '<button id="ckBuy0">🍶 + Bottles bought</button>'}
+            <button id="snEdit">Edit</button><button id="snDel" class="stop">Delete</button></div></div>
+        <div class="bhead"><div class="ivname">${esc(s.name)}</div>${D.cellar && D.cellar.stock > 0
+          ? `<span class="ckn">🍶 ${fx(D.cellar.stock, 0)} in the cellar</span>` : ""}</div>
         <div id="snBody">${info.length ? `<dl class="ivinfo">${info.map(([k, x]) => `<dt>${k}</dt><dd>${x}</dd>`).join("")}</dl>`
           : '<p class="hint">No label values yet (Edit).</p>'}
           ${s.note ? `<p class="hint">${esc(s.note)}</p>` : ""}</div>
       </section>
+      <div id="snCellar"></div>
       <div id="snTaste"></div>`;
       $("snEdit").onclick = () => sakeForm($("snBody"), V, D.currency, s, async body => {
         D = await api("PUT", `/api/sensory/sakes/${sid}`, body); render();
@@ -200,8 +206,89 @@
         try { await api("DELETE", `/api/sensory/sakes/${sid}`); location.hash = "#sensory"; } catch (e) { fail(e); }
       };
       TK.card($("snTaste"), D.tastings, io, reload);
+      if ($("ckBuy0")) $("ckBuy0").onclick = () => { buy = true; cellarCard(); $("snCellar").scrollIntoView({ behavior: "smooth", block: "start" }); };
+      cellarCard();
     }
+
+    // the sake's bottles (inventory category cellar): purchases, what is left, bottles drunk
+    function cellarCard() {
+      const k = D.cellar, box = $("snCellar"), cur = esc(D.currency);
+      if (!k && !buy) { box.innerHTML = ""; return; }
+      const money = x => x == null ? "–" : `${fx(x, 2)} ${cur}`;
+      const ST = { soon: ["warnc", "drink soon"], expired: ["bad", "drink-by passed"], empty: ["dim", "all drunk"], blocked: ["bad", "blocked"] };
+      const today = new Date().toISOString().slice(0, 10);
+      const iso = ts => { const d = new Date(ts * 1000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+      const d2 = s => s ? `${s.slice(8, 10)}.${s.slice(5, 7)}.${s.slice(2, 4)}` : "–";     // compact: 31.03.27
+      box.innerHTML = `<section class="card">
+        <div class="card-head"><div class="htitle"><h2>Cellar</h2><span class="help" data-tip="Bottles of this sake you bought: one row per purchase with its shop, price, drink-by date and what is left. Drink one books a bottle of the purchase with the earliest drink-by as drunk. The same bottles are in the Inventory (Sake cellar), with movements and the change log.">?</span></div>
+          <div class="headbtns">${k && k.stock > 0 ? '<button id="ckDrink" class="go">🍶 Drink one</button>' : ""}
+            <button id="ckBuy">+ Bottles bought</button>${k ? `<button data-go="#inventory/${k.item_id}">📦 Inventory</button>` : ""}</div></div>
+        ${drunk ? `<div class="ckdone">✓ One bottle booked as drunk. <button id="ckTaste" class="go">👃 Taste now</button><button id="ckUndo">Undo</button></div>` : ""}
+        ${buy ? `<div class="mform"><div class="mgroups">
+          <div class="mgroup"><h3>Bought</h3>
+            <label>Date<input type="date" id="ckDay" value="${today}"></label>
+            <label>Shop<input class="txt" id="ckShop" list="ckShops" maxlength="80" placeholder="where you bought it"></label>
+            <datalist id="ckShops">${D.shops.map(x => `<option value="${esc(x)}">`).join("")}</datalist>
+          </div>
+          <div class="mgroup"><h3>Bottles &amp; price</h3>
+            <label>Bottles<input type="number" id="ckQty" min="1" step="1" value="1"></label>
+            <label>Price per bottle [${cur}]<input type="number" id="ckPrice" min="0" step="any" value="${v(s0().price)}"></label>
+            <label>or total [${cur}]<input type="number" id="ckTotal" min="0" step="any"></label>
+          </div>
+          <div class="mgroup"><h3>Drink by</h3>
+            <label>Drink by<input type="date" id="ckBb"></label>
+            <div class="sub">Nama and other fresh sakes: a few months; the cellar warns when the date comes near.</div>
+          </div></div>
+          <label class="notes">Note<textarea id="ckNote" rows="1"></textarea></label>
+          <div class="btns"><button id="ckSave" class="go">Save</button><button id="ckCancel">Cancel</button></div></div>` : ""}
+        ${k ? `<div class="stats">
+          ${tile("In the cellar", `${fx(k.stock, 0)} bottle${k.stock === 1 ? "" : "s"}`, k.drink_by && k.stock > 0 ? `drink by ${day(k.drink_by)}` : "")}
+          ${tile("Bought", fx(k.bought, 0), k.spent ? `${money(k.spent)}${k.priced ? "" : " (not all priced)"}` : "")}
+          ${tile("Drunk", fx(k.drunk.reduce((a, m) => a + m.bottles, 0), 0), k.drunk.length ? `last ${fmtDate(k.drunk[0].ts).slice(0, 10)}` : "")}
+        </div>
+        <div class="tablewrap"><table class="list cktable">
+          <thead><tr><th>Bought</th><th>Shop</th><th title="per bottle">Price</th><th class="wide">Bottles</th><th>Left</th><th>Drink by</th><th class="wide"></th></tr></thead>
+          <tbody>${k.lots.map(l => `<tr${l.left <= 0 ? ' class="ivempty"' : ""}><td>${d2(iso(l.received))}</td><td class="nm">${esc(l.shop || "–")}</td>
+            <td>${money(l.price)}</td><td class="wide">${fx(l.bottles, 0)}</td><td><b>${fx(l.left, 0)}</b><span class="narrowonly">of ${fx(l.bottles, 0)}</span></td>
+            <td>${d2(l.drink_by)}<span class="narrowonly ${(ST[l.status] || [""])[0]}">${(ST[l.status] || ["", ""])[1]}</span></td>
+            <td class="wide ${(ST[l.status] || [""])[0]}">${(ST[l.status] || ["", ""])[1]}</td></tr>`).join("")
+            || '<tr><td colspan="7" class="hint">No purchase yet.</td></tr>'}</tbody></table></div>
+        ${k.drunk.length ? `<h3 class="subhead">Drunk</h3><ul class="ckdrunk">${k.drunk.slice(0, 12).map(m =>
+          `<li>${fmtDate(m.ts).slice(0, 10)} · ${fx(m.bottles, 0)} bottle${m.bottles === 1 ? "" : "s"}${m.note ? ` · ${esc(m.note)}` : ""}</li>`).join("")}</ul>` : ""}` : ""}
+      </section>`;
+      box.querySelectorAll("[data-go]").forEach(b => b.onclick = () => { location.hash = b.dataset.go; });
+      $("ckBuy").onclick = () => { buy = true; cellarCard(); };
+      if ($("ckDrink")) $("ckDrink").onclick = async () => {
+        try { D = await api("POST", `/api/sensory/sakes/${sid}/drink`, {}); drunk = D.drunk; render(); } catch (e) { fail(e); }
+      };
+      if ($("ckUndo")) $("ckUndo").onclick = async () => {
+        try { await api("DELETE", `/api/inventory/moves/${drunk}`); drunk = null; await reload(); } catch (e) { fail(e); }
+      };
+      if ($("ckTaste")) $("ckTaste").onclick = () => { drunk = null; cellarCard(); openTasting(); };
+      if (!buy) return;
+      box.querySelectorAll(".mform input, .mform textarea").forEach(el => el.addEventListener("input", () => setDirty(true)));
+      $("ckPrice").addEventListener("input", () => { $("ckTotal").value = ""; });
+      $("ckCancel").onclick = () => { buy = false; setDirty(false); cellarCard(); };
+      $("ckSave").onclick = async () => {
+        const n = x => { const t = String(x).trim().replace(",", "."); return t === "" || isNaN(+t) ? null : +t; };
+        const dayv = $("ckDay").value;
+        const body = { qty: n($("ckQty").value), shop: $("ckShop").value, price: n($("ckPrice").value), price_total: n($("ckTotal").value),
+                       best_before: $("ckBb").value || null, note: $("ckNote").value,
+                       received: dayv === today ? Date.now() / 1000 : new Date(dayv + "T12:00:00").getTime() / 1000 };
+        if (body.price_total != null) body.price = null;
+        try { D = await api("POST", `/api/sensory/sakes/${sid}/cellar`, body); buy = false; setDirty(false); render(); } catch (e) { fail(e); }
+      };
+      $("ckQty").focus();
+    }
+    const s0 = () => D.sake.data || {};
+    const openTasting = () => {
+      const b = $("tsAdd");
+      if (!b) return;
+      b.click();
+      setTimeout(() => ($("tsForm") || b).scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+    };
     render();
+    if (taste) openTasting();
   }
 
   // ───────── an own batch with its tastings (batch events)
@@ -310,6 +397,6 @@
     pal();
     const s = e.detail.sub;
     (s[0] === "new" ? newView() : s[0] === "compare" ? compareView(s[1]) : s[0] === "batch" && /^\d+$/.test(s[1] || "") ? batchView(+s[1])
-      : /^\d+$/.test(s[0] || "") ? sakeView(+s[0]) : listView()).catch(fail);
+      : /^\d+$/.test(s[0] || "") ? sakeView(+s[0], s[1] === "taste") : listView()).catch(fail);
   });
 })();

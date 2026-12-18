@@ -11,8 +11,15 @@
             sake from a bottling step, sake kasu from a pressing).
   movement  a change of a lot's stock: receipt (+), use (-, by a batch),
             produce (+), out (-, sold or given away), correct (+/-, after a
-            count), discard (-). The stock of a lot is the sum of its
-            movements; changes stay in the audit log.
+            count), discard (-), drink (-, a bottle of the sake cellar
+            opened). The stock of a lot is the sum of its movements; changes
+            stay in the audit log.
+
+Sake cellar (category cellar): bought sakes in bottles. An item is a sake of
+the Sensory view (data.sake_id: its master data stay there), a lot is a
+purchase (date, shop as the supplier, price per bottle, bottles, drink by as
+the best-before), a bottle opened is a drink movement. Own bottlings are
+products, not cellar items.
 
 Categories say which fields an item and its lots have. The built-in ones
 carry the fields the dashboard computes with (polish ratio, cfu/g, pitch
@@ -46,8 +53,9 @@ from . import water as W
 
 UNITS = ("g", "kg", "ml", "L", "pcs")
 FIELD_TYPES = ("text", "number", "date", "year", "select")          # for extra fields
-MOVE_KINDS = ("receipt", "use", "produce", "out", "correct", "discard")
-MANUAL_MOVES = ("out", "correct", "discard")             # booked by hand (out: to a buyer)
+MOVE_KINDS = ("receipt", "use", "produce", "out", "correct", "discard", "drink")
+MANUAL_MOVES = ("out", "correct", "discard", "drink")    # booked by hand (out: to a buyer, drink: a cellar bottle)
+CELLAR = "cellar"
 ROLES = ("manufacturer", "supplier", "buyer")
 CONTACT = ("person", "street", "zip", "city", "country", "email", "phone", "web")
 WARN_DAYS = 30
@@ -135,6 +143,10 @@ CATEGORIES = [
                                                ("other", "Other")]),
         _f("size_ml", "Bottle size", "number", "ml", hint="bottled sake: bottlings of this size offer the item"),
         _f("abv", "ABV", "number", "%", level="lot"),
+    ]},
+    {"key": "cellar", "label": "Sake cellar", "unit": "pcs", "perishable": True, "bb_label": "Drink by", "fields": [
+        _f("sake_id", "Sake", "sake", hint="the sake of the Sensory view: its label values and tastings are there; "
+                                            "empty: a new sake of the item's name"),
     ]},
 ]
 BUILTIN = {c["key"]: c for c in CATEGORIES}
@@ -264,6 +276,8 @@ def _field_value(f, v):
         return v if v in [o[0] for o in f.get("options", [])] else None
     if t == "water_salt":
         return v if v in W.SALTS else None
+    if t == "sake":
+        return ref(v)
     return text(v) or None
 
 
@@ -722,9 +736,17 @@ def warnings(items: list[dict]) -> list[dict]:
                 out.append({"code": "blocked", "item_id": it["id"], "lot_id": l["id"], "name": it["name"], "lot": l["code"]})
             elif l["status"] in ("expired", "soon"):
                 out.append({"code": l["status"], "item_id": it["id"], "lot_id": l["id"], "name": it["name"],
-                            "lot": l["code"], "best_before": l["best_before"], "days_left": l["days_left"]})
+                            "lot": l["code"], "best_before": l["best_before"], "days_left": l["days_left"],
+                            "category": it["category"]})
         if "low" in it["state"]["flags"]:
             out.append({"code": "low", "item_id": it["id"], "name": it["name"], "stock": it["state"]["stock"],
                         "min_stock": it["min_stock"], "unit": it["unit"]})
     order = {"expired": 0, "blocked": 1, "negative": 2, "soon": 3, "low": 4}
     return sorted(out, key=lambda w: (order[w["code"]], w.get("days_left") or 0, w["name"]))
+
+
+def drink_lot(lots: list[dict]):
+    """The lot a bottle of the cellar is taken from: in stock and not blocked,
+    the earliest drink-by first (none last), then the oldest purchase."""
+    usable = [l for l in lots if not l["blocked"] and l["stock"] > 1e-9]
+    return min(usable, key=lambda l: (l.get("best_before") or "9999-99-99", l["received"], l["id"]), default=None)

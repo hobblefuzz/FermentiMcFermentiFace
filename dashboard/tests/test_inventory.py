@@ -38,7 +38,7 @@ class Logic(unittest.TestCase):
         again = I.clean_config(cfg)                                     # keys stay
         self.assertEqual(again["extra"]["rice"][0]["key"], origin["key"])
         cats = {c["key"]: c for c in I.categories(cfg)}
-        self.assertEqual(len(cats), 8)
+        self.assertEqual(len(cats), 9)
         self.assertEqual((cats["cons"]["unit"], cats["cons"]["perishable"]), ("pcs", False))
         x = I.clean_item({"category": "rice", "name": " Yamada 60 ", "data": {
             "variety": "Yamada Nishiki", "polish_pct": "60", "protein_g": "x", "year": 2025, origin["key"]: "Hyogo",
@@ -183,7 +183,7 @@ class Api(unittest.TestCase):
         c = self.c
         inv = c.get("/api/inventory").get_json()
         self.assertEqual(([x["key"] for x in inv["categories"]], [(x["category"], x["name"]) for x in inv["items"]],
-                          inv["partners"]), (["rice", "micro", "chem", "pack", "cons", "water", "product"],
+                          inv["partners"]), (["rice", "micro", "chem", "pack", "cons", "water", "product", "cellar"],
                                              [("water", "Distilled / RO water"), ("water", "Volvic")], []))
         vol = inv["items"][1]                       # the seeded waters of the water calculator, analysis in fields
         self.assertEqual((vol["unit"], vol["data"]["kind"], vol["data"]["Ca"], vol["data"].get("Fe")),

@@ -14,6 +14,7 @@ Every change is in the audit log; deleting hides a record.
                                        delete (only while no batch used it)
   POST /api/inventory/lots/<id>/moves  {kind: correct, qty: ±} · {kind: discard, qty}
                                        · {kind: count, counted}: the difference as a correction
+                                       · {kind: drink, qty = 1}: bottles of the sake cellar opened
   DELETE /api/inventory/moves/<id>     a correction or discard
   POST /api/inventory/currency         the currency of all prices: convert, clear or keep
   GET  /api/batches/<id>/stock         what the batch's plan takes against the stock
@@ -32,6 +33,12 @@ used(c, bid) lists them with the lot prices for the costs; lot_label gives
 "item · lot" for an export (another dashboard sees an external lot number).
 A blocked lot takes no new booking; a lot may go below zero (a warning: count
 it).
+
+Sake cellar (category cellar): an item per sake of the Sensory view
+(data.sake_id; saved without one, a sake of the item's name is made). The
+Sensory view books purchases and bottles drunk through cellar_buy and
+cellar_drink and shows cellar() on the sake's page. Cellar items take no part
+in the costs or the stock check of a batch.
 """
 
 from __future__ import annotations
@@ -97,6 +104,7 @@ def _load(c, item_id=None):
 def planned_need(c, items) -> dict:
     """item id -> what the planned batches together take (in the item's unit)."""
     tot = {}
+    items = [it for it in items if it["category"] != I.CELLAR]
     for r in c.execute(f"SELECT * FROM batches WHERE status='planned' AND {LIVE}"):
         b = BR._batch(r)
         for x in I.check(I.needs(b["plan"], b["amounts"]), items):
@@ -109,7 +117,8 @@ def price_index(c, at) -> dict:
     """name (lower case) -> price of the item for a batch started at `at`; a
     chemicals item linked to a salt of the water calculator also answers to
     the salt's addition name (e.g. "Epsom salt MgSO4·7H2O")."""
-    items = [_row(r, ITEM_COLS) for r in c.execute(f"SELECT * FROM inv_items WHERE {LIVE} ORDER BY id")]
+    items = [_row(r, ITEM_COLS) for r in c.execute(f"SELECT * FROM inv_items WHERE category<>? AND {LIVE} ORDER BY id",
+                                                   (I.CELLAR,))]
     by_item = {}
     for r in c.execute(f"SELECT * FROM inv_lots WHERE {LIVE} ORDER BY received, id"):
         by_item.setdefault(r["item_id"], []).append(_row(r, LOT_COLS))
@@ -397,13 +406,13 @@ def inv_currency():
 def inventory():
     with BR._conn() as c:
         items, _, cfg = _load(c)
-        partners, currency = _partners(c), BR._currency(c)
+        partners, currency, sakes = _partners(c), BR._currency(c), _sakes(c)
         planned = planned_need(c, items) if cfg["plan_need"] else {}
     return jsonify(BR.B._finite({
         "categories": I.categories(cfg), "units": I.UNITS, "warn_days": cfg["warn_days"],
         "currency": currency, "items": items, "warnings": I.warnings(items),
         "shopping": I.shopping(items, planned), "plan_need": cfg["plan_need"], "partners": partners,
-        "roles": I.ROLES, "contact_fields": I.CONTACT,
+        "roles": I.ROLES, "contact_fields": I.CONTACT, "sakes": sakes,
         "water_salts": [{"key": k, "name": s.addition, "formula": s.formula} for k, s in W.SALTS.items()]}))
 
 
@@ -415,6 +424,7 @@ def batch_stock(bid):
             return BR._err("no such batch", 404)
         b = BR._batch(row)
         items, _, _ = _load(c)
+        items = [it for it in items if it["category"] != I.CELLAR]
     return jsonify(BR.B._finite({"status": b["status"], "rows": I.check(I.needs(b["plan"], b["amounts"]), items)}))
 
 
@@ -451,6 +461,17 @@ def _item_in(c, body, old=None):
     dup = c.execute(f"SELECT id FROM inv_items WHERE category=? AND name=? AND {LIVE}", (x["category"], x["name"])).fetchone()
     if dup and (not old or dup["id"] != old["id"]):
         return None, BR._err(f"an item {x['name']!r} exists already in this category", 409)
+    if x["category"] == I.CELLAR:
+        sid = x["data"].get("sake_id")
+        if sid and not _sake_row(c, sid):
+            return None, BR._err("no such sake", 404)
+        other = sid and _cellar_item(c, sid)
+        if other and (not old or other["id"] != old["id"]):
+            return None, BR._err(f"this sake is in the cellar already: {other['name']!r}", 409)
+        if not sid:                                     # a sake of the item's name for the Sensory view
+            x["data"]["sake_id"] = BR._insert(c, "sakes", name=x["name"], data="{}", note="")
+    else:
+        x["data"].pop("sake_id", None)
     x["data"] = json.dumps(x["data"])
     return x, None
 
@@ -465,6 +486,10 @@ def _item_out(c, iid):
     labs = {r["id"]: r["kind"] for r in c.execute("SELECT id, kind FROM lab_records")}
     for l in it["lots"]:
         l["batch"] = names.get(l["batch_id"])
+    sid = (it.get("data") or {}).get("sake_id")
+    if it["category"] == I.CELLAR and sid:
+        sk = _sake_row(c, sid)
+        it["sake"] = {"id": sid, "name": sk["name"] if sk else None}
     it["moves"] = sorted(({**m, "lot": l["code"], "batch": names.get(m["batch_id"]), "partner": pnames.get(m["partner_id"]),
                            "lab": labs.get(m["lab_id"])}
                           for l in it["lots"] for m in moves.get(l["id"], [])),
@@ -595,12 +620,14 @@ def inv_move_new(lid):
             note = note or f"count: {I.num(counted):g}"
         elif kind in I.MANUAL_MOVES:
             qty = I.num(b.get("qty"))
+            if kind == "drink" and qty is None:
+                qty = 1
             if not qty:
                 return BR._err("enter a quantity")
-            if kind in ("discard", "out"):
+            if kind in ("discard", "out", "drink"):
                 qty = -abs(qty)
         else:
-            return BR._err("kind: out, correct, discard or count")
+            return BR._err("kind: out, correct, discard, drink or count")
         partner = I.ref(b.get("partner_id")) if kind == "out" else None
         if not _partner_ok(c, partner):
             return BR._err("no such partner", 404)
@@ -619,6 +646,133 @@ def inv_move(mid):
             return BR._err("only deliveries, corrections and discards can be deleted here", 409)
         BR._delete(c, "inv_moves", mid)
         return jsonify(BR.B._finite(_item_out(c, lot["item_id"])))
+
+
+# ---------------------------------------------------------------- sake cellar
+def _sakes(c) -> list[dict]:
+    return [{"id": r["id"], "name": r["name"]}
+            for r in c.execute(f"SELECT id, name FROM sakes WHERE {LIVE} ORDER BY name COLLATE NOCASE")]
+
+
+def _sake_row(c, sid):
+    return c.execute(f"SELECT * FROM sakes WHERE id=? AND {LIVE}", (sid,)).fetchone()
+
+
+def _cellar_item(c, sid):
+    """The live cellar item of a sake, or None."""
+    return c.execute(f"SELECT * FROM inv_items WHERE category=? AND json_extract(data, '$.sake_id')=? AND {LIVE} "
+                     f"ORDER BY id LIMIT 1", (I.CELLAR, sid)).fetchone()
+
+
+def cellar(c, sid) -> dict | None:
+    """A sake's bottles: stock, the purchases (lots) and the bottles drunk; None
+    if it never was in the cellar."""
+    row = _cellar_item(c, sid)
+    if not row:
+        return None
+    items, moves, _ = _load(c, row["id"])
+    it = items[0]
+    pn = {p["id"]: p["name"] for p in _partners(c)}
+    lots = [{"id": l["id"], "code": l["code"], "received": l["received"], "shop": pn.get(l["supplier_id"]),
+             "price": l["price"], "bottles": l["received_qty"], "left": l["stock"], "drink_by": l["best_before"],
+             "status": l["status"], "note": l["note"]} for l in it["lots"]]
+    drunk = sorted(({"id": m["id"], "ts": m["ts"], "bottles": -m["qty"], "lot_id": l["id"], "note": m["note"]}
+                    for l in it["lots"] for m in moves.get(l["id"], []) if m["kind"] == "drink"),
+                   key=lambda m: (m["ts"], m["id"]), reverse=True)
+    st = it["state"]
+    spent = sum((l["price"] or 0) * l["bottles"] for l in lots)
+    return {"item_id": it["id"], "name": it["name"], "stock": st["stock"], "value": st["value"],
+            "drink_by": st["next_best_before"], "flags": st["flags"], "lots": lots[::-1], "drunk": drunk,
+            "bought": sum(l["bottles"] for l in lots), "spent": round(spent, 2),
+            "priced": all(l["price"] is not None for l in lots)}
+
+
+def cellar_stock(c) -> dict:
+    """sake id -> bottles in the cellar, for every sake with a cellar item."""
+    out = {}
+    for r in c.execute(f"SELECT i.data AS data, COALESCE(SUM(CASE WHEN l.blocked=0 THEN m.qty END), 0) AS stock "
+                       f"FROM inv_items i LEFT JOIN inv_lots l ON l.item_id=i.id AND l.deleted IS NULL "
+                       f"LEFT JOIN inv_moves m ON m.lot_id=l.id AND m.deleted IS NULL "
+                       f"WHERE i.category=? AND i.deleted IS NULL GROUP BY i.id", (I.CELLAR,)):
+        sid = json.loads(r["data"] or "{}").get("sake_id")
+        if sid:
+            out[sid] = round(r["stock"], 6)
+    return out
+
+
+def _shop(c, name: str):
+    """The partner of a shop's name (any case); a new supplier if there is none."""
+    name = I.text(name, 80)
+    if not name:
+        return None
+    row = c.execute(f"SELECT id FROM partners WHERE name=? COLLATE NOCASE AND {LIVE}", (name,)).fetchone()
+    if row:
+        return row["id"]
+    return BR._insert(c, "partners", name=name, data=json.dumps({"roles": ["supplier"], "contact": {}, "note": ""}))
+
+
+def cellar_buy(c, sid: int, body: dict) -> int:
+    """Bottles of a sake bought: {received, shop | supplier_id, price (per
+    bottle) | price_total, qty, best_before (drink by), code, note}. The sake's
+    cellar item is made if there is none. The new lot's id."""
+    sk = _sake_row(c, sid)
+    if not sk:
+        raise BookingError("no such sake", 404)
+    qty = I.num(body.get("qty"))
+    if not qty or qty <= 0:
+        raise BookingError("enter the number of bottles")
+    row = _cellar_item(c, sid)
+    if row:
+        iid = row["id"]
+    else:
+        name, n = I.text(sk["name"], 80), 1
+        while c.execute(f"SELECT 1 FROM inv_items WHERE category=? AND name=? AND {LIVE}", (I.CELLAR, name)).fetchone():
+            n += 1
+            name = f"{I.text(sk['name'], 74)} ({n})"
+        iid = BR._insert(c, "inv_items", category=I.CELLAR, name=name, unit="pcs",
+                         data=json.dumps({"sake_id": sid}), note="")
+    x = I.clean_lot(body, _cats(c)[I.CELLAR], time.time())
+    sup = I.ref(body.get("supplier_id"))
+    if sup and not _partner_ok(c, sup):
+        raise BookingError("no such partner", 404)
+    x["supplier_id"] = sup or _shop(c, body.get("shop"))
+    total = I.num(body.get("price_total"), 0)
+    if x["price"] is None and total is not None:
+        x["price"] = total / qty
+    x["data"] = json.dumps(x["data"])
+    lid = BR._insert(c, "inv_lots", item_id=iid, origin="purchase", **x)
+    BR._insert(c, "inv_moves", lot_id=lid, ts=x["received"], kind="receipt", qty=qty)
+    return lid
+
+
+def cellar_drink(c, sid: int, body: dict) -> int:
+    """Bottles of a sake opened {qty = 1, ts, lot_id?}: from the given lot, else
+    the one with the earliest drink-by. The movement's id."""
+    row = _cellar_item(c, sid)
+    if not row:
+        raise BookingError("this sake is not in the cellar", 404)
+    items, _, _ = _load(c, row["id"])
+    lots = items[0]["lots"]
+    lid = I.ref(body.get("lot_id"))
+    lot = next((l for l in lots if l["id"] == lid), None) if lid else I.drink_lot(lots)
+    if lid and not lot:
+        raise BookingError("no such lot of this sake", 404)
+    if not lot:
+        raise BookingError("no bottle of this sake left in the cellar", 409)
+    if lot["blocked"]:
+        raise BookingError("this lot is blocked", 409)
+    qty = I.num(body.get("qty"), 0) or 1
+    return BR._insert(c, "inv_moves", lot_id=lot["id"], ts=BR._ts(body.get("ts"), time.time()), kind="drink",
+                      qty=-abs(qty), note=I.text(body.get("note"), 2000))
+
+
+def cellar_rename(c, sid: int, name: str):
+    """A sake renamed in the Sensory view: its cellar item follows (unless the name is taken)."""
+    row = _cellar_item(c, sid)
+    name = I.text(name, 80)
+    if row and name and row["name"] != name and not c.execute(
+            f"SELECT 1 FROM inv_items WHERE category=? AND name=? AND {LIVE}", (I.CELLAR, name)).fetchone():
+        BR._update(c, "inv_items", row["id"], name=name)
 
 
 # ---------------------------------------------------------------- partners

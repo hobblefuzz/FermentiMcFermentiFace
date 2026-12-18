@@ -107,5 +107,76 @@ class Sensory(unittest.TestCase):
         db.close()
 
 
+    def test_cellar(self):
+        """Sake cellar: purchases as lots of the sake's cellar item, bottles drunk, the
+        same in the inventory; no part in a batch's costs or stock check."""
+        import brewing
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        brewing.init(tmp.name)
+        app = flask.Flask(__name__)
+        app.register_blueprint(brewing.bp)
+        c = app.test_client()
+        sid = c.post("/api/sensory/sakes", json={"name": "Dassai 45"}).get_json()["sake"]["id"]
+        d = c.get(f"/api/sensory/sakes/{sid}").get_json()
+        self.assertIsNone(d["cellar"])
+        self.assertEqual(c.post(f"/api/sensory/sakes/{sid}/drink", json={}).status_code, 404)    # not in the cellar
+        self.assertEqual(c.post(f"/api/sensory/sakes/{sid}/cellar", json={"qty": 0}).status_code, 400)
+        self.assertEqual(c.post(f"/api/sensory/sakes/{sid + 9}/cellar", json={"qty": 1}).status_code, 404)
+        d = c.post(f"/api/sensory/sakes/{sid}/cellar", json={"qty": 2, "price": 24.5, "shop": "Sake Shop",
+                                                              "received": 1_700_000_000, "best_before": "2027-06-30"}).get_json()
+        d = c.post(f"/api/sensory/sakes/{sid}/cellar", json={"qty": 1, "price_total": 30, "shop": "sake shop",
+                                                              "best_before": "2027-01-31"}).get_json()
+        k = d["cellar"]
+        self.assertEqual((k["stock"], k["bought"], k["spent"], k["drink_by"]), (3.0, 3.0, 79.0, "2027-01-31"))
+        self.assertEqual({l["shop"] for l in k["lots"]}, {"Sake Shop"})               # the same partner, any case
+        self.assertEqual(d["shops"], ["Sake Shop"])
+        d = c.post(f"/api/sensory/sakes/{sid}/drink", json={"note": "with friends"}).get_json()
+        k = d["cellar"]
+        self.assertTrue(d["drunk"])
+        self.assertEqual((k["stock"], len(k["drunk"]), k["drunk"][0]["note"]), (2.0, 1, "with friends"))
+        jan = next(l for l in k["lots"] if l["drink_by"] == "2027-01-31")
+        self.assertEqual(jan["left"], 0.0)                                             # the earliest drink-by first
+        c.post(f"/api/sensory/sakes/{sid}/drink", json={"qty": 2})
+        self.assertEqual(c.post(f"/api/sensory/sakes/{sid}/drink", json={}).status_code, 409)   # none left
+        row = next(r for r in c.get("/api/sensory").get_json()["rows"] if r["id"] == sid)
+        self.assertEqual(row["cellar"], 0.0)
+        # the inventory: one item linked to the sake, the moves as "drink"
+        inv = c.get("/api/inventory").get_json()
+        it = next(i for i in inv["items"] if i["category"] == "cellar")
+        self.assertEqual((it["name"], it["data"]["sake_id"], it["state"]["stock"]), ("Dassai 45", sid, 0.0))
+        self.assertIn({"id": sid, "name": "Dassai 45"}, inv["sakes"])
+        full = c.get(f"/api/inventory/items/{it['id']}").get_json()
+        self.assertEqual(full["sake"], {"id": sid, "name": "Dassai 45"})
+        self.assertEqual(sorted(m["kind"] for m in full["moves"]), ["drink", "drink", "receipt", "receipt"])
+        mid = next(m["id"] for m in full["moves"] if m["kind"] == "drink")
+        self.assertEqual(c.delete(f"/api/inventory/moves/{mid}").status_code, 200)        # a bottle back
+        lot = full["lots"][0]["id"]
+        r = c.post(f"/api/inventory/lots/{lot}/moves", json={"kind": "drink"}).get_json()
+        self.assertEqual(r["moves"][0]["qty"], -1)
+        # renamed in the Sensory view: the item follows; a sake in the cellar is not deleted
+        c.put(f"/api/sensory/sakes/{sid}", json={"name": "Dassai 45 (2024)"})
+        self.assertEqual(c.get(f"/api/inventory/items/{it['id']}").get_json()["name"], "Dassai 45 (2024)")
+        self.assertEqual(c.delete(f"/api/sensory/sakes/{sid}").status_code, 409)
+        # a cellar item made in the inventory: a sake of its name; one item per sake
+        r = c.post("/api/inventory/items", json={"category": "cellar", "name": "Kubota Senju"}).get_json()
+        new = r["data"]["sake_id"]
+        self.assertEqual(c.get(f"/api/sensory/sakes/{new}").get_json()["sake"]["name"], "Kubota Senju")
+        self.assertEqual(c.post("/api/inventory/items", json={"category": "cellar", "name": "X",
+                                                              "data": {"sake_id": new}}).status_code, 409)
+        self.assertEqual(c.post("/api/inventory/items", json={"category": "cellar", "name": "Y",
+                                                              "data": {"sake_id": 999}}).status_code, 404)
+        r = c.post("/api/inventory/items", json={"category": "rice", "name": "Z", "data": {"sake_id": new}}).get_json()
+        self.assertNotIn("sake_id", r["data"])
+        # a drink-by warning says so
+        c.post(f"/api/sensory/sakes/{new}/cellar", json={"qty": 1, "best_before": "2000-01-01"})
+        w = [x for x in c.get("/api/inventory").get_json()["warnings"] if x["code"] == "expired"]
+        self.assertEqual((w[0]["name"], w[0]["category"]), ("Kubota Senju", "cellar"))
+        import notify
+        self.assertIn("drink by 01.01.2000", notify._inv_line(w[0]))
+        c.delete(f"/api/inventory/items/{it['id']}")
+        self.assertEqual(c.delete(f"/api/sensory/sakes/{sid}").status_code, 200)       # its item gone first
+
+
 if __name__ == "__main__":
     unittest.main()

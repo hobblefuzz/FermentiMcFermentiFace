@@ -17,13 +17,16 @@
     + "change log. A blocked lot (e.g. a recall) does not count as stock. Warnings: best-before passed or within the days set "
     + "under Fields & categories, and items below their minimum stock (the shopping list). Prices are per kg for items kept in g "
     + "(cultures: per g) and per L for items kept in ml. The costs of a batch come from here: the lots it booked at their prices; "
-    + "what is not booked yet is estimated at the price of the item the plan links or of the same name.";
+    + "what is not booked yet is estimated at the price of the item the plan links or of the same name. "
+    + "Sake cellar: the sakes you bought, one item per sake of Sakes & tastings (label values and tastings are there), "
+    + "a lot per purchase with its drink-by date, a bottle opened is booked as drunk.";
   const DEC = { g: 1, kg: 3, ml: 0, L: 2, pcs: 0 };
   const STATUS = { ok: ["", "in stock"], soon: ["warnc", "best-before soon"], expired: ["bad", "expired"],
                    blocked: ["bad", "blocked"], empty: ["dim", "used up"], negative: ["bad", "below zero: count it"] };
   const FLAG = { low: ["warnc", "below minimum"], expired: ["bad", "expired lot"], soon: ["warnc", "best-before soon"],
                  blocked: ["bad", "blocked lot"], negative: ["bad", "stock below zero"] };
-  const MOVE = { receipt: "Receipt", use: "Used", produce: "Made", out: "Out", correct: "Correction", discard: "Discarded" };
+  const MOVE = { receipt: "Receipt", use: "Used", produce: "Made", out: "Out", correct: "Correction", discard: "Discarded", drink: "Drunk" };
+  const UNDO = ["out", "correct", "discard", "drink"];             // movements deleted by hand (sake/inventory.py MANUAL_MOVES)
   const ROLE = { manufacturer: "Manufacturer", supplier: "Supplier", buyer: "Buyer" };
   const CONTACT = { person: "Contact person", street: "Street", zip: "Postcode", city: "City", country: "Country",
                     email: "E-mail", phone: "Phone", web: "Website" };
@@ -61,6 +64,7 @@
       `<option value="${esc(String(k))}"${String(k) === String(cur ?? "") ? " selected" : ""}>${esc(l)}</option>`).join("");
     if (f.type === "select") return `<select ${a}>${opts(f.options, val)}</select>`;
     if (f.type === "water_salt") return `<select ${a}>${opts(D.water_salts.map(s => [s.key, `${s.name} (${s.formula})`]), val)}</select>`;
+    if (f.type === "sake") return `<select ${a}>${opts(D.sakes.map(s => [s.id, s.name]), val).replace(">–<", ">a new sake of the item's name<")}</select>`;
     if (f.type === "number" || f.type === "year") return `<input type="number" step="${f.type === "year" ? 1 : "any"}" ${a} value="${v(f.type === "number" ? big(val) : val)}">`;
     if (f.type === "date") return `<input type="date" ${a} value="${v(val)}">`;
     return `<input class="txt" ${a} value="${esc(v(val))}">`;
@@ -73,12 +77,14 @@
     if (val == null || val === "") return null;
     if (f.type === "select") { const o = (f.options || []).find(x => x[0] === val); return o ? o[1] : val; }
     if (f.type === "water_salt") { const s = D.water_salts.find(x => x.key === val); return s ? s.name : val; }
+    if (f.type === "sake") { const s = D.sakes.find(x => x.id === val); return s ? s.name : null; }
     if (f.type === "date") return dstr(val);
     return `${f.type === "number" ? big(val) : val}${f.unit ? " " + f.unit : ""}`;
   }
   const details = (c, level, data) => c ? c.fields.filter(f => f.level === level)
     .map(f => [f, fieldText(f, (data || {})[f.key])]).filter(([, t]) => t != null) : [];
-  const shortDetails = it => details(cat(it.category), "item", it.data).slice(0, 3).map(([, t]) => esc(t)).join(" · ");
+  const shortDetails = it => details(cat(it.category), "item", it.data).filter(([f]) => f.type !== "sake")   // cellar: the name says it
+    .slice(0, 3).map(([, t]) => esc(t)).join(" · ");
 
   // ───────── partner select with "+ New …"
   function partnerSelect(id, val, role) {
@@ -122,7 +128,7 @@
     const wtext = w => w.code === "low" ? `stock ${qty(w.stock, w.unit)}, minimum ${qty(w.min_stock, w.unit)}`
       : w.code === "blocked" ? `lot ${esc(w.lot || "–")} is blocked and still in stock`
       : w.code === "negative" ? `lot ${esc(w.lot || "–")}: stock ${qty(w.stock, w.unit)}, more was booked than received — count it`
-      : `lot ${esc(w.lot || "–")}: best-before ${dstr(w.best_before)} `
+      : `lot ${esc(w.lot || "–")}: ${w.category === "cellar" ? "drink by" : "best-before"} ${dstr(w.best_before)} `
         + (w.days_left < 0 ? `(${-w.days_left} day${w.days_left === -1 ? "" : "s"} ago)` : `(in ${w.days_left} day${w.days_left === 1 ? "" : "s"})`);
     const shopTotal = D.shopping.reduce((s, x) => s + (x.cost || 0), 0);
     vi.innerHTML = `
@@ -226,6 +232,8 @@
         render(); setDirty(true);
       };
       wirePartner("iMfr"); wirePartner("iSup");
+      const sk = box.querySelector('[data-fd="sake_id"]');           // sake cellar: the sake's name as the item's
+      if (sk) sk.addEventListener("change", () => { if (sk.value && !$("iName").value.trim()) $("iName").value = sk.selectedOptions[0].textContent; });
       $("iUnit").onchange = () => { $("iPriceL").textContent = `Default price [${D.currency} per ${puC(c.key, $("iUnit").value)}]`; };
       box.querySelectorAll("input, select, textarea").forEach(el => el.addEventListener("input", () => setDirty(true)));
       $("iCancel").onclick = () => { setDirty(false); onDone(null); };
@@ -257,14 +265,16 @@
     catch (e) { vi.innerHTML = `<section class="card"><p>${esc(e.message)}</p>${back}</section>`; return; }
     let lotOpen = null;                                            // lot id or "new"
     const c = cat(it.category) || { label: it.category, fields: [], perishable: true };
-    const u = it.unit;
+    const u = it.unit, BB = c.bb_label || "Best-before", cellar = it.category === "cellar";
+    let drunk = null;                                              // cellar: the movement just booked (Taste now, Undo)
     const tile = (lbl, val, sub) => `<div class="stat"><div class="lbl">${lbl}</div><div class="val">${val}</div><div class="sub">${sub || ""}</div></div>`;
 
     function render() {
       const st = it.state, lots = [...it.lots].reverse();
       const info = [["Category", esc(c.label)], ["Manufacturer", pname(it.manufacturer_id)], ["Usual supplier", pname(it.supplier_id)],
                     ["Minimum stock", it.min_stock ? qty(it.min_stock, u) : "–"], ["Default price", it.price != null ? `${pMoney(c.key, u, it.price)} / ${puC(c.key, u)}` : "–"],
-                    ...details(c, "item", it.data).map(([f, t]) => [esc(f.label), esc(t)])];
+                    ...details(c, "item", it.data).filter(([f]) => f.type !== "sake").map(([f, t]) => [esc(f.label), esc(t)])];
+      if (it.sake) info.unshift(["Sake", `<a href="#sensory/${it.sake.id}">👃 ${esc(it.sake.name || "–")}</a> <span class="dim">label values and tastings</span>`]);
       const dose = +((it.data || {}).dose_g_kg) || 0, pk = st.last_price ?? it.price;   // koji-kin: its cost per kg koji rice
       if (dose > 0 && pk != null && pu(u) === "kg") info.push(["Per kg koji rice", `≈ ${money(pk * dose / 1000)}`]);
       const wd = it.data || {};                                          // water: from Ca and Mg
@@ -274,14 +284,17 @@
       vi.innerHTML = `
         <section class="card" id="ivHead">
           <div class="card-head"><div class="htitle">${back}</div>
-            <div class="headbtns"><button id="ivEdit">Edit</button><button id="ivDel" class="stop">Delete</button></div></div>
+            <div class="headbtns">${cellar && it.sake && st.stock > 0 ? '<button id="ivDrink" class="go">🍶 Drink one</button>' : ""}
+              <button id="ivEdit">Edit</button><button id="ivDel" class="stop">Delete</button></div></div>
           <div class="bhead"><div class="ivname">${esc(it.name)}</div>${flags(st.flags)}</div>
+          ${drunk ? `<div class="ckdone">✓ One bottle booked as drunk. <a class="btnlink go" href="#sensory/${it.sake.id}/taste">👃 Taste now</a>
+            <button id="ivUndoDrink">Undo</button></div>` : ""}
           <dl class="ivinfo">${info.map(([k, x]) => `<dt>${k}</dt><dd>${x}</dd>`).join("")}</dl>
           ${it.note ? `<p class="hint">${esc(it.note)}</p>` : ""}
           <div class="stats">
             ${tile("Stock", qty(st.stock, u), st.lots_open ? `${st.lots_open} lot${st.lots_open > 1 ? "s" : ""}` : "nothing in stock")}
             ${tile("Value", st.lots_open ? money(st.value) : "–", st.value_complete ? "at lot prices" : "some lots without a price")}
-            ${c.perishable ? tile("Next best-before", dstr(st.next_best_before), "") : ""}
+            ${c.perishable ? tile("Next " + BB.toLowerCase(), dstr(st.next_best_before), "") : ""}
             ${tile("Last price", st.last_price != null ? pMoney(c.key, u, st.last_price) : "–", `per ${puC(c.key, u)}`)}
           </div>
         </section>
@@ -291,7 +304,7 @@
             <div class="headbtns"><button id="ivRec" class="go">+ Receipt</button></div></div>
           <div id="ivLotForm"></div>
           <div class="tablewrap"><table class="list">
-            <thead><tr><th>Lot</th><th>Supplier / batch</th><th>Received</th>${c.perishable ? "<th>Best-before</th>" : ""}<th>Price / ${puC(c.key, u)}</th>
+            <thead><tr><th>Lot</th><th>${cellar ? "Shop" : "Supplier / batch"}</th><th>${cellar ? "Bought" : "Received"}</th>${c.perishable ? `<th>${BB}</th>` : ""}<th>Price / ${puC(c.key, u)}</th>
               <th>Received / made</th><th>Stock</th><th>Status</th>${c.fields.filter(f => f.level === "lot").map(f => `<th>${fieldLabel(f)}</th>`).join("")}</tr></thead>
             <tbody>${lots.map(l => `<tr data-lot="${l.id}"${l.status === "empty" ? ' class="ivempty"' : ""}>
               <td class="nm"><b>${esc(l.code || "–")}</b></td><td class="nm">${l.origin === "production" ? `🍶 <a href="#batches/${l.batch_id}">${esc(l.batch || "batch")}</a>` : pname(l.supplier_id)}</td><td>${dstr(dayOf(l.received))}</td>
@@ -309,7 +322,7 @@
               <td class="out">${m.qty > 0 ? "+" : ""}${qty(m.qty, u)}</td><td>${m.batch ? `<a href="#batches/${m.batch_id}">${esc(m.batch)}</a>`
                 : m.partner ? `<a href="#inventory/partners/${m.partner_id}">${esc(m.partner)}</a>`
                 : m.lab ? `<a href="#titration/${m.lab_id}">🧪 ${{ titration: "Titration", naoh_factor: "NaOH factor", ethanol_blank: "Ethanol blank" }[m.lab] || "Lab"}</a>` : ""}</td>
-              <td class="nm">${esc(m.note)}</td><td>${["out", "correct", "discard"].includes(m.kind) ? `<button class="x" data-undo="${m.id}" title="Delete this movement">✕</button>` : ""}</td></tr>`).join("")
+              <td class="nm">${esc(m.note)}</td><td>${UNDO.includes(m.kind) ? `<button class="x" data-undo="${m.id}" title="Delete this movement">✕</button>` : ""}</td></tr>`).join("")
               || '<tr><td colspan="7" class="hint">No movements yet.</td></tr>'}</tbody>
           </table></div>
         </section>`;
@@ -323,6 +336,15 @@
         try { await api("DELETE", `/api/inventory/items/${it.id}`); location.hash = "#inventory"; } catch (e) { fail(e); }
       };
       $("ivRec").onclick = () => { lotOpen = "new"; lotForm(); };
+      if ($("ivDrink")) $("ivDrink").onclick = async () => {
+        try {
+          const r = await api("POST", `/api/sensory/sakes/${it.sake.id}/drink`, {});
+          drunk = r.drunk; it = await api("GET", `/api/inventory/items/${it.id}`); render();
+        } catch (e) { fail(e); }
+      };
+      if ($("ivUndoDrink")) $("ivUndoDrink").onclick = async () => {
+        try { it = await api("DELETE", `/api/inventory/moves/${drunk}`); drunk = null; render(); } catch (e) { fail(e); }
+      };
       vi.querySelectorAll("tr[data-lot]").forEach(tr => tr.onclick = () => { lotOpen = +tr.dataset.lot; lotForm(); });
       vi.querySelectorAll("[data-undo]").forEach(b => b.onclick = async () => {
         if (!confirm("Delete this movement?")) return;
@@ -343,7 +365,7 @@
             <label>Lot code<input class="txt" id="lCode" maxlength="60" value="${esc(v(l.code))}" placeholder="as on the pack"></label>
             ${made ? "" : `<label>Supplier${partnerSelect("lSup", l.supplier_id, "supplier")}</label>`}
             <label>${made ? "Made" : "Received"}<input type="date" id="lRec" value="${dayOf(l.received)}"${made ? " disabled" : ""}></label>
-            ${c.perishable ? `<label>Best-before<input type="date" id="lBb" value="${v(l.best_before)}"></label>` : ""}
+            ${c.perishable ? `<label>${BB}<input type="date" id="lBb" value="${v(l.best_before)}"></label>` : ""}
           </div>
           <div class="mgroup"><h3>Quantity &amp; price</h3>
             <label>Quantity ${made ? "made" : "received"} [${u}]<input type="number" step="any" min="0" id="lQty" value="${isNew ? "" : v(l.received_qty)}"${made ? " disabled" : ""}></label>
@@ -362,6 +384,7 @@
           </div>
           <div class="mgroup"><h3>Stock: ${qty(l.stock, u)}</h3>
             <label>Counted [${u}]<span class="ivrow"><input type="number" step="any" min="0" id="lCount"><button id="lCountGo">Book</button></span></label>
+            ${cellar ? `<label>Drunk [${u}]<span class="ivrow"><input type="number" step="1" min="1" id="lDrink" value="1"><button id="lDrinkGo">Book</button></span></label>` : ""}
             <label>Discard [${u}]<span class="ivrow"><input type="number" step="any" min="0" id="lDisc"><button id="lDiscGo">Book</button></span></label>
             <label>Reason (optional)<input class="txt" id="lWhy" maxlength="200"></label>
             <div class="sub">A count books the difference as a correction.</div>
@@ -396,6 +419,7 @@
         };
         $("lCountGo").onclick = () => book({ kind: "count", counted: num($("lCount").value) });
         $("lDiscGo").onclick = () => book({ kind: "discard", qty: num($("lDisc").value) });
+        if ($("lDrinkGo")) $("lDrinkGo").onclick = () => book({ kind: "drink", qty: num($("lDrink").value) || 1 });
         $("lOutGo").onclick = async () => {
           const day = $("lOutDay").value;
           try {

@@ -121,6 +121,8 @@ S = SUMMARY = {
     "brewing.sake_tasting": {"PUT": "Change a tasting of the sake", "DELETE": "Delete a tasting of the sake"},
     "brewing.sensory_batch": "An own batch for the Sensory view: its tastings and the latest sake analysis",
     "brewing.sensory_compare": "Up to 3 sakes side by side (?ids=s1,b4: s = a sake, b = an own batch): values, figures, tastings",
+    "brewing.sake_cellar": "Bottles of a sake bought (sake cellar): date, shop, price per bottle, bottles, drink by",
+    "brewing.sake_drink": "Bottles of a sake opened (sake cellar): from the purchase with the earliest drink-by",
     "brewing.analysis_batches": "Started batches to analyse: template, start, status, moromi days, measurements, origin",
     "brewing.analysis_view": "Several batches side by side (?ids=1,4&axis=mday|day): courses with the spread per day, key figures",
     "brewing.analysis_csv": "Key figures of several batches as CSV (?ids=…; ?point=1: decimal point)",

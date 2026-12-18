@@ -795,9 +795,10 @@ table.sntable tbody tr { cursor:pointer; }
 .sntraits { margin-top:.4rem; }
 .ivfilter select, .corrsel select { background:var(--input); border:1px solid var(--line); color:var(--fg); border-radius:6px; padding:.3rem; }
 table.sntable .narrowonly { display:none; margin-top:.15rem; color:var(--dim); }
+table.cktable .narrowonly { display:none; font-size:.78rem; color:var(--dim); }
 @media (max-width:600px) {
-  table.sntable th.wide, table.sntable td.wide { display:none; }
-  table.sntable .narrowonly { display:block; }
+  table.sntable th.wide, table.sntable td.wide, table.cktable th.wide, table.cktable td.wide { display:none; }
+  table.sntable .narrowonly, table.cktable .narrowonly { display:block; }
 }
 
 /* tastings over time (brewing.js devCharts): one small chart per scale */
@@ -975,3 +976,9 @@ svg.scatter circle.dpt { fill:var(--c); stroke:var(--well); stroke-width:1.5; }
 #haCard .mgroup input.txt { width:100%; box-sizing:border-box; }
 #haCard .mgroup.hahist { grid-column:1 / -1; }
 #haCard .hahist label { display:inline-flex; margin-right:.8rem; }
+/* sake cellar (sensory.js, inventory.js) */
+.ckn { font-size:.82rem; color:var(--dim); white-space:nowrap; font-weight:500; }
+.bhead .ckn { margin-left:.6rem; }
+.ckdone { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; margin:.2rem 0 .7rem; padding:.5rem .7rem;
+  border:1px solid var(--rh); border-radius:8px; background:var(--well); font-size:.9rem; }
+ul.ckdrunk { margin:.2rem 0 0; padding-left:1.1rem; font-size:.85rem; color:var(--dim); columns:2 16rem; }
