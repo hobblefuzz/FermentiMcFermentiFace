@@ -166,14 +166,21 @@ S = SUMMARY = {
     "backup.post_restore": {"POST": "Upload a backup (multipart file); applied at the next start",
                             "DELETE": "Drop a waiting restore"},
     # access
-    "auth.status": "Protection on, password set, logged in",
-    "auth.whoami": "How this request is authorised (token name and scope)",
-    "auth.login": "Browser login {password}",
+    "auth.status": "Accounts set up, protection on, logged in, this account",
+    "auth.whoami": "How this request is authorised (account, role, token name and scope)",
+    "auth.setup": "Set up accounts: the first account, an admin {login, name, password} (browser only)",
+    "auth.login": "Browser login {login, password} (before accounts: {password})",
     "auth.logout": "Browser logout",
-    "auth.password": "Set or change the dashboard password {current, new} (browser only)",
-    "auth.settings": "Protection on / off {protect} (browser only)",
-    "auth.tokens": {"GET": "API tokens (browser only)", "POST": "Create a token {name, scope} (browser only)"},
-    "auth.token_item": "Delete a token (browser only)",
+    "auth.password": "Change one's own password {current, new} (browser only)",
+    "auth.settings": "Before accounts: the old protection on / off {protect} (browser only)",
+    "auth.tokens": {"GET": "API tokens: one's own, an admin all (browser only)",
+                    "POST": "Create a token {name, scope: a role up to one's own} (browser only)"},
+    "auth.token_item": "Delete a token: one's own, an admin any (browser only)",
+    "accounts.users": {"GET": "User accounts (admin, browser only)",
+                       "POST": "Create an account {login, name, role: read | document | write | admin, password} "
+                               "(admin, browser only)"},
+    "accounts.user_item": "Change an account {name, role, active, password} (admin, browser only)",
+    "activity.activity": "Activity log: every action with who, when, what (admin); ?who=&since=&until=&q=&before=&limit=",
     "openapi.spec": "This description (OpenAPI 3.1)",
     "openapi.docs": "This description as a page",
     "mcp.endpoint": "MCP (Streamable HTTP) for Claude Code and the Claude Desktop extension; "
@@ -229,7 +236,7 @@ def _tag(path: str) -> str:
         return "System"
     if first == "backup":
         return "Backup"
-    if first == "auth":
+    if first in ("auth", "users", "activity"):
         return "Access"
     if first in ("openapi.json", "docs", "mcp") or path == "/mcp":
         return "API"

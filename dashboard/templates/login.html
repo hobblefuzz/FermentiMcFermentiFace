@@ -13,18 +13,28 @@
   <section class="card login">
     <div class="card-head"><h2>Login</h2></div>
     <form id="lf">
+      {% if accounts %}
+      <label>Name <input type="text" id="lg" class="txt" autocomplete="username" autocapitalize="none" spellcheck="false" autofocus></label>
+      <label>Password <input type="password" id="pw" class="txt" autocomplete="current-password"></label>
+      {% else %}
       <label>Dashboard password <input type="password" id="pw" class="txt" autocomplete="current-password" autofocus></label>
+      {% endif %}
       <div class="btns"><button class="go" type="submit">Log in</button></div>
       <p id="msg" class="bad" hidden></p>
     </form>
+    {% if accounts %}
+    <p class="hint">Forgot your password? An admin can set a new one under System → Users. Forgot the admin
+      password: on the server, in <code>dashboard/</code>, <code>venv/bin/python auth.py password &lt;name&gt;</code>.</p>
+    {% else %}
     <p class="hint">The dashboard is protected. Forgot the password? On the server, in <code>dashboard/</code>:
       <code>venv/bin/python auth.py off</code> switches the protection off.</p>
+    {% endif %}
   </section>
   <script>
     document.getElementById("lf").onsubmit = async e => {
       e.preventDefault();
       const r = await fetch("/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password: document.getElementById("pw").value }) });
+        body: JSON.stringify({ login: (document.getElementById("lg") || {}).value, password: document.getElementById("pw").value }) });
       if (r.ok) { location.reload(); return; }
       const d = await r.json().catch(() => ({}));
       const m = document.getElementById("msg");

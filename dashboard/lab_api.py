@@ -329,6 +329,9 @@ def lab_record(rid):
         old = _get(c, rid)
         if not old:
             return BR._err("no such record", 404)
+        mine = request.method != "GET" and BR._not_own(old)
+        if mine:
+            return mine
         if request.method == "DELETE":
             _book(c, rid, old["ts"], [])
             BR._delete(c, "lab_records", rid)

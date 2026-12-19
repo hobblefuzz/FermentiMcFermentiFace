@@ -24,10 +24,13 @@
     })();
   </script>
 </head>
-<body class="{% if not prefs.devices %}nodevices{% endif %}{% if not prefs.brewing %} nobrewing{% endif %}{% if not prefs.sensory %} nosensory{% endif %}{% if prefs.mode == 'pro' %} pro{% endif %}">
+<body class="{% if not prefs.devices %}nodevices{% endif %}{% if not prefs.brewing %} nobrewing{% endif %}{% if not prefs.sensory %} nosensory{% endif %}{% if prefs.mode == 'pro' %} pro{% endif %} role-{{ me.role }}">
   <header>
     <h1><img class="logo" src="/static/fmcff_logo.png" alt="">FermentiMcFermentiFace</h1>
+    {% if me.login %}<span class="userchip" title="{{ me.login }} · {{ me.role_label }}">👤 {{ me.name }}
+      <span class="dim">· {{ me.role_label }}</span></span>{% endif %}
     <button class="themebtn" id="themeBtn" type="button" aria-label="Colours of this browser">◐ <span id="themeLbl"></span></button>
+    {% if me.login %}<button class="themebtn logoutbtn" id="logoutBtn" type="button">Log out</button>{% endif %}
   </header>
 
   <div class="layout">
@@ -76,7 +79,7 @@
     </nav>
 
     <main>
-    <div id="backupDue" class="remind" hidden></div>
+    <div id="backupDue" class="remind adminonly" hidden></div>
     <!-- ══ HOME view (home.js) ═════════════════════════════ -->
     <div id="view-home" class="view" hidden></div>
 
@@ -257,7 +260,7 @@
 
     <!-- ══ SYSTEM view ═════════════════════════════════════ -->
     <div id="view-system" class="view" hidden>
-    <section class="card">
+    <section class="card adminonly">
       <div class="card-head">
         <div class="htitle">
           <h2>System</h2>
@@ -272,7 +275,7 @@
         without sudo rights (e.g. in a server container). Restart or shut down the
         host directly, e.g. in Proxmox. On a Pi, see README → Safe shutdown.</p>
     </section>
-    <section class="card">
+    <section class="card adminonly">
       <div class="card-head"><div class="htitle"><h2>Settings</h2></div></div>
       <div class="mgroups"><div class="mgroup"><h3>Parts of the dashboard</h3>
         <label class="chk"><input type="checkbox" id="prefDevices"> Devices: fermenter and tracker</label>
@@ -298,11 +301,12 @@
           (kept in that browser only): <span id="themeOwn"></span></div>
       </div></div>
     </section>
-    <div id="backupCard"></div>
     <div id="accessCard"></div>
-    <div id="intCard"></div>
-    <div id="haCard"></div>
-    <div id="notifyCard"></div>
+    <div id="usersCard" class="adminonly"></div>
+    <div id="backupCard" class="adminonly"></div>
+    <div id="intCard" class="adminonly"></div>
+    <div id="haCard" class="adminonly"></div>
+    <div id="notifyCard" class="adminonly"></div>
     </div><!-- /view-system -->
 
     </main>
@@ -321,7 +325,9 @@
   <script src="/static/lab.js?v={{ v }}"></script>
   <script src="/static/titration.js?v={{ v }}"></script>
   <script src="/static/backup.js?v={{ v }}"></script>
+  <script>window.ME = {{ me|tojson }};</script>
   <script src="/static/access.js?v={{ v }}"></script>
+  <script src="/static/users.js?v={{ v }}"></script>
   <script src="/static/integrations.js?v={{ v }}"></script>
   <script src="/static/ha_source.js?v={{ v }}"></script>
   <script src="/static/notify.js?v={{ v }}"></script>

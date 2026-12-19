@@ -17,10 +17,14 @@ Stored in data/brewing.db (SQLite), separate from the high-volume telemetry.
              water_sources is kept as it was, no longer used
   snapshots  log data an imported batch brought along (schema 6): its tracker
              temperatures, the fermenter runs of its koji lots
+  users      user accounts (schema 16, auth.py): login, name, role, password hash
   audit      append-only change log of all tables above (schema 4)
+  activity   append-only log of every action through the API (schema 16,
+             activity.py): who, when, what, also what lies outside this
+             database (settings, device commands, logins)
 
 Schema 4: every record has a uid (UUID, stable across databases), created_by /
-updated_by (NULL until there are user profiles) and deleted (soft delete:
+updated_by (the login of the account, auth.py; NULL before accounts) and deleted (soft delete:
 deleting hides a record). Triggers log each insert, update and delete into
 audit with the old and new row. init() migrates older databases in numbered
 steps after a backup copy (brewing.db.schemaN-<time>.bak); a database newer
@@ -115,7 +119,7 @@ DEVICES = None   # () -> [device ids]: known trackers, set by init()
 RUNS = None      # () -> [{t0, t1, ongoing, steps}]: fermenter runs, set by init()
 SERIES = None    # (t0, t1) -> ([(ts, core, chamber, rh, heater)], steps): fermenter log
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 
 # Baseline = the layout of schema 3. init() creates it for a new database and
 # then applies the numbered migrations (MIGRATIONS) up to SCHEMA_VERSION, so a
@@ -161,7 +165,8 @@ CREATE TABLE IF NOT EXISTS reference_curves (
 RECORDS = ("templates", "batches", "batch_events", "reference_curves",    # tables with uid / who / deleted
            "water_sources", "water_profiles", "snapshots", "partners", "inv_items", "inv_lots", "inv_moves",
            "sakes", "sake_tastings", "lab_records")
-AUDITED = RECORDS + ("meta",)
+AUDITED = RECORDS + ("meta", "users")
+SECRET = {"users": ("pw", "session_v", "last_login")}                    # never in the audit log
 JSON_COLS = {"plan", "frozen", "settings", "data", "value"}               # logged as JSON, not as text
 NOW = "((julianday('now') - 2440587.5) * 86400.0)"                       # unix time in SQL
 LIVE = "deleted IS NULL"                                                 # records not deleted
@@ -516,8 +521,31 @@ def _m15(c):
     c.execute("CREATE INDEX inv_moves_lab ON inv_moves(lab_id)")
 
 
+def _m16(c):
+    """Schema 16: user accounts (auth.py, accounts.py) and the activity log
+    (activity.py): every action through the API (who, when, method, path,
+    status, the request without secrets), logins, device commands and
+    settings included; append-only like audit.
+
+    users: login (fixed, unique), name, role (read | document | write |
+    admin), pw (werkzeug hash), active, session_v (raised to end the
+    account's sessions), last_login; never deleted, only deactivated. In the
+    audit log without pw, session_v and last_login (SECRET)."""
+    c.execute("CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, login TEXT NOT NULL UNIQUE, "
+              "name TEXT NOT NULL, role TEXT NOT NULL, pw TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, "
+              "session_v INTEGER NOT NULL DEFAULT 1, last_login REAL, uid TEXT, created REAL NOT NULL, "
+              "updated REAL NOT NULL, created_by TEXT, updated_by TEXT, deleted REAL)")
+    c.execute("CREATE TABLE activity (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, who TEXT, via TEXT, "
+              "ip TEXT, method TEXT, path TEXT, endpoint TEXT, status INTEGER, action TEXT, detail TEXT)")
+    c.execute("CREATE INDEX activity_ts ON activity(ts)")
+    c.execute("CREATE INDEX activity_who ON activity(who, ts)")
+    for op in ("UPDATE", "DELETE"):
+        c.execute(f"CREATE TRIGGER activity_no_{op.lower()} BEFORE {op} ON activity "
+                  "BEGIN SELECT RAISE(ABORT, 'the activity log is append-only'); END")
+
+
 MIGRATIONS = {4: _m4, 5: _m5, 6: _m6, 7: _m7, 8: _m8, 9: _m9, 10: _m10, 11: _m11, 12: _m12,
-              13: _m13, 14: _m14, 15: _m15}   # version -> step from version - 1
+              13: _m13, 14: _m14, 15: _m15, 16: _m16}   # version -> step from version - 1
 
 
 def _jrow(alias: str, cols: list[str]) -> str:
@@ -549,6 +577,7 @@ def _audit_triggers(c):
         action = ("CASE WHEN OLD.deleted IS NULL AND NEW.deleted IS NOT NULL THEN 'delete' "
                   "WHEN OLD.deleted IS NOT NULL AND NEW.deleted IS NULL THEN 'restore' ELSE 'update' END"
                   if "deleted" in cols else "'update'")
+        cols = [x for x in cols if x not in SECRET.get(t, ())]
         changed = " OR ".join(f"OLD.{x} IS NOT NEW.{x}" for x in cols if x not in ("updated", "updated_by"))
         old, new = _jrow("OLD", cols), _jrow("NEW", cols)
         c.execute(f"CREATE TRIGGER log_{t}_ins AFTER INSERT ON {t} BEGIN "
@@ -654,6 +683,7 @@ def init(data_dir: str, temps=None, devices=None, runs=None, series=None):
     if READONLY:
         print("[brewing]", READONLY)
         return
+    _carry_users()
     with _conn() as c:
         if _meta(c, "seeded") is None:
             _insert(c, "templates", name="Sokujo standard", plan=json.dumps(P.normalize(None)))
@@ -668,10 +698,41 @@ def init(data_dir: str, temps=None, devices=None, runs=None, series=None):
             _meta_set(c, "water_seeded", "1")
 
 
+CARRY = "restore-users.json"       # the accounts before a restore (backup.apply_pending)
+
+
+def _carry_users():
+    """After a restore: this device's accounts as they were before, so an
+    older backup never brings back an old password or a deactivated account,
+    nor a dashboard without login; accounts only in the backup are kept."""
+    p = os.path.join(os.path.dirname(DB), CARRY)
+    if not os.path.exists(p):
+        return
+    try:
+        with open(p) as f:
+            rows = json.load(f)
+        now = time.time()
+        with _conn() as c:
+            for u in rows:
+                vals = (u["name"], u["role"], u["pw"], int(bool(u["active"])), int(u.get("session_v") or 1),
+                        u.get("last_login"))
+                if c.execute("UPDATE users SET name=?, role=?, pw=?, active=?, session_v=?, last_login=?, deleted=NULL, "
+                             "updated=?, updated_by='restore' WHERE login=?", (*vals, now, u["login"])).rowcount:
+                    continue
+                c.execute("INSERT INTO users (name, role, pw, active, session_v, last_login, login, uid, created, "
+                          "created_by, updated, updated_by) VALUES (?,?,?,?,?,?,?,?,?,?,?, 'restore')",
+                          (*vals, u["login"], u.get("uid") or _uid(), u.get("created") or now, u.get("created_by"), now))
+        print(f"[brewing] restore: {len(rows)} accounts of this device kept", flush=True)
+    except (OSError, ValueError, KeyError, sqlite3.Error) as e:
+        print("[brewing] restore: accounts not carried over:", e, flush=True)
+    finally:
+        os.remove(p)
+
+
 # ------------------------------------------------------- record helpers
 def _who():
-    """Who makes the change: "token:<name>" for requests with an API token
-    (auth.py), else None until there are user profiles / accounts."""
+    """Who makes the change (auth.py): the login of the account, "<login>
+    (token <name>)"; before accounts "token:<name>" or None."""
     return g.get("who") if has_request_context() else None
 
 
@@ -710,6 +771,15 @@ def _meta_set(c, key: str, value: str):
 
 def _err(msg, code=400):
     return jsonify({"ok": False, "error": msg}), code
+
+
+def _not_own(row):
+    """A read & document account changes only its own entries (auth.own): the
+    error response, else None."""
+    import auth
+    if row is not None and not auth.own(row["created_by"]):
+        return _err(f"you may change only your own entries (this one is by {row['created_by'] or 'someone else'})", 403)
+    return None
 
 
 COMPUTE_ONLY = {"brewing.calc", "brewing.rice_preview", "brewing.preview",     # POSTs that write nothing
@@ -1212,6 +1282,9 @@ def event_item(bid, eid):
         row = c.execute(f"SELECT * FROM batch_events WHERE id=? AND batch_id=? AND {LIVE}", (eid, bid)).fetchone()
         if not row or not _get_batch(c, bid):
             return _err("no such event", 404)
+        mine = _not_own(row)
+        if mine:
+            return mine
         if request.method == "DELETE":
             try:
                 inventory_api.sync_event(c, bid, eid, row["ts"], row["kind"], None)

@@ -4,8 +4,8 @@ A backup is one ZIP file with every database (*.db, copied with SQLite's
 online backup API, so it is consistent while the server writes) and every
 settings file (*.json) at the top level of data/, plus manifest.json
 (app, format, time, brewing schema, SHA-256 per file).  Not included:
-backup.json (this module's own state), auth.json (password hash and tokens
-stay on the device), integrations.json (passwords / tokens of MQTT and
+backup.json (this module's own state), auth.json (tokens and the old
+password hash stay on the device), integrations.json (passwords / tokens of MQTT and
 InfluxDB), notify.json + notify_state.json (tokens of ntfy / Home Assistant,
 what was sent), ha_source.json (token of Home Assistant as a data source), timers.json (running timers), session.key, *.bak files,
 sub-folders.
@@ -23,7 +23,13 @@ data/restore-pending.zip; the server then ends itself (systemd starts it
 again; run by hand: restart it).  At the next start, before anything reads
 data/, the current state is saved to data/backups/before-restore-<time>.zip
 and the backup applied: databases with the online backup API, settings
-files replaced.  Files not in the backup stay as they are.
+files replaced.  Files not in the backup stay as they are.  The user
+accounts (in brewing.db) stay as they are on the device: they are kept in
+data/restore-users.json over the restore and written back by brewing.init;
+accounts only in the backup are added.  So an older backup never brings
+back an old password or a deactivated account, nor a dashboard without
+login.  The request that uploaded the backup is in the activity log, the
+restore itself too (who uploaded it).
 
 State in data/backup.json: settings, last download, last USB run.
 
@@ -64,7 +70,8 @@ FILE_RE = re.compile(r"^fermenter-backup-\d{8}-\d{6}\.zip$")
 STATE_FILE = "backup.json"
 # own state; access, the integrations' and the notifications' passwords / tokens stay on the device
 NOT_BACKED_UP = {STATE_FILE, "auth.json", "integrations.json", "notify.json", "notify_state.json", "timers.json",
-                 "ha_source.json"}
+                 "ha_source.json", "restore-users.json"}
+CARRY = "restore-users.json"       # this device's accounts over a restore (brewing._carry_users)
 SAFETY_DIR = "backups"
 SAFETY_KEEP = 5
 PENDING = "restore-pending.zip"
@@ -427,7 +434,12 @@ def stage_restore(path: str) -> dict:
         man = check_zip(path, tmp)
     shutil.copyfile(path, _pending() + ".tmp")
     os.replace(_pending() + ".tmp", _pending())
-    _update_state(lambda d: d.update(restore={"pending": time.time(), "created": man.get("created"),
+    try:
+        from flask import g
+        by = g.get("who")
+    except RuntimeError:
+        by = None
+    _update_state(lambda d: d.update(restore={"pending": time.time(), "created": man.get("created"), "by": by,
                                               "files": [f["name"] for f in man["files"]]}))
     return man
 
@@ -445,6 +457,7 @@ def apply_pending() -> dict | None:
         with tempfile.TemporaryDirectory() as tmp:
             man = check_zip(_pending(), tmp)
             safety = _safety_backup()
+            _stash_users()
             for f in man["files"]:
                 n = f["name"]
                 src, dst = os.path.join(tmp, n), os.path.join(DATA, n)
@@ -454,13 +467,35 @@ def apply_pending() -> dict | None:
                     shutil.copyfile(src, dst + ".tmp")
                     os.replace(dst + ".tmp", dst)
         res = {"ts": now, "ok": True, "created": man.get("created"), "files": [f["name"] for f in man["files"]],
-               "safety": os.path.relpath(safety, DATA)}
+               "safety": os.path.relpath(safety, DATA), "by": (load_state().get("restore") or {}).get("by")}
     except Exception as e:                          # noqa: BLE001 - start anyway, with the old data
         res = {"ts": now, "ok": False, "error": str(e) or e.__class__.__name__}
     os.remove(_pending())
     _update_state(lambda d: d.update(restore=res))
     print(f"[backup] restore: {'done' if res['ok'] else res['error']}", flush=True)
     return res
+
+
+def _stash_users():
+    """The accounts of this device (brewing.db, users) before a restore: put
+    back after it by brewing.init, so a backup never changes who may log in."""
+    db = os.path.join(DATA, "brewing.db")
+    if not os.path.exists(db):
+        return
+    c = sqlite3.connect(db)
+    c.row_factory = sqlite3.Row
+    try:
+        rows = [dict(r) for r in c.execute("SELECT * FROM users WHERE deleted IS NULL")]
+    except sqlite3.Error:                           # before accounts (schema < 16)
+        return
+    finally:
+        c.close()
+    if rows:
+        p = os.path.join(DATA, CARRY)
+        with open(p + ".tmp", "w") as f:
+            json.dump(rows, f)
+        os.chmod(p + ".tmp", 0o600)
+        os.replace(p + ".tmp", p)
 
 
 def _restart_later(delay=0.5):

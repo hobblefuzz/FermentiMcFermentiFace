@@ -104,7 +104,7 @@ h2 { font-size:1rem; margin:0; font-weight:600; color:var(--dim); text-transform
 .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:1rem 1.1rem; margin-bottom:1.1rem; }
 .card-head { display:flex; align-items:center; justify-content:space-between; gap:1rem; margin-bottom:.8rem; flex-wrap:wrap; }
 
-.ranges button, .btns button, #profBody button, .proflib button {
+.ranges button, .btns button, #profBody button, .proflib button, .usbtns button {
   background:var(--btn); color:var(--fg); border:1px solid var(--line);
   border-radius:8px; padding:.4rem .7rem; cursor:pointer; font-size:.9rem;
 }
@@ -113,7 +113,7 @@ h2 { font-size:1rem; margin:0; font-weight:600; color:var(--dim); text-transform
   border-radius:8px; padding:.42rem .6rem; min-width:190px; font-size:.9rem; }
 #mDevice { background:var(--well); color:var(--fg); border:1px solid var(--line);
   border-radius:8px; padding:.3rem .5rem; margin-left:.6rem; font-size:.9rem; cursor:pointer; }
-.proflib button.stop { background:var(--stop); border-color:var(--stop); color:#fff; }
+.proflib button.stop, .usbtns button.stop { background:var(--stop); border-color:var(--stop); color:#fff; }
 .ranges button.active { background:var(--accent); color:var(--on-accent); border-color:var(--accent); font-weight:600; }
 .btns { display:flex; gap:.6rem; margin-top:.9rem; flex-wrap:wrap; }
 .btns button.go   { background:var(--go);   border-color:var(--go);   color:#04140a; font-weight:600; }
@@ -1016,3 +1016,24 @@ a.hmdev + .stats, .hmcard .stats + .stats { margin-top:.6rem; }
   .hmtn { grid-column:1 / -1; }
   .hmchip { grid-column:1 / -1; justify-self:start; }
 }
+
+/* accounts (access.js, users.js) */
+body:not(.role-admin) .adminonly { display:none !important; }
+.userchip { margin-left:auto; align-self:center; font-size:.9rem; color:var(--fg); white-space:nowrap; }
+.userchip + .themebtn { margin-left:0; }
+.logoutbtn { margin-left:0; }
+table.users select { padding:.2rem .3rem; max-width:9.5rem; }
+table.users td.nm input { width:100%; min-width:6.5rem; max-width:14rem; box-sizing:border-box; }
+table.users .uslg { font-size:.8rem; color:var(--dim); margin-top:.15rem; }
+.usbtns { display:flex; flex-wrap:wrap; gap:.3rem; justify-content:flex-end; align-items:center; }
+@media (max-width:600px) {
+  table.users th.wide, table.users td.wide { display:none; }
+  table.users select { max-width:6.6rem; }
+  table.users td.nm input { min-width:5.2rem; }
+  table.users .usbtns button { padding:.25rem .45rem; }
+}
+table.users tr.inactive td:not(:last-child) { opacity:.55; }
+.pwrow { display:flex; gap:.4rem; flex-wrap:wrap; align-items:center; margin-top:.3rem; }
+.pwrow input { width:11rem; }
+.rolehelp { margin:.2rem 0 .6rem 1.1rem; padding:0; font-size:.85rem; color:var(--dim); }
+.rolehelp b { color:var(--fg); font-weight:600; }

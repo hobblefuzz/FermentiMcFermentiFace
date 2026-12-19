@@ -106,8 +106,12 @@ def sake_new():
 @bp.route("/api/sensory/sakes/<int:sid>", methods=["GET", "PUT", "DELETE"])
 def sake_item(sid):
     with BR._conn() as c:
-        if not _get(c, sid):
+        row = _get(c, sid)
+        if not row:
             return BR._err("no such sake", 404)
+        mine = request.method != "GET" and BR._not_own(row)
+        if mine:
+            return mine
         if request.method == "DELETE":
             item = IA._cellar_item(c, sid)
             if item:
@@ -147,9 +151,13 @@ def sake_tasting_new(sid):
 @bp.route("/api/sensory/sakes/<int:sid>/tastings/<int:tid>", methods=["PUT", "DELETE"])
 def sake_tasting(sid, tid):
     with BR._conn() as c:
-        if not _get(c, sid) or not c.execute(f"SELECT 1 FROM sake_tastings WHERE id=? AND sake_id=? AND {LIVE}",
-                                             (tid, sid)).fetchone():
+        row = _get(c, sid) and c.execute(f"SELECT * FROM sake_tastings WHERE id=? AND sake_id=? AND {LIVE}",
+                                         (tid, sid)).fetchone()
+        if not row:
             return BR._err("no such tasting", 404)
+        mine = BR._not_own(row)
+        if mine:
+            return mine
         if request.method == "DELETE":
             BR._delete(c, "sake_tastings", tid)
         else:

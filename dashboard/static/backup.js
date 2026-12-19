@@ -37,7 +37,8 @@
   const HELP = "A backup is one ZIP file with the databases (fermenter log, recipes and batches, water) and the settings "
     + "files of data/. Download: save it on a PC, phone or cloud drive. USB stick: on a Raspberry Pi the dashboard copies "
     + "a backup to a stick once a day and unmounts the stick afterwards, so a power cut does no harm. Restore: the current "
-    + "data is saved to data/backups/ first; files the backup does not hold stay as they are.";
+    + "data is saved to data/backups/ first; files the backup does not hold stay as they are. The user accounts of this "
+    + "dashboard stay as they are; accounts only in the backup are added.";
 
   function usbHtml() {
     const u = S.usb;

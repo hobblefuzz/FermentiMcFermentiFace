@@ -57,7 +57,7 @@ DATA = os.path.join(HERE, "data")
 os.makedirs(DATA, exist_ok=True)
 # a restore uploaded before the restart is applied first, before anything reads data/
 backup.init(DATA, schema=lambda: brewing.SCHEMA_VERSION)
-backup.apply_pending()
+RESTORED = backup.apply_pending()          # noted in the activity log once brewing.db is open
 DB            = os.path.join(DATA, "telemetry.db")
 PROFILE_FILE  = os.path.join(DATA, "profile.json")
 MANUAL_FILE   = os.path.join(DATA, "manual.json")
@@ -80,6 +80,10 @@ app.register_blueprint(mcp_server.bp)
 prefs.init(DATA)               # dashboard-wide view settings (Devices on / off)
 app.register_blueprint(prefs.bp)
 app.register_blueprint(home.bp)   # Home page (start page): attention, batches, tasks, devices, tastings, cellar
+if RESTORED:
+    import activity
+    activity.note("backup restored" if RESTORED.get("ok") else "restore failed",
+                  {k: RESTORED.get(k) for k in ("created", "files", "safety", "error")}, who=RESTORED.get("by"))
 integrations.init(app, DATA)   # MQTT / Home Assistant, InfluxDB, Prometheus, Grafana
 notify.init(app, DATA)         # push notifications: ntfy, Home Assistant
 timers.init(app, DATA)         # soaking / steaming timers
@@ -716,7 +720,7 @@ def index():
     static = os.path.join(HERE, "static")
     v = int(max(os.path.getmtime(os.path.join(static, f))
                 for f in os.listdir(static) if f.endswith((".js", ".css"))))
-    return render_template("index.html", v=v, prefs=prefs.load())
+    return render_template("index.html", v=v, prefs=prefs.load(), me=auth.me())
 
 
 if __name__ == "__main__":
