@@ -120,7 +120,7 @@
     const n2 = C.band.filter(p => p.n >= D.min_n).length;
     $("anOut").innerHTML = `<section class="card">
         <div class="card-head"><div class="htitle"><h2>Courses</h2></div>
-          <div class="headbtns"><button id="anRef" title="Per moromi day with values of at least ${D.min_n} batches: the mean Baumé and ABV with their SD">Save as reference …</button></div></div>
+          <div class="headbtns"><button id="anRef" class="need-write" title="Per moromi day with values of at least ${D.min_n} batches: the mean Baumé and ABV with their SD">Save as reference …</button></div></div>
         <div class="ivfilter">${["baume", "abv", "smv", "bmd", "delta_be", "temp"].filter(k => D.courses[k]).map(k => [k, D.courses[k]]).map(([k, c]) =>
           `<button class="chip${st.key === k ? " on" : ""}" data-key="${k}">${esc(c.label)}</button>`).join("")}</div>
         <div class="ivfilter">

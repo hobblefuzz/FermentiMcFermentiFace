@@ -117,9 +117,9 @@
           </span>
         </div>
         <div class="btns">
-          <button id="logToggle">Logging …</button>
+          <button id="logToggle" class="need-write">Logging …</button>
           <button id="csvExport">⬇ CSV</button>
-          <button id="plotReset" class="stop">Reset plot</button>
+          <button id="plotReset" class="stop need-write">Reset plot</button>
         </div>
       </section>
 
@@ -136,7 +136,7 @@
           </div>
           <div id="profState" class="pill">–</div>
         </div>
-        <div class="proflib">
+        <div class="proflib need-write">
           <select id="profSelect"><option value="">— saved profile —</option></select>
           <button id="loadProf">Load</button>
           <button id="saveAsProf">Save as…</button>
@@ -154,15 +154,15 @@
           <tbody id="profBody"></tbody>
         </table>
         <div class="btns">
-          <button id="addPoint">+ Setpoint</button>
-          <button id="saveProf">Save</button>
+          <button id="addPoint" class="need-write">+ Setpoint</button>
+          <button id="saveProf" class="need-write">Save</button>
           <button id="dlIcs">⬇ .ics</button>
-          <button id="startProf" class="go">▶ Start</button>
-          <button id="stopProf" class="stop">■ Stop</button>
+          <button id="startProf" class="go need-write">▶ Start</button>
+          <button id="stopProf" class="stop need-write">■ Stop</button>
         </div>
       </section>
 
-      <section class="card">
+      <section class="card need-write">
         <div class="card-head">
           <div class="htitle">
             <h2>Settings</h2>
@@ -207,19 +207,19 @@
         </div>
         <div class="btns">
           <button id="mCsv">⬇ CSV</button>
-          <button id="mPlotReset" class="stop">Reset plot</button>
+          <button id="mPlotReset" class="stop need-write">Reset plot</button>
         </div>
       </section>
 
       <section class="card">
         <div class="card-head">
           <h2>Current status</h2>
-          <button id="mMeasure" title="Ask the node for a reading now (always-on trackers pick it up within a few seconds)">⟳ Measure now</button>
+          <button id="mMeasure" class="need-write" title="Ask the node for a reading now (always-on trackers pick it up within a few seconds)">⟳ Measure now</button>
         </div>
         <div id="mLive" class="stats off">loading …</div>
       </section>
 
-      <section class="card">
+      <section class="card need-write">
         <div class="card-head">
           <div class="htitle">
             <h2>Tracker settings</h2>
@@ -303,6 +303,7 @@
     </section>
     <div id="accessCard"></div>
     <div id="usersCard" class="adminonly"></div>
+    <div id="changesCard" class="adminonly"></div>
     <div id="backupCard" class="adminonly"></div>
     <div id="intCard" class="adminonly"></div>
     <div id="haCard" class="adminonly"></div>
@@ -312,10 +313,12 @@
     </main>
   </div>
 
-  <script>window.PREFS = {{ prefs|tojson }};</script>
+  <script>window.PREFS = {{ prefs|tojson }}; window.ME = {{ me|tojson }};</script>
+  <script src="/static/role.js?v={{ v }}"></script>
   <script src="/static/app.js?v={{ v }}"></script>
   <script src="/static/charts.js?v={{ v }}"></script>
   <script src="/static/timers.js?v={{ v }}"></script>
+  <script src="/static/changes.js?v={{ v }}"></script>
   <script src="/static/brewing.js?v={{ v }}"></script>
   <script src="/static/water.js?v={{ v }}"></script>
   <script src="/static/inventory.js?v={{ v }}"></script>
@@ -325,7 +328,6 @@
   <script src="/static/lab.js?v={{ v }}"></script>
   <script src="/static/titration.js?v={{ v }}"></script>
   <script src="/static/backup.js?v={{ v }}"></script>
-  <script>window.ME = {{ me|tojson }};</script>
   <script src="/static/access.js?v={{ v }}"></script>
   <script src="/static/users.js?v={{ v }}"></script>
   <script src="/static/integrations.js?v={{ v }}"></script>

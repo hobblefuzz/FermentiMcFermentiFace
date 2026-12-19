@@ -137,9 +137,9 @@
           <div class="headbtns"><button class="proonly" data-go="#inventory/trace">🔎 Trace</button>
             <a class="btnlink proonly" href="/api/inventory/moves.csv" title="All movements for an ERP (German Excel: ; and decimal comma; ?point=1 for a decimal point)">⬇ Movements CSV</a>
             <a class="btnlink proonly" href="/api/inventory/stock.csv" title="Stock per lot for an ERP">⬇ Stock CSV</a>
-            <button data-go="#inventory/prices">Prices &amp; currency</button><button data-go="#inventory/partners">Partners</button>
-            <button data-go="#inventory/fields">Fields &amp; categories</button>
-            <button class="go" data-go="#inventory/new${filter.cat ? "/" + filter.cat : ""}">+ Item</button></div></div>
+            <button data-go="#inventory/prices" class="need-write">Prices &amp; currency</button><button data-go="#inventory/partners">Partners</button>
+            <button data-go="#inventory/fields" class="need-write">Fields &amp; categories</button>
+            <button class="go need-write" data-go="#inventory/new${filter.cat ? "/" + filter.cat : ""}">+ Item</button></div></div>
         ${items.length ? `<div class="stats">
           ${tile("Items", items.length, `${items.filter(i => i.state.lots_open).length} in stock`)}
           ${tile("Stock value", money(value), partial ? "some lots without a price" : "at lot prices")}
@@ -284,8 +284,8 @@
       vi.innerHTML = `
         <section class="card" id="ivHead">
           <div class="card-head"><div class="htitle">${back}</div>
-            <div class="headbtns">${cellar && it.sake && st.stock > 0 ? '<button id="ivDrink" class="go">🍶 Drink one</button>' : ""}
-              <button id="ivEdit">Edit</button><button id="ivDel" class="stop">Delete</button></div></div>
+            <div class="headbtns">${cellar && it.sake && st.stock > 0 ? '<button id="ivDrink" class="go need-doc">🍶 Drink one</button>' : ""}
+              <button id="ivEdit" class="need-write">Edit</button><button id="ivDel" class="stop need-write">Delete</button></div></div>
           <div class="bhead"><div class="ivname">${esc(it.name)}</div>${flags(st.flags)}</div>
           ${drunk ? `<div class="ckdone">✓ One bottle booked as drunk. <a class="btnlink go" href="#sensory/${it.sake.id}/taste">👃 Taste now</a>
             <button id="ivUndoDrink">Undo</button></div>` : ""}
@@ -301,7 +301,7 @@
         <section class="card">
           <div class="card-head"><div class="htitle"><h2>Lots</h2>
             <span class="help" data-tip="One lot per delivery, or per bottling / pressing of a batch (made). Click a lot to change it, deliver from it to a buyer, count it, discard from it or block it. A blocked lot does not count as stock.">?</span></div>
-            <div class="headbtns"><button id="ivRec" class="go">+ Receipt</button></div></div>
+            <div class="headbtns"><button id="ivRec" class="go need-write">+ Receipt</button></div></div>
           <div id="ivLotForm"></div>
           <div class="tablewrap"><table class="list">
             <thead><tr><th>Lot</th><th>${cellar ? "Shop" : "Supplier / batch"}</th><th>${cellar ? "Bought" : "Received"}</th>${c.perishable ? `<th>${BB}</th>` : ""}<th>Price / ${puC(c.key, u)}</th>
@@ -322,7 +322,7 @@
               <td class="out">${m.qty > 0 ? "+" : ""}${qty(m.qty, u)}</td><td>${m.batch ? `<a href="#batches/${m.batch_id}">${esc(m.batch)}</a>`
                 : m.partner ? `<a href="#inventory/partners/${m.partner_id}">${esc(m.partner)}</a>`
                 : m.lab ? `<a href="#titration/${m.lab_id}">🧪 ${{ titration: "Titration", naoh_factor: "NaOH factor", ethanol_blank: "Ethanol blank" }[m.lab] || "Lab"}</a>` : ""}</td>
-              <td class="nm">${esc(m.note)}</td><td>${UNDO.includes(m.kind) ? `<button class="x" data-undo="${m.id}" title="Delete this movement">✕</button>` : ""}</td></tr>`).join("")
+              <td class="nm">${esc(m.note)}</td><td>${UNDO.includes(m.kind) ? `<button class="x need-write" data-undo="${m.id}" title="Delete this movement">✕</button>` : ""}</td></tr>`).join("")
               || '<tr><td colspan="7" class="hint">No movements yet.</td></tr>'}</tbody>
           </table></div>
         </section>`;
@@ -343,7 +343,10 @@
         } catch (e) { fail(e); }
       };
       if ($("ivUndoDrink")) $("ivUndoDrink").onclick = async () => {
-        try { it = await api("DELETE", `/api/inventory/moves/${drunk}`); drunk = null; render(); } catch (e) { fail(e); }
+        try {
+          await api("DELETE", `/api/sensory/sakes/${it.sake.id}/drink/${drunk}`);
+          drunk = null; it = await api("GET", `/api/inventory/items/${it.id}`); render();
+        } catch (e) { fail(e); }
       };
       vi.querySelectorAll("tr[data-lot]").forEach(tr => tr.onclick = () => { lotOpen = +tr.dataset.lot; lotForm(); });
       vi.querySelectorAll("[data-undo]").forEach(b => b.onclick = async () => {
@@ -437,6 +440,7 @@
           try { it = await api("DELETE", `/api/inventory/lots/${l.id}`); close(); } catch (e) { fail(e); }
         };
       }
+      lockWrite(box);
       if (!keep) box.scrollIntoView({ behavior: "smooth", block: "start" });
     }
 
@@ -451,7 +455,7 @@
       vi.innerHTML = `<section class="card">
           <div class="card-head"><div class="htitle">${back}<h2>Partners</h2>
             <span class="help" data-tip="Manufacturers, suppliers and buyers, chosen from this list in items and lots so the names stay the same (needed for tracing). A partner shows what went out to them (deliveries from a lot). They stay on this dashboard.">?</span></div>
-            <div class="headbtns"><button id="pAdd" class="go">+ Partner</button></div></div>
+            <div class="headbtns"><button id="pAdd" class="go need-write">+ Partner</button></div></div>
           <div id="pForm"></div>
           <div class="tablewrap"><table class="list">
             <thead><tr><th>Name</th><th>Roles</th><th>City</th><th>Contact</th><th>Note</th></tr></thead>
@@ -502,7 +506,7 @@
         if (!confirm(`Delete ${p.name}?`)) return;
         try { await api("DELETE", `/api/partners/${p.id}`); setDirty(false); open = null; await load(); render(); } catch (e) { fail(e); }
       };
-      $("ptName").focus();
+      if (!lockWrite($("pForm"))) $("ptName").focus();
     };
     render();
   }
@@ -560,7 +564,7 @@
       <section class="card">
         <div class="card-head"><div class="htitle"><a class="back" href="#inventory/trace">← Trace</a><span class="help" data-tip="${esc(TRACE_HELP)}">?</span></div>
           <div class="headbtns"><a class="btnlink" href="/api/inventory/lots/${lid}/trace.xlsx">⬇ Recall report</a>
-            <button id="trRecall" class="stop">Recall: block all</button></div></div>
+            <button id="trRecall" class="stop need-write">Recall: block all</button></div></div>
         <div class="bhead"><div class="ivname">${lotTxt(L.item, L.code)}</div>${L.blocked ? '<span class="pill bad">blocked</span>' : ""}</div>
         <dl class="ivinfo">
           <dt>Origin</dt><dd>${L.origin === "production" ? `made by batch <a href="#batches/${L.batch_id}/trace">${esc(L.batch || "")}</a>` : "bought"}</dd>
@@ -676,6 +680,7 @@
         try { S = await api("PUT", "/api/inventory/settings", { extra: S.extra, own: S.own, warn_days: S.warn_days, plan_need: S.plan_need }); setDirty(false); await load(); render(); }
         catch (e) { fail(e); }
       };
+      lockView(vi);
     };
     render();
   }
@@ -708,6 +713,7 @@
           : '<p class="hint ok">✓ Every item has a price (default price or a lot price).</p>'}
         </section>`;
       vi.querySelectorAll("tr[data-href]").forEach(tr => tr.onclick = () => location.hash = tr.dataset.href);
+      lockView(vi);
       $("cuSel").onchange = () => {
         const to = $("cuSel").value, from = D.currency;
         if (to === from) { $("cuBox").innerHTML = ""; return; }

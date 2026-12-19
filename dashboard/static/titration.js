@@ -65,7 +65,7 @@
     const fOld = fNow && ageDays(fNow.ts) > K.f_age_days, fBad = fNow && fNow.summary.f != null && (fNow.summary.f < K.f_min || fNow.summary.f > K.f_max);
     vt.innerHTML = `<section class="card">
         <div class="card-head"><div class="htitle"><h2>Titration</h2><span class="help" data-tip="${esc(HELP)}">?</span></div>
-          <div class="headbtns"><button id="tiNew" class="go">+ Titration</button><button id="tiNewF">+ NaOH factor</button><button id="tiNewB">+ Ethanol blank</button></div></div>
+          <div class="headbtns need-doc"><button id="tiNew" class="go">+ Titration</button><button id="tiNewF">+ NaOH factor</button><button id="tiNewB">+ Ethanol blank</button></div></div>
         <div class="stats">
           ${tile("NaOH factor F", fNow ? fx(fNow.summary.f, 4) : "–", fNow ? `${esc(fNow.summary.lot || "no lot")} · ${day(fNow.ts)}${fOld ? ` · ${ageDays(fNow.ts)} days old` : ""}`
             : "not standardised yet: F = 1", fOld || fBad || !fNow ? "warn" : "")}
@@ -100,7 +100,8 @@
   }
 
   async function openId(id) {
-    try { const r = await api("GET", `/api/lab/records/${id}`); open({ id: r.id, kind: r.kind, ts: r.ts, batch_id: r.batch_id, name: r.name, note: r.note, data: r.data }); }
+    try { const r = await api("GET", `/api/lab/records/${id}`); open({ id: r.id, kind: r.kind, ts: r.ts, batch_id: r.batch_id, name: r.name, note: r.note, data: r.data,
+                                                                    created_by: r.created_by }); }
     catch (e) { fail(e); }
   }
 
@@ -240,6 +241,7 @@
       try { await api("DELETE", `/api/lab/records/${rec.id}`); form = null; await view(); } catch (e) { fail(e); }
     };
     calc();
+    if (!isNew) lockForm(box, rec.created_by, "record");
     box.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
@@ -415,8 +417,8 @@
     const changed = Object.keys(DF).filter(k => Math.abs(K[k] - DF[k]) > 1e-12);
     $("tiModel").innerHTML = `<details class="bset"${changed.length ? " open" : ""}><summary>Constants${changed.length ? ` · ${changed.length} changed` : ": as the official method"}</summary>
       <div class="mgroups">${G.map(([h, rows]) => `<div class="mgroup"><h3>${h}</h3>${rows.map(([k, l]) =>
-        `<label>${l}<input type="number" step="any" data-k="${k}" value="${K[k]}" placeholder="${DF[k]}"></label>`).join("")}</div>`).join("")}</div>
-      <div class="btns"><button id="tmSave" class="go">Save</button><button id="tmDef">Defaults</button></div>
+        `<label>${l}<input type="number" step="any" data-k="${k}" value="${K[k]}" placeholder="${DF[k]}"${CAN("write") ? "" : " disabled"}></label>`).join("")}</div>`).join("")}</div>
+      <div class="btns need-write"><button id="tmSave" class="go">Save</button><button id="tmDef">Defaults</button></div>
       <p class="hint">A change applies to new calculations; saved titrations keep the result they were saved with.</p></details>`;
     $("tmSave").onclick = async () => {
       const body = {};

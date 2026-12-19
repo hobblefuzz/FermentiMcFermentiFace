@@ -36,7 +36,7 @@
     const own = D.rows.filter(r => r.kind === "batch").length;
     vs.innerHTML = `<section class="card">
       <div class="card-head"><div class="htitle"><h2>Sakes &amp; tastings</h2><span class="help" data-tip="${esc(HELP)}">?</span></div>
-        <div class="headbtns"><button id="snCmp" disabled>Compare</button><button class="go" data-go="#sensory/new">+ Sake</button></div></div>
+        <div class="headbtns"><button id="snCmp" disabled>Compare</button><button class="go need-doc" data-go="#sensory/new">+ Sake</button></div></div>
       ${D.rows.length ? `<div class="stats">
         ${tile("Sakes", D.rows.length, `${own} own batch${own === 1 ? "" : "es"} · ${D.rows.length - own} other${D.rows.length - own === 1 ? "" : "s"}`)}
         ${tile("Tastings", D.rows.reduce((s, r) => s + r.n, 0), "in all")}
@@ -188,20 +188,20 @@
         ["From", esc(d.source || "")]].filter(([, x]) => x);
       vs.innerHTML = `<section class="card" id="snHead">
         <div class="card-head"><div class="htitle">${back}</div>
-          <div class="headbtns">${D.cellar ? "" : '<button id="ckBuy0">🍶 + Bottles bought</button>'}
-            <button id="snEdit">Edit</button><button id="snDel" class="stop">Delete</button></div></div>
+          <div class="headbtns">${D.cellar ? "" : '<button id="ckBuy0" class="need-write">🍶 + Bottles bought</button>'}
+            ${MINE(s.created_by) ? '<button id="snEdit">Edit</button><button id="snDel" class="stop">Delete</button>' : ""}</div></div>
         <div class="bhead"><div class="ivname">${esc(s.name)}</div>${D.cellar && D.cellar.stock > 0
           ? `<span class="ckn">🍶 ${fx(D.cellar.stock, 0)} in the cellar</span>` : ""}</div>
         <div id="snBody">${info.length ? `<dl class="ivinfo">${info.map(([k, x]) => `<dt>${k}</dt><dd>${x}</dd>`).join("")}</dl>`
-          : '<p class="hint">No label values yet (Edit).</p>'}
+          : `<p class="hint">No label values yet${MINE(s.created_by) ? " (Edit)" : ""}.</p>`}
           ${s.note ? `<p class="hint">${esc(s.note)}</p>` : ""}</div>
       </section>
       <div id="snCellar"></div>
       <div id="snTaste"></div>`;
-      $("snEdit").onclick = () => sakeForm($("snBody"), V, D.currency, s, async body => {
+      if ($("snEdit")) $("snEdit").onclick = () => sakeForm($("snBody"), V, D.currency, s, async body => {
         D = await api("PUT", `/api/sensory/sakes/${sid}`, body); render();
       }, render);
-      $("snDel").onclick = async () => {
+      if ($("snDel")) $("snDel").onclick = async () => {
         if (!confirm(`Delete “${s.name}”? Its tastings are hidden with it (the change log keeps both).`)) return;
         try { await api("DELETE", `/api/sensory/sakes/${sid}`); location.hash = "#sensory"; } catch (e) { fail(e); }
       };
@@ -221,9 +221,9 @@
       const d2 = s => s ? `${s.slice(8, 10)}.${s.slice(5, 7)}.${s.slice(2, 4)}` : "–";     // compact: 31.03.27
       box.innerHTML = `<section class="card">
         <div class="card-head"><div class="htitle"><h2>Cellar</h2><span class="help" data-tip="Bottles of this sake you bought: one row per purchase with its shop, price, drink-by date and what is left. Drink one books a bottle of the purchase with the earliest drink-by as drunk. The same bottles are in the Inventory (Sake cellar), with movements and the change log.">?</span></div>
-          <div class="headbtns">${k && k.stock > 0 ? '<button id="ckDrink" class="go">🍶 Drink one</button>' : ""}
-            <button id="ckBuy">+ Bottles bought</button>${k ? `<button data-go="#inventory/${k.item_id}">📦 Inventory</button>` : ""}</div></div>
-        ${drunk ? `<div class="ckdone">✓ One bottle booked as drunk. <button id="ckTaste" class="go">👃 Taste now</button><button id="ckUndo">Undo</button></div>` : ""}
+          <div class="headbtns">${k && k.stock > 0 ? '<button id="ckDrink" class="go need-doc">🍶 Drink one</button>' : ""}
+            <button id="ckBuy" class="need-write">+ Bottles bought</button>${k ? `<button data-go="#inventory/${k.item_id}">📦 Inventory</button>` : ""}</div></div>
+        ${drunk ? `<div class="ckdone">✓ One bottle booked as drunk. <button id="ckTaste" class="go need-doc">👃 Taste now</button><button id="ckUndo">Undo</button></div>` : ""}
         ${buy ? `<div class="mform"><div class="mgroups">
           <div class="mgroup"><h3>Bought</h3>
             <label>Date<input type="date" id="ckDay" value="${today}"></label>
@@ -262,7 +262,7 @@
         try { D = await api("POST", `/api/sensory/sakes/${sid}/drink`, {}); drunk = D.drunk; render(); } catch (e) { fail(e); }
       };
       if ($("ckUndo")) $("ckUndo").onclick = async () => {
-        try { await api("DELETE", `/api/inventory/moves/${drunk}`); drunk = null; await reload(); } catch (e) { fail(e); }
+        try { await api("DELETE", `/api/sensory/sakes/${sid}/drink/${drunk}`); drunk = null; await reload(); } catch (e) { fail(e); }
       };
       if ($("ckTaste")) $("ckTaste").onclick = () => { drunk = null; cellarCard(); openTasting(); };
       if (!buy) return;

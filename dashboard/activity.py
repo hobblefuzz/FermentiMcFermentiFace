@@ -14,10 +14,11 @@ this log adds what lies outside the database (settings, device commands,
 accounts) and who tried what.
 
 Endpoints (admin):
-  GET /api/activity   newest first; ?who= (login, also its tokens), ?since=
-                      &until= (unix time), ?q= (text in path, action or
-                      request), ?before= (id, for paging), ?limit= (200, at
-                      most 5000)
+  GET /api/activity   newest first; ?who= (login, also its tokens; "-": none),
+                      ?since= &until= (unix time), ?q= (text in path, action,
+                      request or who), ?before= (id, for paging), ?limit=
+                      (200, at most 5000)
+  The file export: changelog.py (/api/activity.<csv|xlsx>).
 """
 
 from __future__ import annotations
@@ -126,26 +127,35 @@ def _row(r) -> dict:
         "detail": d}
 
 
+def query(a, limit_max: int = 5000):
+    """(sql, args) of the activity rows for the filters in a (request.args); ValueError: not a number."""
+    where, args = [], []
+    who = (a.get("who") or "").strip()
+    if who == "-":
+        where.append("who IS NULL")
+    elif who:
+        where.append("(who=? OR who LIKE ?)")
+        args += [who, who + " (token %"]
+    for k, op in (("since", ">="), ("until", "<"), ("before", "<")):
+        if a.get(k):
+            where.append(f"{'id' if k == 'before' else 'ts'} {op} ?")
+            args.append(float(a[k]))
+    if a.get("q"):
+        where.append("(path LIKE ? OR action LIKE ? OR detail LIKE ? OR endpoint LIKE ? OR who LIKE ?)")
+        args += [f"%{a['q']}%"] * 5
+    limit = max(1, min(int(a.get("limit") or 200), limit_max))
+    sql = "SELECT * FROM activity" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY id DESC LIMIT ?"
+    return sql, (*args, limit)
+
+
 @bp.route("/api/activity")
 def activity():
     """The activity log, newest first (filters: who, since, until, q, before, limit)."""
     import brewing
-    a, where, args = request.args, [], []
     try:
-        if a.get("who"):
-            where.append("(who=? OR who LIKE ?)")
-            args += [a["who"], a["who"] + " (token %"]
-        for k, op in (("since", ">="), ("until", "<"), ("before", "<")):
-            if a.get(k):
-                where.append(f"{'id' if k == 'before' else 'ts'} {op} ?")
-                args.append(float(a[k]))
-        if a.get("q"):
-            where.append("(path LIKE ? OR action LIKE ? OR detail LIKE ? OR endpoint LIKE ?)")
-            args += [f"%{a['q']}%"] * 4
-        limit = max(1, min(int(a.get("limit") or 200), 5000))
+        sql, args = query(request.args)
     except ValueError:
         return jsonify({"error": "since, until, before and limit are numbers"}), 400
-    sql = "SELECT * FROM activity" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY id DESC LIMIT ?"
     with brewing._conn() as c:
-        rows = c.execute(sql, (*args, limit)).fetchall()
+        rows = c.execute(sql, args).fetchall()
     return jsonify([_row(r) for r in rows])

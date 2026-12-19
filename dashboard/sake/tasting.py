@@ -257,7 +257,7 @@ def summary(events: list[dict]) -> dict:
     for e in sorted((e for e in events if e.get("kind") == "tasting"), key=lambda e: (e["ts"], e.get("id") or 0)):
         d = upgrade(e.get("data") or {})
         rows.append({"id": e.get("id"), "ts": e["ts"], "note": e.get("note") or "", "data": d,
-                     "ssi": ssi_type(d.get("scores"))})
+                     "ssi": ssi_type(d.get("scores")), "created_by": e.get("created_by")})
     mean = {}
     for k in SCALE_KEYS:
         vals = [r["data"]["scores"][k] for r in rows if k in (r["data"].get("scores") or {})]

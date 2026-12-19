@@ -69,7 +69,7 @@
       const time = hm(t.ts) === "00:00" ? "" : hm(t.ts);
       const chk = t.action
         ? `<a class="btnlink" href="#batches/${t.batch_id}/stages" title="Done when its entry is logged on the batch page">Log</a>`
-        : `<input type="checkbox" class="hmDone" data-b="${t.batch_id}" data-t="${esc(t.id)}" title="mark as done">`;
+        : `<input type="checkbox" class="hmDone" data-b="${t.batch_id}" data-t="${esc(t.id)}" title="mark as done"${CAN("document") ? "" : " disabled"}>`;
       h += `<div class="hmtask"><span class="hmchk">${chk}</span><span class="hmtt">${time}</span>
         <span class="hmtn">${esc(t.name)}${t.temp ? ` <span class="dim">(${esc(t.temp)})</span>` : ""}
           ${t.amounts_text ? `<div class="dim">${esc(t.amounts_text)}</div>` : ""}</span>

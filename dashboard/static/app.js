@@ -693,6 +693,7 @@ async function loadProfile() {
   profBody.innerHTML = "";
   (d.points || []).forEach(p => profBody.appendChild(pointRow(p)));
   if (!profBody.children.length) profBody.appendChild(pointRow());
+  lockView(profBody);                       // below read & write: the running profile, read only
 }
 function collectProfile() {
   const points = [];

@@ -29,9 +29,14 @@
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || r.statusText);
+    if (j && j.owners && typeof j.owners === "object") Object.entries(j.owners).forEach(([k, v]) => OWN.set(+k, v));
     return j;
   }
   const fail = e => alert(e.message || e);
+  // who wrote each batch entry (GET batch, analysis, yield: owners); an entry not known yet is one's own
+  const OWN = new Map();
+  const byOf = id => OWN.has(+id) ? OWN.get(+id) : (window.ME || {}).login;
+  const lockEntry = (box, id, what) => id != null && lockForm(box, byOf(id), what);
 
   // Exchange files (export.json of templates and batches): a trial run shows
   // what the import would create, then it is imported. Returns the result or null.
@@ -679,7 +684,7 @@
       const items = S.anchors.filter(a => a.name !== "start").map(a => {
         const shift = a.plan_day != null && Math.abs(a.day - a.plan_day) > 0.01 ? ` ${signed(a.day - a.plan_day, 1)} d` : "";
         const label = started ? when(a.ts) : `day ${fx(a.day, 0)}`;
-        const can = started && a.source !== "logged";
+        const can = started && a.source !== "logged" && CAN("write");
         const fc = a.name === press && a.source !== "forecast" ? pressForecast() : null;
         return `<span class="anc src-${a.source}${can ? " can" : ""}${a.step ? " step" : ""}" data-a="${esc(a.name)}" title="${a.source === "logged" ? logged(a)
           : a.source === "moved" ? "moved by hand — click to change" : a.source === "forecast" ? "follows the forecast — click to move by hand"
@@ -712,8 +717,9 @@
         : t.done_by === "entry"
         ? `<input type="checkbox" checked disabled title="${esc(act)} logged ${fmtDate(t.done_ts)}">`
         : act && !t.done_ts && logTask
-          ? `<button class="tLog" title="Log ${esc(what)}: opens its form; the task is done when it is saved">Log</button>`
-          : `<input type="checkbox" class="tDone"${t.done_ts ? " checked" : ""} title="${t.done_ts ? "done " + fmtDate(t.done_ts) : "mark as done"}">`;
+          ? `<button class="tLog need-doc" title="Log ${esc(what)}: opens its form; the task is done when it is saved">Log</button>`
+          : `<input type="checkbox" class="tDone"${t.done_ts ? " checked" : ""}${CAN("document") && (!t.done_event || MINE(byOf(t.done_event))) ? ""
+              : " disabled"} title="${t.done_ts ? "done " + fmtDate(t.done_ts) + (t.done_event && byOf(t.done_event) ? " by " + esc(byOf(t.done_event)) : "") : "mark as done"}">`;
       return `<tr class="${cls}" data-t="${esc(t.id)}">
         <td class="chk">${chk}</td>
         <td class="nm">${t.ts != null ? when(t.ts) : ""}<div class="dim">day ${fx(t.day, t.day % 1 ? 1 : 0)}</div></td>
@@ -730,7 +736,7 @@
       const open = earlier.filter(t => !t.done_ts).length;
       box.innerHTML = `<section class="card">
         <div class="card-head"><div class="htitle"><h2>Schedule</h2><span class="help" data-tip="${esc(TASKS_HELP)}">?</span></div>
-          <div class="headbtns"><button id="sEdit">${editing ? "Close editor" : "Edit tasks"}</button></div></div>
+          <div class="headbtns"><button id="sEdit" class="need-write">${editing ? "Close editor" : "Edit tasks"}</button></div></div>
         ${anchorsBar()}
         ${editing ? `<div class="tasksedit"><div id="sTasks"></div>
           <div class="btns"><button id="taskSave" class="go">Save tasks</button><button id="sCancel">Cancel</button></div></div>` : ""}
@@ -740,7 +746,7 @@
             ${earlier.length ? `<tr class="earlier"><td colspan="5"><button id="sEarlier">${showEarlier ? "▾" : "▸"} ${earlier.length} earlier task${earlier.length > 1 ? "s" : ""}${open ? ` · ${open} not ticked` : ""}</button></td></tr>` : ""}
             ${showEarlier ? earlier.map(t => row(t, today)).join("") : ""}
             ${rest.map(t => row(t, today)).join("")}
-          </tbody></table></div>` : '<p class="hint">No tasks. Add some with "Edit tasks".</p>'}
+          </tbody></table></div>` : `<p class="hint">No tasks.${CAN("write") ? ' Add some with "Edit tasks".' : ""}</p>`}
       </section>`;
       wire();
     }
@@ -838,8 +844,8 @@
     vb.innerHTML = `
       <section class="card">
         <div class="card-head"><h2>Batches</h2>
-          <div class="headbtns"><button id="bImport" title="A batch exported from this or another dashboard (⬇ JSON on a batch)">Import …</button></div></div>
-        <div class="proflib">
+          <div class="headbtns"><button id="bImport" class="need-write" title="A batch exported from this or another dashboard (⬇ JSON on a batch)">Import …</button></div></div>
+        <div class="proflib need-write">
           <select id="nbTemplate">${tpls.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}
             <option value="">— empty plan —</option></select>
           <input id="nbName" class="txt" placeholder="Name, e.g. ${new Date().toISOString().slice(2, 10).replace(/-/g, "")}">
@@ -855,7 +861,7 @@
             <td>${b.started ? fmtDate(b.started) : "–"}</td>
             <td>${b.status === "running" ? Math.floor((now - b.started) / 86400) : "–"}</td>
           </tr>`).join("")}</tbody></table></div>`
-        : '<p class="hint">No batches yet. Pick a template and create the first one.</p>'}
+        : `<p class="hint">No batches yet.${CAN("write") ? " Pick a template and create the first one." : ""}</p>`}
       </section>`;
     vb.querySelectorAll("tr[data-href]").forEach(tr => tr.onclick = () => location.hash = tr.dataset.href);
     importButton($("bImport"), r => {
@@ -914,22 +920,22 @@
           <span class="pill st-${b.status}">${STATUS[b.status]}</span>
         </div>
         <div class="bhead">
-          <input id="bName" class="txt title" value="${esc(b.name)}">
+          <input id="bName" class="txt title" value="${esc(b.name)}"${CAN("write") ? "" : " disabled"}>
           <span class="dirtyhint" hidden>unsaved changes</span>
         </div>
         <p class="hint">${meta}</p>
         <div class="btns">
-          <button id="bSave">Save</button>
-          ${planned ? '<button id="bStart" class="go">▶ Start …</button>' : ""}
-          ${running ? '<button id="bFinish">■ Finish</button>' : ""}
-          ${b.status === "finished" ? '<button id="bReopen">Reopen</button>' : ""}
-          <button id="bTpl">Save as template …</button>
-          ${started ? '<button id="bRef" title="The measurements as a new reference course">Save as reference …</button>' : ""}
+          <button id="bSave" class="need-write">Save</button>
+          ${planned ? '<button id="bStart" class="go need-write">▶ Start …</button>' : ""}
+          ${running ? '<button id="bFinish" class="need-write">■ Finish</button>' : ""}
+          ${b.status === "finished" ? '<button id="bReopen" class="need-write">Reopen</button>' : ""}
+          <button id="bTpl" class="need-write">Save as template …</button>
+          ${started ? '<button id="bRef" class="need-write" title="The measurements as a new reference course">Save as reference …</button>' : ""}
           <a class="btnlink" href="/api/batches/${b.id}/export.xlsx" title="Plan, schedule, rice lots, additions, measurements, koji runs">⬇ Excel</a>
           <a class="btnlink" href="/api/batches/${b.id}/export.json" title="The whole batch as a file to import into this or another dashboard: plan, entries, reference, tracker temperatures, koji runs">⬇ JSON</a>
           ${started ? `<a class="btnlink" href="/api/batches/${b.id}/export.csv" title="Measurements (German Excel: ; and decimal comma)">⬇ CSV</a>
           <a class="btnlink" href="/api/batches/${b.id}/schedule.ics" title="Open tasks as calendar events">⬇ Calendar</a>` : ""}
-          <button id="bDel" class="stop">Delete</button>
+          <button id="bDel" class="stop need-write">Delete</button>
         </div>
         <div id="bStartForm" class="startform" hidden>
           <label>Day 0 (start) <input type="datetime-local" id="bStartTs" value="${localInput(Date.now() / 1000)}"></label>
@@ -963,6 +969,10 @@
             </div>
           </div>
         </details>
+        <details class="bset" id="bHist">
+          <summary>History</summary>
+          <div id="bHistBox" class="histbox"></div>
+        </details>
       </section>
       <nav class="btabs" role="tablist">${BTABS.map(([k, l]) =>
         `<button role="tab" data-btab="${k}">${l}</button>`).join("")}</nav>
@@ -994,7 +1004,10 @@
       if (window.scrollY > y) window.scrollTo(0, y);       // start the tab at its top
     });
     setTab(tab);
-    const ed = planEditor($("bEditor"), b.plan, b.amounts, { readonly: !planned, batch: true, tabs: planned,
+    if (!CAN("write")) vb.querySelectorAll(".bset input, .bset select").forEach(el => { el.disabled = true; });
+    const hist = $("bHist");
+    hist.addEventListener("toggle", () => { if (hist.open && !hist.dataset.loaded) { hist.dataset.loaded = "1"; CHG.history($("bHistBox"), id); } });
+    const ed = planEditor($("bEditor"), b.plan, b.amounts, { readonly: !planned || !CAN("write"), batch: true, tabs: planned,
       onChange: () => setDirty(true), water: `batch/${id}`, beforeWater: async () => { if (dirty) await save(); } });
     const av = started ? analysisView($("bAnalysis"), b) : null;
     if (PRO) traceCard($("bTrace"), b).catch(() => {});
@@ -1308,7 +1321,7 @@
             <div class="sub">${esc(COURSE_SUB)}</div>
           </div>
         </div>
-        <div class="btns"><button id="cSave" class="go">Save settings</button><button id="cDefaults" title="Warning limits and end of the fermentation as this batch's plan brought them from its template">Template values</button></div>
+        <div class="btns need-write"><button id="cSave" class="go">Save settings</button><button id="cDefaults" title="Warning limits and end of the fermentation as this batch's plan brought them from its template">Template values</button></div>
       </details>`;
     }
 
@@ -1323,7 +1336,7 @@
         <div id="finBox" data-tab="stages"></div>
         <section class="card" id="measCard" data-tab="moromi">
           <div class="card-head"><h2>Measurements</h2>
-            <div class="headbtns">${colPicker()}<button id="mAdd" class="go">+ Measurement</button><button id="nAdd">+ Note</button></div></div>
+            <div class="headbtns">${colPicker()}<button id="mAdd" class="go need-doc">+ Measurement</button><button id="nAdd" class="need-doc">+ Note</button></div></div>
           ${settingsBox()}
           <div id="mForm"></div>
           <div id="mTable">${tableHtml()}</div>
@@ -1351,6 +1364,7 @@
         <div id="anaBox" data-tab="product"></div>
         <div id="tasteBox" data-tab="product"></div>
         <div id="costBox" data-tab="costs"></div>`;
+      if (!CAN("write")) root.querySelectorAll(".calib input, .calib select, #refSel").forEach(el => { el.disabled = true; });
       ac = additionsCard($("addBox"), b, A, load);
       yieldCard($("yieldBox"), b, A);
       const fc = finishCard($("finBox"), b, A, load);
@@ -1699,6 +1713,7 @@
         try { await api("DELETE", `/api/batches/${b.id}/events/${ev.id}`); close(); await load(); }
         catch (e) { fail(e); }
       };
+      if (!isNew) lockEntry(box, ev.id, note ? "note" : "measurement");
       preview();
       if (!keep) box.scrollIntoView({ behavior: "smooth", block: "start" });
       const first = note ? $("fNote") : $("fBrix");
@@ -2022,7 +2037,7 @@
       if (t) return `<td class="tcell run" data-tlot="${t.id}" title="${esc(t.label)}: click to stop">⏱ <span data-tdisp="${t.id}"></span></td>`;
       const short = k === "steam_min" && val != null && val < r.steam_min;
       const on = quick && quick.id === x.id && quick.st === st;
-      const play = T && val == null && !x.weights[st]
+      const play = T && val == null && !x.weights[st] && MINE(byOf(x.id))
         ? ` <button class="tplay" data-tplay="${x.id}:${k}" title="Start a ${k === "soak_h" ? "soak" : "steam"} timer">▶</button>` : "";
       return `<td class="wcell${on ? " on" : ""}${short ? " warnc" : ""}" data-q="${x.id}:${st}"
         title="${short ? `shorter than the guide (${fx(r.steam_min, 0)} min)` : `Enter with the ${STAGE_LBL[st].toLowerCase()} weight`}">${val == null ? "–" : fx(val, k === "soak_h" ? (val < 1 ? 2 : 1) : val < 10 && val % 1 ? 1 : 0)}${play}</td>`;
@@ -2083,13 +2098,13 @@
         <section class="card">
           <div class="card-head"><div class="htitle"><h2>Rice lots</h2>
             <span class="help" data-tip="${esc(help())}">?</span></div>
-            <div class="headbtns"><button id="lAdd">+ Rice lot</button></div></div>
+            <div class="headbtns"><button id="lAdd" class="need-doc">+ Rice lot</button></div></div>
           <details class="bset calib"><summary>Targets</summary>
             <div class="mgroups"><div class="mgroup">
               ${TARGETS.map(([k, l, step]) => `<label>${l}<input type="number" step="${step}" id="rt_${k}" value="${r[k]}"></label>`).join("")}
               <div class="sub">Gains: weight over the dry input.</div>
             </div></div>
-            <div class="btns"><button id="rtSave" class="go">Save targets</button></div>
+            <div class="btns need-write"><button id="rtSave" class="go">Save targets</button></div>
           </details>
           <div id="lForm"></div>
           ${lots.length ? `<div class="tablewrap"><table class="list mtable lots">
@@ -2112,8 +2127,10 @@
       $("lAdd").onclick = () => open(null);
       box.querySelectorAll("tr[data-lot] td:not(.wcell)").forEach(td => td.onclick = () =>
         open(getLots().find(x => x.id === +td.parentElement.dataset.lot)));
+      if (!CAN("write")) box.querySelectorAll("details.calib input").forEach(el => { el.disabled = true; });
       box.querySelectorAll("td.wcell").forEach(td => td.onclick = () => {
         const [id, st] = td.dataset.q.split(":");
+        if (!MINE(byOf(id))) { open(getLots().find(x => x.id === +id)); return; }   // another's lot: its form, read only
         quick = quick && quick.id === +id && quick.st === st ? null : { id: +id, st };
         qtimer = null;
         render();
@@ -2345,8 +2362,9 @@
         if (!confirm(`Delete rice lot "${x.name}"?`)) return;
         try { await api("DELETE", `/api/batches/${b.id}/events/${x.id}`); INV = null; close(); await reload(); } catch (e) { fail(e); }
       };
+      const locked = !isNew && lockEntry(fb, x.id, "lot");
       preview();
-      if (!keep) { fb.scrollIntoView({ behavior: "smooth", block: "start" }); setTimeout(() => $("lInput").focus({ preventScroll: true }), 300); }
+      if (!keep) { fb.scrollIntoView({ behavior: "smooth", block: "start" }); if (!locked) setTimeout(() => $("lInput").focus({ preventScroll: true }), 300); }
     }
 
     return { render };
@@ -2517,10 +2535,10 @@
           <div class="khead"><b>${esc(k.name)}</b>
             ${k.run && k.run.imported ? `<span class="dim">${esc(span(k.run))} · copy from the import</span>`
             : k.run ? `<span class="dim">${esc(span(k.run))}</span>
-              <span class="kbtns"><button class="kChange" data-k="${k.id}">Change</button><button class="kUnlink" data-k="${k.id}">Unlink</button></span>`
+              ${MINE(byOf(k.id)) ? `<span class="kbtns"><button class="kChange" data-k="${k.id}">Change</button><button class="kUnlink" data-k="${k.id}">Unlink</button></span>` : ""}`
               : `<span class="dim">no fermenter run linked${k.suggest ? " · suggestion below" : ""}</span>`}
           </div>
-          ${!k.run || pick === k.id ? chooser(k) : ""}
+          ${(!k.run || pick === k.id) && MINE(byOf(k.id)) ? chooser(k) : ""}
           ${k.run ? runHtml(k) : ""}
         </div>`).join("")}
       </section>`;
@@ -2578,7 +2596,7 @@
         <section class="card">
           <div class="card-head"><div class="htitle"><h2>Stages &amp; additions</h2>
             <span class="help" data-tip="Logged additions against the plan. Rice and koji count as dry rice: amounts weighed from a lot are converted with the lot's own weight gain. Extras (acid, salts, yeast, …) have a column each, logged / plan. Once every stage is logged, ⓘ in the total row shows the concentration per litre of the water added. Once additions are logged, dissolution uses the amounts actually added, Tomezoe sets moromi day 1, and ΔBé over an addition is marked 💧.">?</span></div>
-            <div class="headbtns"><button id="aAdd">+ Addition</button></div></div>
+            <div class="headbtns"><button id="aAdd" class="need-doc">+ Addition</button></div></div>
           <div id="aForm"></div>
           <div class="tablewrap"><table class="list mtable">
             <thead><tr><th>Stage</th><th>Plan day [d]</th><th>Logged</th><th title="dry rice, logged / plan">Kakemai [g]</th>
@@ -2591,7 +2609,7 @@
                 <td>${a ? a.ids.map(eid => { const e = A.additions.find(x => x.id === eid);
                   return e ? `<span class="evlink" data-ev="${eid}" title="Open this entry">${fmtDate(e.ts)}</span> <span class="dim">day ${fx(e.day, 1)}</span>` : ""; }).join("<br>") : ""}
                   ${!a || (a.water_ml == null && a.kakemai_g == null && a.koji_g == null && (r.planned.water_ml || r.planned.kakemai_g || r.planned.koji_g))
-                    ? '<button class="x log" title="Log the rice, koji and water of this stage">log</button>' : ""}</td>
+                    ? '<button class="x log need-doc" title="Log the rice, koji and water of this stage">log</button>' : ""}</td>
                 <td>${pv(a && a.kakemai_g, r.planned.kakemai_g)}</td><td>${pv(a && a.koji_g, r.planned.koji_g)}</td>
                 <td>${pv(a && a.water_ml, r.planned.water_ml)}</td>
                 ${exCols.map(c => `<td>${pvx(!!a, a && exSum(a.extras, c.k), exSum(r.planned.extras, c.k))}</td>`).join("")}</tr>`;
@@ -2613,7 +2631,7 @@
         if (ev.target.closest("button.log")) open({ stage: tr.dataset.stage });       // its rice and water still to log
         else if (one) open(A.additions.find(a => a.id === +one.dataset.ev));
         else if (tr.dataset.add) open(A.additions.find(a => a.id === +tr.dataset.add));
-        else open({ stage: tr.dataset.stage });
+        else if (CAN("document")) open({ stage: tr.dataset.stage });
       });
       if (form) open(form.a, true);
     }
@@ -2763,6 +2781,7 @@
         try { await api("DELETE", `/api/batches/${b.id}/events/${a.id}`); INV = null; close(); await reload(); } catch (e) { fail(e); }
       };
       hint();
+      if (!isNew) lockEntry(fb, a.id, "addition");
       if (!keep) fb.scrollIntoView({ behavior: "smooth", block: "start" });
     }
 
@@ -2882,6 +2901,7 @@
         if (!confirm(`Delete this ${press ? endLow : "dilution"}?`)) return;
         try { await api("DELETE", `/api/batches/${b.id}/events/${ev.id}`); INV = null; close(); await reload(); } catch (e) { fail(e); }
       };
+      if (!isNew) lockEntry(fb, ev.id, press ? endLow : "dilution");
       if (!keep) fb.scrollIntoView({ behavior: "smooth", block: "start" });
     }
   }
@@ -2954,7 +2974,7 @@
       const pressed = !!A.yield.pressed;
       box.innerHTML = `<section class="card">
         <div class="card-head"><div class="htitle"><h2>${esc(endN)} &amp; after</h2><span class="help" data-tip="${esc(FIN_HELP)}">?</span></div>
-          <div class="headbtns"><button id="fsPress">+ ${esc(endN)}</button>${pressed ? '<button id="fsDil">+ Dilution</button>' : ""}<button id="fsAdd">+ Step</button></div></div>
+          <div class="headbtns need-doc"><button id="fsPress">+ ${esc(endN)}</button>${pressed ? '<button id="fsDil">+ Dilution</button>' : ""}<button id="fsAdd">+ Step</button></div></div>
         <div id="fsForm"></div>
         ${tiles()}
         ${table()}
@@ -3097,6 +3117,7 @@
         };
       };
       draw(d0.step || "oribiki");
+      if (!isNew) lockEntry(fb, ev.id, "step");
       if (!keep) fb.scrollIntoView({ behavior: "smooth", block: "start" });
     }
 
@@ -3136,7 +3157,7 @@
     function render() {
       box.innerHTML = `<section class="card">
         <div class="card-head"><div class="htitle"><h2>Sake analyses</h2><span class="help" data-tip="${esc(ANA_HELP)}">?</span></div>
-          <div class="headbtns"><button id="saAdd" class="go">+ Analysis</button></div></div>
+          <div class="headbtns"><button id="saAdd" class="go need-doc">+ Analysis</button></div></div>
         <div id="saForm"></div>
         ${R.length ? `<div class="stats">${tile("ABV", "abv", 1)}${tile("SMV", "smv", 1)}${tile("Acidity", "acidity", 2)}${tile("Amino acidity", "amino", 2)}${tile("pH", "ph", 2)}${tile("Glucose", "glucose", 2, " · %")}</div>
           <div class="sakegrid">
@@ -3235,6 +3256,7 @@
         if (!confirm("Delete this analysis?")) return;
         try { await api("DELETE", `/api/batches/${b.id}/events/${ev.id}`); close(); await reload(); } catch (e) { fail(e); }
       };
+      if (!isNew) lockEntry(fb, ev.id, "analysis");
       if (!keep) fb.scrollIntoView({ behavior: "smooth", block: "start" });
     }
 
@@ -3407,7 +3429,8 @@
     return `<div class="protocol">
       <div class="phead"><b>${fmtDate(r.ts)}</b> ${[d.taster, d.sample && SAMPLE_LBL[d.sample], d.serve_c != null && `${fx(d.serve_c, 0)} °C`,
         d.open_days != null && `open ${d.open_days} d`].filter(Boolean).map(esc).join(" · ")}
-        <button type="button" class="mini" id="tsEdit">Edit</button></div>
+        ${r.created_by ? `<span class="dim">by ${esc(r.created_by)}</span>` : ""}
+        ${MINE(r.created_by) ? '<button type="button" class="mini" id="tsEdit">Edit</button>' : ""}</div>
       ${line("Appearance", esc(appearance(V, d)))}
       ${line("Nose", [optLabel(V.condition, d.condition), sc.nose != null && lvl(S.nose, sc.nose)].filter(Boolean).map(esc).join(" · "))}
       ${line("Aromas", chips(d.aromas))}
@@ -3440,7 +3463,7 @@
         { scores: cur.data.scores, cls: "cur", title: fmtDate(cur.ts) }] : [];
       box.innerHTML = `<section class="card">
         <div class="card-head"><div class="htitle"><h2>Tastings</h2><span class="help" data-tip="${esc(TASTE_HELP)}">?</span></div>
-          <div class="headbtns"><button id="tsAdd" class="go">+ Tasting</button></div></div>
+          <div class="headbtns"><button id="tsAdd" class="go need-doc">+ Tasting</button></div></div>
         <div id="tsForm"></div>
         ${R.length ? `<div class="stats">
             ${tile("Overall", T.rating == null ? "–" : `${fx(T.rating, 1)} / 10`, R.length > 1 ? `mean of ${R.length} tastings` : "one tasting")}
@@ -3472,7 +3495,8 @@
       </section>`;
       $("tsAdd").onclick = () => open({ kind: "tasting", data: last ? { taster: last.data.taster, sample: last.data.sample, serve_c: last.data.serve_c } : {} });
       box.querySelectorAll("tr[data-ts]").forEach(tr => tr.onclick = () => { sel = +tr.dataset.ts; render(); });
-      if ($("tsEdit")) $("tsEdit").onclick = () => open({ id: cur.id, ts: cur.ts, kind: "tasting", data: cur.data, note: cur.note });
+      if ($("tsEdit")) $("tsEdit").onclick = () => open({ id: cur.id, ts: cur.ts, kind: "tasting", data: cur.data, note: cur.note,
+                                                           created_by: cur.created_by });
       if (form) open(form.ev, true);
     }
 
@@ -3601,6 +3625,7 @@
         if (!confirm("Delete this tasting?")) return;
         try { await io.del(ev.id); form = null; setDirty(false); await reload(); } catch (e) { fail(e); }
       };
+      if (!isNew) lockForm(fb, ev.created_by, "tasting");
       if (!keep) fb.scrollIntoView({ behavior: "smooth", block: "start" });
     }
 
@@ -3733,10 +3758,10 @@
           <tbody>${consRows.map(e => `<tr><td>${fmtDate(e.ts)}</td>
             <td class="nm">${e.rows.map(r => `${r.item_id ? `<a href="#inventory/${r.item_id}">${esc(r.name)}</a>` : esc(r.lot_ref || "–")}${r.code ? ` <span class="dim">lot ${esc(r.code)}</span>` : ""} · ${fx(r.qty, r.qty < 10 ? 2 : 0)} ${esc(r.unit || "")}`).join("<br>")}${e.note ? `<div class="sub">${esc(e.note)}</div>` : ""}</td>
             <td>${fx(e.rows.reduce((s, r) => s + (r.cost || 0), 0), 2)}</td>
-            <td><button class="x" data-cedit="${e.id}" title="Edit">✎</button></td></tr>`).join("")}</tbody></table></div>`
+            <td>${MINE(byOf(e.id)) ? `<button class="x" data-cedit="${e.id}" title="Edit">✎</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`
           : '<p class="hint">Disinfectant, filter paper, gloves …: items of the inventory (category Consumables), booked here from their lots.</p>'}
         <div id="cnForm"></div>
-        <div class="btns"><button id="cnAdd">+ Consumables</button></div>
+        <div class="btns need-doc"><button id="cnAdd">+ Consumables</button></div>
       </section>`;
       $("cnAdd").onclick = () => openForm({ ts: Date.now() / 1000, rows: [], note: "" });
       box.querySelectorAll("[data-cedit]").forEach(bt => bt.onclick = () => openForm(consRows.find(e => e.id === +bt.dataset.cedit)));
@@ -3832,6 +3857,7 @@
           </table></div>
           <div class="btns"><button id="iTAdd">+ Tare</button><button id="iSave" class="go">Save</button></div>
         </section>`;
+      lockView(vi);
       vi.querySelectorAll("[data-k]").forEach(el => el.oninput = () => { ins[el.dataset.k] = el.value; setDirty(true); });
       vi.querySelectorAll("[data-tt]").forEach(el => el.oninput = () => { ins.titration[el.dataset.tt] = el.value; setDirty(true); });
       vi.querySelectorAll("[data-f]").forEach(el => el.oninput = () => {
@@ -3865,8 +3891,8 @@
         <div class="card-head"><div class="htitle"><h2>Templates</h2>
           <span class="help" data-tip="A template holds shares in percent and the batch size; a new batch starts as a copy of it. A batch can be saved back as a template. A new template starts empty (no stages, additions or tasks) or as a copy of an example; Duplicate on a template copies it. Export all / ⬇ JSON on a template: a file to import into this or another dashboard, with the reference course a template names.">?</span></div>
           <div class="headbtns">${tpls.length ? '<a class="btnlink" href="/api/templates/export.json">⬇ Export all</a>' : ""}
-            <button id="tImport">Import …</button></div></div>
-        <div class="proflib">
+            <button id="tImport" class="need-write">Import …</button></div></div>
+        <div class="proflib need-write">
           <label class="refpick">Start from <select id="ntFrom">${exs.map(e => `<option value="${esc(e.key)}" data-name="${esc(e.name)}">${esc(e.label)}</option>`).join("")}</select></label>
           <input id="ntName" class="txt" placeholder="Name of a new template">
           <button id="ntCreate">+ New template</button>
@@ -3902,20 +3928,20 @@
       <section class="card">
         <div class="card-head"><div class="htitle"><a class="back" href="#templates">← Templates</a></div></div>
         <div class="bhead">
-          <input id="tName" class="txt title" value="${esc(t.name)}">
+          <input id="tName" class="txt title" value="${esc(t.name)}"${CAN("write") ? "" : " disabled"}>
           <span class="dirtyhint" hidden>unsaved changes</span>
         </div>
         <p class="hint">Last change ${fmtDate(t.updated)}</p>
         <div class="btns">
-          <button id="tSave">Save</button>
-          <button id="tBatch" class="go">+ New batch from this template</button>
-          <button id="tDup">Duplicate</button>
+          <button id="tSave" class="need-write">Save</button>
+          <button id="tBatch" class="go need-write">+ New batch from this template</button>
+          <button id="tDup" class="need-write">Duplicate</button>
           <a class="btnlink" href="/api/templates/${id}/export.json" title="A file to import into this or another dashboard (with the reference course it names); saved changes only">⬇ JSON</a>
-          <button id="tDel" class="stop">Delete</button>
+          <button id="tDel" class="stop need-write">Delete</button>
         </div>
       </section>
       <div id="tEditor"></div>`;
-    const ed = planEditor($("tEditor"), t.plan, t.amounts, { onChange: () => setDirty(true),
+    const ed = planEditor($("tEditor"), t.plan, t.amounts, { readonly: !CAN("write"), onChange: () => setDirty(true),
       water: `template/${id}`, beforeWater: async () => { if (dirty) await save(); } });
     $("tName").oninput = () => setDirty(true);
     const save = async () => { await api("PUT", "/api/templates/" + id, { name: $("tName").value, plan: ed.plan() }); setDirty(false); };
@@ -3954,11 +3980,11 @@
       <section class="card">
         <div class="card-head"><div class="htitle"><h2>Reference courses</h2>
           <span class="help" data-tip="${esc(REF_HELP)}">?</span></div></div>
-        <div class="proflib">
+        <div class="proflib need-write">
           <input id="nrName" class="txt" placeholder="Name of a new reference">
           <button id="nrCreate">+ New reference</button>
         </div>
-        ${started.length ? `<div class="proflib">
+        ${started.length ? `<div class="proflib need-write">
           <select id="nrBatch">${started.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join("")}</select>
           <button id="nrFrom" title="Its measurements become the points; set the spread afterwards">+ From a batch</button>
         </div>` : ""}
@@ -4003,23 +4029,23 @@
         <div class="card-head"><div class="htitle"><a class="back" href="#references">← References</a>
           <span class="help" data-tip="${esc(REF_HELP)}">?</span></div></div>
         <div class="bhead">
-          <input id="rName" class="txt title" value="${esc(R.name)}">
+          <input id="rName" class="txt title" value="${esc(R.name)}"${CAN("write") ? "" : " disabled"}>
           <span class="dirtyhint" hidden>unsaved changes</span>
         </div>
         <p class="hint">Last change ${fmtDate(R.updated)} · used by ${usedText(R.used_by)}</p>
-        <div class="btns">
+        <div class="btns need-write">
           <button id="rSave" class="go">Save</button>
           <button id="rDup">Duplicate</button>
           <button id="rDel" class="stop">Delete</button>
         </div>
         <div class="mgroups">
           <div class="mgroup"><h3>Spread (default)</h3>
-            <label>Baumé ± SD [°Bé]<input type="number" step="0.05" min="0" id="rBsd" value="${R.baume_sd}"></label>
-            <label>ABV ± SD [%]<input type="number" step="0.1" min="0" id="rAsd" value="${R.abv_sd}"></label>
+            <label>Baumé ± SD [°Bé]<input type="number" step="0.05" min="0" id="rBsd" value="${R.baume_sd}"${CAN("write") ? "" : " disabled"}></label>
+            <label>ABV ± SD [%]<input type="number" step="0.1" min="0" id="rAsd" value="${R.abv_sd}"${CAN("write") ? "" : " disabled"}></label>
             <div class="sub">For every point without its own SD. Within 1 SD a value counts as on course, up to 2 SD yellow, beyond red.</div>
           </div>
         </div>
-        <label class="notes">Note<textarea id="rNote" rows="2" placeholder="Source, rice, yeast, temperature …">${esc(R.note)}</textarea></label>
+        <label class="notes">Note<textarea id="rNote" rows="2" placeholder="Source, rice, yeast, temperature …"${CAN("write") ? "" : " disabled"}>${esc(R.note)}</textarea></label>
       </section>
       <section class="card">
         <div class="card-head"><div class="htitle"><h2>Course</h2>
@@ -4032,7 +4058,7 @@
       <section class="card">
         <div class="card-head"><div class="htitle"><h2>Points</h2>
           <span class="help" data-tip="Moromi day: Tomezoe = day 1, as the M-day column of a batch; days before it are below 1 and may be fractional. A point needs Baumé or ABV (or both). Empty SD = the default spread above. Rows are sorted by day when saving; the same day twice keeps the lower row.">?</span></div>
-          <div class="headbtns"><button id="rAdd">+ Point</button></div></div>
+          <div class="headbtns"><button id="rAdd" class="need-write">+ Point</button></div></div>
         <div class="tablewrap"><table class="ptable" id="rTable"></table></div>
       </section>`;
 
@@ -4040,8 +4066,8 @@
     function table() {
       $("rTable").innerHTML = `<thead><tr>${COLS.map(([, h]) => `<th>${h}</th>`).join("")}<th></th></tr></thead>
         <tbody>${R.points.map((q, i) => `<tr>${COLS.map(([k, , step]) =>
-          `<td><input type="number" step="${step}" data-i="${i}" data-k="${k}" value="${v(q[k])}"${k.endsWith("_sd") ? ` placeholder="${k === "baume_sd" ? $("rBsd").value : $("rAsd").value}"` : ""}></td>`).join("")}
-          <td><button class="x" data-del="${i}" title="Remove the point">✕</button></td></tr>`).join("")}</tbody>`;
+          `<td><input type="number" step="${step}" data-i="${i}" data-k="${k}" value="${v(q[k])}"${k.endsWith("_sd") ? ` placeholder="${k === "baume_sd" ? $("rBsd").value : $("rAsd").value}"` : ""}${CAN("write") ? "" : " disabled"}></td>`).join("")}
+          <td><button class="x need-write" data-del="${i}" title="Remove the point">✕</button></td></tr>`).join("")}</tbody>`;
       $("rTable").querySelectorAll("input").forEach(el => el.oninput = () => {
         R.points[+el.dataset.i][el.dataset.k] = num(el.value);
         setDirty(true); redraw();

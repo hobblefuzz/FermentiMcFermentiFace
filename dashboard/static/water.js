@@ -73,7 +73,7 @@
     if (target) {
       try { obj = await api("GET", `/api/${target.kind === "template" ? "templates" : "batches"}/${target.id}`); }
       catch (e) { target = null; }
-      editable = !!obj && (target.kind === "template" || obj.status === "planned");
+      editable = !!obj && (target.kind === "template" || obj.status === "planned") && CAN("write");
     }
     const pw = obj && obj.plan.water;
     let volume = obj ? +(obj.amounts.water_ml / 1000).toFixed(3) : (+localStorage.getItem(VOL_KEY) || 4.55);
@@ -93,7 +93,8 @@
         <div class="card-head"><div class="htitle"><h2>Water calculator</h2>
           <span class="help" data-tip="${esc(HELP_CALC)}">?</span></div></div>
         ${target && obj ? `<p class="hint">For ${back}: its total water (kumimizu) is ${fx(obj.amounts.water_ml / 1000, 2)} L.
-          ${editable ? "Apply writes the blend and its salts into the plan." : "The batch has started: its plan is frozen, the calculator only shows."}</p>` : ""}
+          ${editable ? "Apply writes the blend and its salts into the plan." : !CAN("write") ? "Read only: the calculator only shows."
+            : "The batch has started: its plan is frozen, the calculator only shows."}</p>` : ""}
         <div class="mgroups">
           <div class="mgroup"><h3>Amount</h3>
             <label>Water [L]<input type="number" step="0.05" min="0" id="wVol" value="${volume}"></label>
@@ -111,7 +112,7 @@
             <div class="sub"><a href="#inventory/new/water">+ Water</a> in the inventory</div>
           </div>
           <div class="mgroup"><h3>Salts</h3>
-            ${D.salts.map(s => `<label class="chk"><input type="checkbox" data-salt="${s.key}"${s.available ? " checked" : ""}> ${esc(s.name)} <span class="dim">${esc(s.formula)}${s.item ? " · 📦" : ""}</span></label>`).join("")}
+            ${D.salts.map(s => `<label class="chk"><input type="checkbox" data-salt="${s.key}"${s.available ? " checked" : ""}${CAN("write") ? "" : " disabled"}> ${esc(s.name)} <span class="dim">${esc(s.formula)}${s.item ? " · 📦" : ""}</span></label>`).join("")}
           </div>
         </div>
       </section>
@@ -145,7 +146,7 @@
       if (i < 0 || j < 0 || j >= r.length) return;
       [r[i], r[j]] = [r[j], r[i]];
       order = r.concat(order.filter(x => !r.includes(x)));
-      api("PUT", "/api/water/settings", { order }).catch(() => {});
+      if (CAN("write")) api("PUT", "/api/water/settings", { order }).catch(() => {});
       manual = null; M = null; calc();
     }
 
@@ -256,12 +257,12 @@
       const p = D.profiles.find(x => String(ref(x)) === profRef);
       if (p && !p.builtin) profRef = p.id;
       $("wProfLink").href = "#water/profile/" + profRef;
-      api("PUT", "/api/water/settings", { profile: profRef }).catch(() => {});
+      if (CAN("write")) api("PUT", "/api/water/settings", { profile: profRef }).catch(() => {});
       manual = null; M = null; recalc();
     };
     $("wStrength").onchange = () => {
       strength = $("wStrength").value;
-      api("PUT", "/api/water/settings", { strength }).catch(() => {});
+      if (CAN("write")) api("PUT", "/api/water/settings", { strength }).catch(() => {});
       manual = null; M = null; recalc();
     };
     vw.querySelectorAll("[data-src]").forEach(cb => cb.onchange = () => {
@@ -287,7 +288,7 @@
     return `<section class="card">
       <div class="card-head"><div class="htitle"><h2>Waters</h2>
         <span class="help" data-tip="${esc(HELP_WATERS)}">?</span></div>
-        <div class="headbtns"><button class="go" data-go="#inventory/new/water">+ Water</button></div></div>
+        <div class="headbtns"><button class="go need-write" data-go="#inventory/new/water">+ Water</button></div></div>
       ${D.sources.length ? `<div class="tablewrap"><table class="list mtable">
         <thead><tr><th>Name</th>${SRC_COLS.map(k => `<th>${k === "hardness" ? "Hardness" : k} [${esc(param(k).unit)}]</th>`).join("")}<th>Price [per L]</th><th>Analysis</th></tr></thead>
         <tbody>${D.sources.map(s => `<tr data-href="#inventory/${s.id}" title="Edit in the inventory"><td class="nm">📦 ${esc(s.name)}</td>
@@ -301,7 +302,7 @@
     return `<section class="card">
       <div class="card-head"><div class="htitle"><h2>Target profiles</h2>
         <span class="help" data-tip="${esc(HELP_PROF)} Built-in profiles are read-only: duplicate one to change it.">?</span></div></div>
-      <div class="proflib"><input id="wpName" class="txt" placeholder="Name of a new profile">
+      <div class="proflib need-write"><input id="wpName" class="txt" placeholder="Name of a new profile">
         <select id="wpFrom">${D.profiles.map(p => `<option value="${esc(ref(p))}">copy of ${esc(p.name)}</option>`).join("")}</select>
         <button id="wpNew">+ New profile</button></div>
       <div class="tablewrap"><table class="list">
@@ -326,7 +327,7 @@
         <tbody>${D.salts.map(s => `<tr>
           <td>${esc(s.name)} <span class="dim">${esc(s.formula)}</span></td><td class="out">${adds(s)}</td>
           <td>${s.item ? `<a href="#inventory/${s.item.id}">📦 ${esc(s.item.name)}</a><div class="sub">${stock(s.item)} in stock</div>`
-            : `<button class="x" data-mksalt="${s.key}" title="Creates a chemicals item linked to this salt">+ to the inventory</button>`}</td>
+            : `<button class="x need-write" data-mksalt="${s.key}" title="Creates a chemicals item linked to this salt">+ to the inventory</button>`}</td>
           <td>${saltPrice(s)}</td>
           <td class="wnote">${esc(s.note)}</td></tr>`).join("")}</tbody>
       </table></div>
@@ -361,7 +362,7 @@
     let p = findProf(r);
     if (!p) { vw.innerHTML = '<section class="card"><p>No such profile.</p><a href="#water">← Water</a></section>'; return; }
     p = structuredClone(p);
-    const ro = p.builtin, dis = ro ? " disabled" : "";
+    const ro = p.builtin || !CAN("write"), dis = ro ? " disabled" : "";
     const head = k => `${param(k).label} [${param(k).unit}]`;
     const sideIn = (k, sd) => {
       const s = p.limits[k][sd];
@@ -374,8 +375,8 @@
         <div class="card-head"><div class="htitle"><a class="back" href="#water">← Water</a>
           <span class="help" data-tip="${esc(HELP_PROF)}">?</span></div></div>
         <div class="bhead"><input id="pName" class="txt title" value="${esc(p.name)}"${dis}><span class="dirtyhint" hidden>unsaved changes</span></div>
-        <p class="hint">${ro ? "Built-in and read-only: duplicate it to change the limits." : `Last change ${fmtDate(p.updated)}`}</p>
-        <div class="btns">${ro ? "" : '<button id="pSave" class="go">Save</button>'}<button id="pDup">Duplicate</button>${ro ? "" : '<button id="pDel" class="stop">Delete</button>'}</div>
+        <p class="hint">${p.builtin ? "Built-in and read-only: duplicate it to change the limits." : `Last change ${fmtDate(p.updated)}`}</p>
+        <div class="btns">${ro ? "" : '<button id="pSave" class="go">Save</button>'}<button id="pDup" class="need-write">Duplicate</button>${ro ? "" : '<button id="pDel" class="stop">Delete</button>'}</div>
         <label class="notes">Note<textarea id="pNote" rows="3"${dis}>${esc(p.note)}</textarea></label>
       </section>
       <section class="card">

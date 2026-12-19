@@ -72,7 +72,7 @@ window.Timers = (() => {
     return `<div class="tdrow${over(t) ? " over" : ""}" data-trow="${t.id}">
       <div class="tdtop"><a class="tdlbl"${link ? ` href="${link}"` : ""}>${esc(t.label)}</a>
         <span class="tdtime" data-tdisp="${t.id}">${shown(t)}</span></div>
-      ${stop ? stopPanel(t) : `<div class="tdbtns">
+      ${stop ? stopPanel(t) : `<div class="tdbtns need-doc">
         ${t.mode === "countdown" ? `<button data-tplus="${t.id}" title="5 minutes more">+5 min</button>` : ""}
         <button data-tstop="${t.id}" class="go">■ Stop</button>
         <button data-tcancel="${t.id}" title="Cancel: nothing is recorded">✕</button></div>`}
@@ -101,13 +101,13 @@ window.Timers = (() => {
 
   function render() {
     const d = dock(), bp = batchPage();
-    d.hidden = !list.length && !bp;
+    d.hidden = !list.length && !(bp && CAN("document"));
     if (d.hidden) return;
     const n = list.length, anyOver = list.some(over);
     d.className = (collapsed ? "collapsed" : "") + (anyOver ? " over" : "");
     d.className += n ? "" : " empty";
     d.innerHTML = `<div class="tdhead">${n ? `<button id="tdToggle" title="${collapsed ? "Show" : "Hide"} the timers">⏱ Timers (${n})</button>` : ""}
-        ${bp && !(n && collapsed) ? `<button id="tdNew" title="A free timer for this batch">${n ? "+ Timer" : "⏱ + Timer"}</button>` : ""}</div>
+        ${bp && !(n && collapsed) ? `<button id="tdNew" class="need-doc" title="A free timer for this batch">${n ? "+ Timer" : "⏱ + Timer"}</button>` : ""}</div>
       ${collapsed ? "" : list.map(row).join("") + (adding ? addForm() : "")}`;
     wire();
   }

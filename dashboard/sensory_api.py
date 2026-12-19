@@ -21,6 +21,7 @@ the audit log; deleting hides a record.
                                        code, note}: a lot of the sake's cellar item
   POST /api/sensory/sakes/<id>/drink   bottles opened {qty = 1, ts, lot_id?, note}: from the
                                        lot with the earliest drink-by unless given
+  DELETE /api/sensory/sakes/<id>/drink/<move id>   undo it (read & document: its own)
 
 The sake cellar (inventory category cellar, inventory_api.py): a sake's page
 carries its bottles in stock, purchases and bottles drunk (cellar), the list
@@ -53,13 +54,14 @@ def _summary(events: list[dict], full: bool = True) -> dict:
 
 
 def _tastings(c, sid) -> list[dict]:
-    return [{"id": r["id"], "ts": r["ts"], "kind": "tasting", "data": json.loads(r["data"] or "{}"), "note": r["note"]}
+    return [{"id": r["id"], "ts": r["ts"], "kind": "tasting", "data": json.loads(r["data"] or "{}"), "note": r["note"],
+             "created_by": r["created_by"]}
             for r in c.execute(f"SELECT * FROM sake_tastings WHERE sake_id=? AND {LIVE} ORDER BY ts, id", (sid,))]
 
 
 def _sake_row(r) -> dict:
     return {"id": r["id"], "uid": r["uid"], "name": r["name"], "data": json.loads(r["data"] or "{}"),
-            "note": r["note"], "created": r["created"], "updated": r["updated"]}
+            "note": r["note"], "created": r["created"], "updated": r["updated"], "created_by": r["created_by"]}
 
 
 def _get(c, sid):
@@ -235,3 +237,19 @@ def sake_drink(sid):
         except IA.BookingError as e:
             return BR._err(str(e), e.code)
         return jsonify(BR.B._finite({**_detail(c, sid), "drunk": mid}))
+
+
+@bp.route("/api/sensory/sakes/<int:sid>/drink/<int:mid>", methods=["DELETE"])
+def sake_drink_undo(sid, mid):
+    """A bottle booked as drunk by mistake: its movement goes, the bottle is back."""
+    with BR._conn() as c:
+        item = IA._cellar_item(c, sid)
+        row = item and c.execute(f"SELECT m.* FROM inv_moves m JOIN inv_lots l ON l.id = m.lot_id WHERE m.id=? "
+                                 f"AND m.kind='drink' AND l.item_id=? AND m.{LIVE}", (mid, item["id"])).fetchone()
+        if not row:
+            return BR._err("no such bottle drunk of this sake", 404)
+        refused = BR._not_own(row)
+        if refused:
+            return refused
+        BR._delete(c, "inv_moves", mid)
+        return jsonify(BR.B._finite({**_detail(c, sid), "drunk": None}))

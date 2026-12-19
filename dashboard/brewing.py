@@ -70,7 +70,8 @@ Endpoints (JSON):
   POST /api/calc/blend                {components, targets}: blend sake and water, open volumes solved
   GET  /api/calc/sources              pressed / analysed batches: tank volume, latest sake analysis
   GET  /api/brewing/status            schema version, read-only state
-  GET  /api/brewing/audit             change log: ?table=&id=, ?batch=, ?limit=
+  GET  /api/brewing/audit             raw change log: ?table=&id=, ?batch=, ?limit= (accounts: admin only;
+                                      readable: changelog.py)
   GET  /api/water                     values, sources (the inventory's water items), profiles
                                       (built-in + own), salts (with their inventory items), settings
   POST /api/water/profiles            create ({name, from: key | id} copies a profile)
@@ -821,6 +822,8 @@ def audit():
         limit = max(1, min(int(a.get("limit") or 200), 5000))
     except ValueError:
         return _err("batch, id and limit are numbers")
+    if g.get("role", "admin") != "admin":             # the accounts: System → Users and Change log, admin only
+        where.append("tbl <> 'users'")
     sql = "SELECT * FROM audit" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY id DESC LIMIT ?"
     with _conn() as c:
         rows = c.execute(sql, (*args, limit)).fetchall()
@@ -1159,7 +1162,8 @@ def batch_item(bid):
                 settings = B.clean_settings(b["settings"], base=settings)
             _update(c, "batches", bid, name=name, plan=plan, settings=json.dumps(settings))
             row = _get_batch(c, bid)
-        return jsonify(_batch(row))
+            return jsonify(_batch(row))
+        return jsonify({**_batch(row), "owners": _owners(c, bid)})
 
 
 @bp.route("/api/batches/<int:bid>/<action>", methods=["POST"])
@@ -1204,7 +1208,7 @@ def batch_action(bid, action):
 def _event(row) -> dict:
     return {"id": row["id"], "uid": row["uid"], "ts": row["ts"], "kind": row["kind"],
             "data": json.loads(row["data"] or "{}"), "note": row["note"],
-            "excluded": bool(row["excluded"]), "created": row["created"]}
+            "excluded": bool(row["excluded"]), "created": row["created"], "created_by": row["created_by"]}
 
 
 def _lot_gap(kind, data):
@@ -1215,6 +1219,12 @@ def _lot_gap(kind, data):
     if not miss:
         return None
     return _err("Pro mode: give the lot of " + ", ".join(miss) + " (from the inventory or its lot number)")
+
+
+def _owners(c, bid) -> dict:
+    """Who wrote each entry of a batch {event id: created_by}: the page offers
+    a read & document account to change only its own (auth.own)."""
+    return {r[0]: r[1] for r in c.execute("SELECT id, created_by FROM batch_events WHERE batch_id=?", (bid,))}
 
 
 def _events(c, bid) -> list[dict]:
@@ -1385,8 +1395,8 @@ def analysis(bid):
             return err
         evs, cur, ref, snap = _events(c, bid), _currency(c), _ref_for(c, batch["plan"]), _snapshots(c, bid)
         inv = _inv(c, batch)
-    return jsonify(B.analyze(batch, evs, _tracker_temps(batch, snap), now=time.time(), currency=cur, reference=ref,
-                             inv=inv))
+    return jsonify({**B.analyze(batch, evs, _tracker_temps(batch, snap), now=time.time(), currency=cur, reference=ref,
+                                inv=inv), "owners": {e["id"]: e["created_by"] for e in evs}})
 
 
 @bp.route("/api/batches/<int:bid>/yield")
@@ -1400,8 +1410,8 @@ def batch_yield(bid):
     if batch["started"]:                 # with the forecast's ABV
         an = B.analyze(batch, evs, _tracker_temps(batch, snap), now=time.time(), currency=cur, reference=ref,
                        inv=inv)
-        return jsonify({"yield": an["yield"], "costs": an["costs"]})
-    return jsonify(B._finite(B.production(batch, evs, cur, inv=inv)))
+        return jsonify({"yield": an["yield"], "costs": an["costs"], "owners": {e["id"]: e["created_by"] for e in evs}})
+    return jsonify({**B._finite(B.production(batch, evs, cur, inv=inv)), "owners": {e["id"]: e["created_by"] for e in evs}})
 
 
 @bp.route("/api/batches/<int:bid>/preview", methods=["POST"])
@@ -2309,3 +2319,4 @@ import trace_api  # noqa: E402,F401  (traceability routes on bp, pro mode)
 import sensory_api  # noqa: E402,F401  (Sensory view: sakes and their tastings)
 import analysis_api  # noqa: E402,F401  (Analysis view: several batches side by side)
 import lab_api  # noqa: E402,F401  (Lab: pasteurisation, titration)
+import changelog  # noqa: E402,F401  (the history of a batch on bp; the change log: changelog.bp)

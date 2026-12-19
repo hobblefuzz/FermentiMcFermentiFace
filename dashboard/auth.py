@@ -90,14 +90,14 @@ COMPUTE |= {"brewing.calc_quick", "brewing.calc_blend", "brewing.lab_pasteur_cal
 SELF = {"auth.logout", "auth.password", "auth.tokens", "auth.token_item", "auth.login", "auth.status",
         "auth.whoami"}                                   # every account: its own password and tokens
 DOCUMENT = {"brewing.events", "brewing.event_item", "brewing.sake_new", "brewing.sake_item",
-            "brewing.sake_tasting_new", "brewing.sake_tasting", "brewing.sake_drink",
+            "brewing.sake_tasting_new", "brewing.sake_tasting", "brewing.sake_drink", "brewing.sake_drink_undo",
             "brewing.lab_records", "brewing.lab_record", "timers.timers", "timers.timer_item", "timers.stop"}
 ADMIN = {"prefs.prefs", "integrations.settings", "integrations.send_now", "integrations.history",
          "notify.settings", "notify.test", "ha_source.settings", "ha_source.test", "ha_source.entities",
          "ha_source.fetch_history", "ha_source.koji", "backup.post_restore", "backup.put_settings",
          "backup.usb_now", "power", "auth.settings", "auth.setup"}
 ADMIN_GET = {"backup.download"}                          # reads only an admin may do (backups: all data)
-ADMIN_PREFIX = ("accounts.", "activity.")                # accounts.py, activity.py: admin only, also reading
+ADMIN_PREFIX = ("accounts.", "activity.", "changelog.")  # accounts.py, activity.py, changelog.py: admin only, also reading
 # set by the dashboard's own background jobs (integrations.py) on their calls to
 # the API (Flask test client); a WSGI key, which no HTTP request can carry
 INTERNAL = "fermenti.internal"
@@ -132,6 +132,8 @@ def init(app, data_dir: str):
     import activity
     app.register_blueprint(accounts.bp)
     activity.init(app)
+    import changelog
+    app.register_blueprint(changelog.bp)
 
 
 # ------------------------------------------------------------------ config file

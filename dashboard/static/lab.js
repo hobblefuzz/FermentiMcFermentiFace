@@ -63,7 +63,7 @@
     }
     vp.innerHTML = `<section class="card">
         <div class="card-head"><div class="htitle"><h2>Pasteurisation</h2><span class="help" data-tip="${esc(HELP)}">?</span></div>
-          <div class="headbtns"><button id="pzNew">New</button>${link ? "" : '<button id="pzSave" class="go">Save run …</button>'}</div></div>
+          <div class="headbtns"><button id="pzNew">New</button>${link ? "" : '<button id="pzSave" class="go need-doc">Save run …</button>'}</div></div>
         ${link ? `<div class="pzlink">For the pasteurisation step of <b>${esc(link.name)}</b>${link.event ? ` (${fmtDate(link.ts)})` : " (new step)"}
             <span class="btns"><button id="pzApply" class="go">Apply to the step</button><button id="pzUnlink">Back without</button></span></div>` : ""}
         <div id="pzSaveBox"></div>
@@ -393,18 +393,18 @@
 
   function saveBox() {
     if (!R || R.run.pu == null) { alert("Nothing to save yet: no phase or reading gives PU."); return; }
-    const box = $("pzSaveBox");
+    const box = $("pzSaveBox"), edit = rec && MINE(rec.created_by);   // another's run: saved as a new one
     box.innerHTML = `<div class="mform"><div class="mgroups">
         <div class="mgroup"><label>Name<input class="txt" id="pzSName" maxlength="80" value="${esc(rec ? rec.name : "")}" placeholder="e.g. 720 ml in the pot, 65 °C"></label></div>
         <div class="mgroup"><label>Date &amp; time<input type="datetime-local" id="pzSTs" value="${localInput(rec ? rec.ts : Date.now() / 1000)}"></label></div></div>
         <label class="notes">Note<textarea id="pzSNote" rows="2">${esc(rec ? rec.note : "")}</textarea></label>
-        <div class="btns"><button id="pzSGo" class="go">${rec ? "Save" : "Save run"}</button>${rec ? '<button id="pzSNew">Save as new run</button>' : ""}
-          <button id="pzSX">Cancel</button>${rec ? '<button id="pzSDel" class="stop">Delete run</button>' : ""}</div></div>`;
+        <div class="btns"><button id="pzSGo" class="go">${edit ? "Save" : "Save run"}</button>${edit ? '<button id="pzSNew">Save as new run</button>' : ""}
+          <button id="pzSX">Cancel</button>${edit ? '<button id="pzSDel" class="stop">Delete run</button>' : ""}</div></div>`;
     const body = () => ({ kind: "pasteurisation", name: $("pzSName").value, ts: new Date($("pzSTs").value).getTime() / 1000 || Date.now() / 1000,
                           note: $("pzSNote").value, data: current() });
-    const done = async r => { rec = { id: r.id, name: r.name, ts: r.ts, note: r.note }; box.innerHTML = ""; await view(); };
+    const done = async r => { rec = { id: r.id, name: r.name, ts: r.ts, note: r.note, created_by: r.created_by }; box.innerHTML = ""; await view(); };
     $("pzSGo").onclick = async () => {
-      try { await done(rec ? await api("PUT", `/api/lab/records/${rec.id}`, body()) : await api("POST", "/api/lab/records", body())); } catch (e) { fail(e); }
+      try { await done(edit ? await api("PUT", `/api/lab/records/${rec.id}`, body()) : await api("POST", "/api/lab/records", body())); } catch (e) { fail(e); }
     };
     if ($("pzSNew")) $("pzSNew").onclick = async () => { try { await done(await api("POST", "/api/lab/records", body())); } catch (e) { fail(e); } };
     if ($("pzSDel")) $("pzSDel").onclick = async () => {
@@ -452,7 +452,7 @@
       try {
         const r = await api("GET", `/api/lab/records/${tr.dataset.id}`), d = r.data;
         Object.assign(S, { mode: d.mode, phases: d.phases || [], readings: d.readings || [], source: d.source || null });
-        rec = { id: r.id, name: r.name, ts: r.ts, note: r.note };
+        rec = { id: r.id, name: r.name, ts: r.ts, note: r.note, created_by: r.created_by };
         keep(); await view();
         window.scrollTo({ top: 0, behavior: "smooth" });
       } catch (e) { fail(e); }
@@ -466,8 +466,8 @@
     const changed = rows.some(([k]) => Math.abs(M[k] - D[k]) > 1e-9);
     box.innerHTML = `<details class="bset"${changed ? " open" : ""}><summary>Constants · ${fx(M.t_ref, 4)} min per PU at ${f1(M.t_ref_c)} °C,
         z ${fx(M.z, 2)} °C, target ${fx(M.target_pu, 0)} PU, from ${f1(M.lower_c)} °C${changed ? " · changed" : ""}</summary>
-        <div class="mgroup"><div class="pzgrid">${rows.map(([k, l, st]) => `<label>${l}<input type="number" step="${st}" data-m="${k}" value="${M[k]}" placeholder="${D[k]}"></label>`).join("")}</div></div>
-        <div class="btns"><button id="pzMSave" class="go">Save</button><button id="pzMDef">Defaults</button></div>
+        <div class="mgroup"><div class="pzgrid">${rows.map(([k, l, st]) => `<label>${l}<input type="number" step="${st}" data-m="${k}" value="${M[k]}" placeholder="${D[k]}"${CAN("write") ? "" : " disabled"}></label>`).join("")}</div></div>
+        <div class="btns need-write"><button id="pzMSave" class="go">Save</button><button id="pzMDef">Defaults</button></div>
         <p class="hint">The defaults (t_ref ${D.t_ref} min, T_ref ${D.t_ref_c} °C, z ${D.z} °C) reproduce the PU table of brewsake.org.
           Rule of thumb: ${fx(D.z, 1)} °C more = ten times the PU per minute; 1 °C more ≈ ${fx(10 ** (1 / M.z), 2)} times.
           A change applies to every calculation here; saved runs keep the constants they were made with.</p></details>

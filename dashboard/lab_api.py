@@ -258,7 +258,8 @@ def _summary(kind: str, d: dict, lots=None) -> dict:
 def _row(r, names: dict, full: bool = False, lots=None) -> dict:
     d = json.loads(r["data"] or "{}")
     out = {"id": r["id"], "uid": r["uid"], "kind": r["kind"], "ts": r["ts"], "name": r["name"], "note": r["note"],
-           "batch_id": r["batch_id"], "batch": names.get(r["batch_id"]), "summary": _summary(r["kind"], d, lots)}
+           "batch_id": r["batch_id"], "batch": names.get(r["batch_id"]), "summary": _summary(r["kind"], d, lots),
+           "created_by": r["created_by"]}
     if full:
         out["data"] = d
     return out

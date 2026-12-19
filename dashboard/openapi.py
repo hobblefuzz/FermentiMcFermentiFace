@@ -50,7 +50,7 @@ S = SUMMARY = {
     "track_export_csv": "Readings of a tracker as CSV (?device=)",
     # brewing
     "brewing.status": "Schema version of brewing.db, read-only state",
-    "brewing.audit": "Change log, newest first (?table=&id=, ?batch=, ?limit=)",
+    "brewing.audit": "Raw change log, newest first (?table=&id=, ?batch=, ?limit=); readable: /api/changes",
     "brewing.instruments": {"GET": "Instruments: calibration defaults, pycnometer flasks, tares, titration setup",
                             "PUT": "Change the instruments"},
     "brewing.calc": "Plan -> amounts in g / ml (computes only)",
@@ -125,6 +125,7 @@ S = SUMMARY = {
     "brewing.sensory_compare": "Up to 3 sakes side by side (?ids=s1,b4: s = a sake, b = an own batch): values, figures, tastings",
     "brewing.sake_cellar": "Bottles of a sake bought (sake cellar): date, shop, price per bottle, bottles, drink by",
     "brewing.sake_drink": "Bottles of a sake opened (sake cellar): from the purchase with the earliest drink-by",
+    "brewing.sake_drink_undo": "Undo a bottle booked as drunk (read & document: one's own)",
     "brewing.analysis_batches": "Started batches to analyse: template, start, status, moromi days, measurements, origin",
     "brewing.analysis_view": "Several batches side by side (?ids=1,4&axis=mday|day): courses with the spread per day, key figures",
     "brewing.analysis_csv": "Key figures of several batches as CSV (?ids=…; ?point=1: decimal point)",
@@ -181,6 +182,11 @@ S = SUMMARY = {
                                "(admin, browser only)"},
     "accounts.user_item": "Change an account {name, role, active, password} (admin, browser only)",
     "activity.activity": "Activity log: every action with who, when, what (admin); ?who=&since=&until=&q=&before=&limit=",
+    "changelog.changes_list": "Change log: every record added, changed or deleted, with who and the changed fields (admin); "
+                              "?who=&since=&until=&area=&table=&id=&batch=&q=&before=&limit=",
+    "changelog.changes_file": "The change log as Excel or CSV, one row per changed field (admin; filters of /api/changes)",
+    "changelog.activity_file": "The activity log as Excel or CSV (admin; filters of /api/activity)",
+    "brewing.batch_history": "History of a batch: the changes of the batch, its entries, lab records and product lots; ?before=&limit=",
     "openapi.spec": "This description (OpenAPI 3.1)",
     "openapi.docs": "This description as a page",
     "mcp.endpoint": "MCP (Streamable HTTP) for Claude Code and the Claude Desktop extension; "
@@ -236,7 +242,7 @@ def _tag(path: str) -> str:
         return "System"
     if first == "backup":
         return "Backup"
-    if first in ("auth", "users", "activity"):
+    if first.split(".")[0] in ("auth", "users", "activity", "changes"):
         return "Access"
     if first in ("openapi.json", "docs", "mcp") or path == "/mcp":
         return "API"
