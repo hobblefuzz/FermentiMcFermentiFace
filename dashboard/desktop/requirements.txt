@@ -1,5 +1,5 @@
-# the desktop app: to run it from the source and to build it (build_mac.sh)
+# the desktop app: to run it from the source and to build it (build.py)
 Flask>=3.0
-pywebview>=5.0
+pywebview>=5.0; sys_platform != "linux"
 pyinstaller>=6.0
 Pillow>=10.0

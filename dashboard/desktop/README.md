@@ -1,36 +1,45 @@
 # Desktop app
 
-The dashboard as an app with its own window: the server runs inside the app on
-127.0.0.1, no Raspberry Pi needed. Brewing, sensory, inventory, analyses,
-exports and backups as on the Pi; the Devices part (fermenter, tracker) starts
-switched off.
+The dashboard as an app for macOS, Windows and Linux: the server runs inside
+the app on 127.0.0.1, no server or Raspberry Pi needed. Brewing, sensory,
+inventory, analyses, exports and backups as on the server; the Devices part
+(fermenter, tracker) starts switched off.
 
-| | |
-|---|---|
-| Data | macOS `~/Library/Application Support/FermentiMcFermentiFace`, Windows `%APPDATA%\FermentiMcFermentiFace`, Linux `~/.local/share/FermentiMcFermentiFace`; `FMCFF_DATA` sets another folder |
-| Log | `desktop.log` in the data folder |
-| Menu Dashboard | Open in browser, Show data folder |
-| Access | 127.0.0.1 only, with the app's key (`desktop.key` in the data folder, see `desktop_mode.py`); API tokens work as on the Pi |
-| Downloads | exports and backups ask where to save |
-| Restore a backup | the app restarts by itself |
-| Not in the app | shutdown / reboot of the host |
+| | macOS | Windows | Linux |
+|---|---|---|---|
+| Package | `FermentiMcFermentiFace-macos-arm64.zip` / `-macos-x64.zip` | `-windows-x64.zip` | `-linux-x64.tar.gz` |
+| Start | `FermentiMcFermentiFace.app` | `FermentiMcFermentiFace\FermentiMcFermentiFace.exe` | `FermentiMcFermentiFace/FermentiMcFermentiFace` |
+| Shown in | the app's window | the app's window (WebView2, part of Windows 10/11) | the default browser, plus a small window: Open dashboard, Data folder, Quit |
+| Data | `~/Library/Application Support/FermentiMcFermentiFace` | `%APPDATA%\FermentiMcFermentiFace` | `~/.local/share/FermentiMcFermentiFace` |
+| First start (not signed) | right-click → Open, or System Settings → Privacy & Security → Open anyway | SmartScreen: More info → Run anyway | — |
 
-## Build (macOS)
+- `FMCFF_DATA` sets another data folder; the log is `desktop.log` there.
+- The app's window has the menu Dashboard: Open in browser, Show data folder.
+  Without a web view (or with `--browser` / `FMCFF_BROWSER=1`) the app uses
+  the browser as on Linux.
+- Started a second time: opens the dashboard in the browser.
+- Access: 127.0.0.1 only, with the app's key (`desktop.key` in the data
+  folder, see `desktop_mode.py`); API tokens work as on the server.
+- Exports and backups ask where to save; a restored backup restarts the app.
+- Not in the app: shutdown / reboot of the host.
+- Data from the server: download a backup there, restore it in the app
+  (System → Backup); single batches and templates via their JSON export / import.
+
+## Builds
+
+GitHub Actions, workflow **Desktop apps** (`.github/workflows/desktop.yml`,
+started by hand): builds and checks the four packages; they are attached to
+the run for 30 days.
+
+On one's own computer (for its system and architecture):
 
 ```sh
-sh desktop/build_mac.sh
+python -m pip install -r desktop/requirements.txt
+python desktop/build.py --smoke
 ```
 
-Result: `desktop/dist/FermentiMcFermentiFace.app` for the architecture of the
-Mac it was built on (about 30 MB). Not signed: the first start needs a
-right-click on the app → Open, or System Settings → Privacy & Security →
-Open anyway.
+On a Mac `sh desktop/build_mac.sh` does both in `desktop/.venv`. `--smoke`
+starts the built app once with a temporary data folder and checks the pages,
+the API, the key and the app's window.
 
-## Run from the source
-
-```sh
-desktop/.venv/bin/python desktop/app.py
-```
-
-(`desktop/.venv` is made by the build script; Flask, pywebview, PyInstaller,
-Pillow from `desktop/requirements.txt`.)
+Run from the source: `python desktop/app.py [--browser]`.
