@@ -170,6 +170,10 @@ class Broker:
         self.conns.clear()
 
     def close(self):
+        try:                    # Linux: close() alone does not end the accept() of the other thread,
+            self.srv.shutdown(socket.SHUT_RDWR)      # the port would still take connections
+        except OSError:         # macOS: a listening socket is not connected
+            pass
         self.srv.close()
         self.drop()
 
