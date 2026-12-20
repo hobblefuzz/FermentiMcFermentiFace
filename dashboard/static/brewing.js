@@ -81,6 +81,8 @@
   // ───────────────────────────────────────── unsaved changes guard
   let dirty = false, lastHash = location.hash;
   function setDirty(on) {
+    on = !!on;
+    if (on !== dirty) document.dispatchEvent(new CustomEvent("unsaved", { detail: on }));   // desktop.js
     dirty = on;
     document.querySelectorAll(".dirtyhint").forEach(el => el.hidden = !on);
   }

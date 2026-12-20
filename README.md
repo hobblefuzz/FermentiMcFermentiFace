@@ -1,31 +1,66 @@
-# Koji Fermenter — ESP32 temperature & humidity controller
+# FermentiMcFermentiFace — koji fermenter and sake brewing dashboard
 
-A DIY fermentation chamber controller specialized in the production of **Koji** (*Aspergillus oryzae*) for things like miso, soy sauce or sake: an **ESP32** running MicroPython holds the substrate at a target temperature and
-humidity for days, and an optional **Raspberry Pi** adds a web dashboard with charts and a
-multi-step profile editor.
+| Part | What it is |
+|---|---|
+| **Fermenter controller** ([`firmware/`](firmware/)) | ESP32 with MicroPython: holds the koji substrate at a target temperature and humidity for days; runs on its own. |
+| **Dashboard** ([`dashboard/`](dashboard/)) | Web app on a server: fermenter charts and profiles, and sake brewing — batches, measurements, analyses, water, inventory, tastings. |
+| **Desktop app** ([`dashboard/desktop/`](dashboard/desktop/)) | The dashboard as an app for Windows, macOS and Linux, without a server. |
+| **Tracker** ([`tracker/`](tracker/), beta) | Temperature node for the moromi tank. |
 
-The controller is designed so the ESP32 stays in charge: it runs the whole schedule on its
-own, keeps every safety function local, and survives a Raspberry Pi crash or a full power
-cut without losing the run. The dashboard is a convenience layer, never a dependency.
-
-*(The dashboard answers to the name **FermentiMcFermentiFace**.)*
+The ESP32 stays in charge: it runs the whole schedule on its own, keeps every safety
+function local and survives a dashboard outage or a power cut without losing the run.
 
 ![Inside the fermenter: styrofoam box with heating mat, intake/exhaust fans and sensors](docs/img/box_offen.jpg)
 
 ## Features
 
+### Fermenter controller
+
 - **Target-temperature control** with a latching chamber overshoot brake — bounded overshoot
-  without any PID tuning (see [How the control works](#how-the-control-works)).
-- **Two-sensor design**: a DS18B20 measures the substrate core, a BME280 the chamber air.
-- **Humidity control** and **idle ventilation** (the mould needs oxygen) via two PWM fans.
-- **Local 1602 LCD menu** with rotary encoder — fully usable without any network.
-- **Web dashboard** (Raspberry Pi): live charts, multi-step profile editor, named profile
-  library, CSV export, calendar export.
-- **Autonomous profiles**: the curve + start time live in the ESP32's flash. If the Pi goes
-  away, the ESP32 keeps running the schedule from its NTP-synced clock and resumes at the
-  correct step after a reboot or power loss.
-- **Fail-safes, always local**: chamber over-temperature cutoff, sensor-fault detection,
-  sensor spike filtering, relay anti-short-cycle, optional hardware watchdog.
+  without PID tuning (see [How the control works](#how-the-control-works)).
+- **Two sensors**: DS18B20 in the substrate core, BME280 for the chamber air.
+- **Humidity control** and **idle ventilation** via two PWM fans.
+- **Local 1602 LCD menu** with rotary encoder — fully usable without a network.
+- **Autonomous profiles**: curve and start time live in the ESP32's flash; with the dashboard
+  unreachable the ESP32 runs the schedule from its NTP clock and resumes at the right step
+  after a reboot or power loss.
+- **Local fail-safes**: chamber over-temperature cutoff, sensor-fault detection, spike
+  filtering, relay anti-short-cycle, optional hardware watchdog.
+
+### Dashboard
+
+| Area | Functions |
+|---|---|
+| **Fermenter** | Live charts, multi-step profile editor, profile library, koji runs from the log, CSV export. |
+| **Batches** | Plan with stages (Moto, Hatsuzoe, Nakazoe, Tomezoe, Odori; free stages for other processes), additions and tasks; measurements, additions and notes; schedule with calendar export (`.ics`); forecast of when Baumé reaches the target; pressing and yield; export as Excel / JSON, JSON import. |
+| **Templates & references** | Recipe templates with examples; reference courses to compare a batch with. |
+| **Measurements** | Brix, SG, Baumé, SMV (nihonshu-do), ABV, acidity, amino acidity. Way of measuring per measurement: density by pycnometer, SG, Baumé or nihonshu-do hydrometer; ABV from Brix + SG or measured (ebulliometer, distillation, digital meter, lab); warning when the way changes within a batch. Instruments: pycnometer flasks, tares, offsets. |
+| **Analysis** | Courses of several batches, comparison, correlation, key figures; analyses of finished sakes. |
+| **Lab & calculators** | Titration (acidity, amino acidity), pasteurisation in PU, quick analysis of a sample, blending. |
+| **Water** | Water profiles, blending and salt additions for a target profile. |
+| **Inventory** | Items and lots, movements, costs per batch, shopping list, partners; pro mode: every input with its lot, trace from lot to batch to buyer. |
+| **Sensory** | Own and bought sakes, tastings with aroma wheel and taste profile, cellar. |
+| **Timers & notifications** | Soaking and steaming timers; push messages via ntfy or Home Assistant. |
+| **Users** | Accounts with the roles read-only, read & write, read & document; every change logged with its user. |
+| **Backup** | ZIP download, daily copy to a USB stick, restore. |
+| **Connections** | REST API (OpenAPI, tokens), MCP for Claude, Home Assistant as a data source; MQTT with Home Assistant discovery, InfluxDB, Prometheus / Grafana (untested). |
+
+Details: [`dashboard/README.md`](dashboard/README.md).
+
+### Desktop app
+
+| System | Package | Shows the dashboard in |
+|---|---|---|
+| Windows 10/11 (x64) | ZIP with `FermentiMcFermentiFace.exe` | the app's window |
+| macOS (Apple Silicon, Intel) | ZIP with `FermentiMcFermentiFace.app` | the app's window |
+| Linux (x64) | `tar.gz` | the default browser, plus a small control window |
+
+- Data stays on the computer (user folder); the fermenter and tracker part starts switched off.
+- Asks before quitting while entries are not saved yet.
+- Data from a server: download a backup there, restore it in the app.
+- Packages: built by the GitHub Actions workflow **Desktop apps**; download them from
+  *Actions → Desktop apps → latest run → Artifacts* (GitHub login needed). Not signed — see
+  [`dashboard/desktop/README.md`](dashboard/desktop/README.md) for the first start.
 
 ## How the control works
 
@@ -59,7 +94,7 @@ flowchart LR
         SAFE[Fail-safes]
         FLASH[(Profile curve<br/>in flash)]
     end
-    subgraph PI["Raspberry Pi — optional"]
+    subgraph SRV_["Server — optional"]
         SRV[Flask server<br/>+ SQLite log]
         WEB[Web dashboard]
     end
@@ -67,7 +102,7 @@ flowchart LR
     CTRL --> ACT[Heater relay + 2 fans]
     CTRL <-->|"HTTP poll every 5 s<br/>telemetry ↔ setpoints"| SRV
     SRV --- WEB
-    FLASH -.->|Pi unreachable →<br/>run curve locally| CTRL
+    FLASH -.->|server unreachable →<br/>run curve locally| CTRL
 ```
 
 ![Web dashboard with temperature and humidity charts plus heater/fan activity bands](docs/img/dashboard_chart.png)
@@ -76,10 +111,10 @@ flowchart LR
 ![The 1602 LCD main menu, driven by the rotary encoder](docs/img/hauptmenue.jpg)
 *Everything is configurable locally on the 1602 LCD — no network required.*
 
-The ESP32 is the **client**: it polls the Pi, sends telemetry and receives setpoints. When a
-profile starts, the Pi pushes the curve and its absolute start time into the ESP32's flash.
-While the Pi is reachable it is authoritative; when it isn't, the ESP32 computes the
-setpoints itself. A version handshake re-syncs the curve after edits. See
+The ESP32 is the **client**: it polls the server, sends telemetry and receives setpoints. When
+a profile starts, the server pushes the curve and its absolute start time into the ESP32's
+flash. While the server is reachable it is authoritative; when it isn't, the ESP32 computes
+the setpoints itself. A version handshake re-syncs the curve after edits. See
 [`PROTOCOL.md`](PROTOCOL.md).
 
 ## Hardware
@@ -96,7 +131,7 @@ setpoints itself. A version handshake re-syncs the curve after edits. See
 | **Relay** | A switchable mains socket (e.g. Olimex PWR-Switch). It is a *mechanical* relay — hence the hysteresis and anti-short-cycle. |
 | **Insulated box** | A styrofoam box works very well. |
 | Optional: **DS3231 RTC** | For fully WiFi-free operation (see [Running without WiFi](#running-without-wifi)). |
-| Optional: **Raspberry Pi** | Hosts the dashboard. |
+| Optional: **server** | Hosts the dashboard: any small Linux machine (Raspberry Pi, VM, Proxmox container). |
 
 > **Two-wire fans:** chopping their supply at the usual 25 kHz confuses the brushless
 > commutation. This firmware uses a deliberately slow ~100 Hz PWM so the fan's inertia
@@ -120,9 +155,12 @@ setpoints itself. A version handshake re-syncs the curve after edits. See
 | `firmware/netclient.py`, `wifi.py`, `timesync.py` | Dashboard polling, WiFi, SNTP clock. |
 | `firmware/gui.py`, `encoder.py` | 1602 menu system + rotary encoder. |
 | `firmware/fan.py`, `heater.py`, `pins.py` | Actuators and pin map. |
-| `dashboard/` | Raspberry Pi server + web dashboard — see [`dashboard/README.md`](dashboard/README.md). |
+| `dashboard/` | Dashboard server + web UI — see [`dashboard/README.md`](dashboard/README.md). |
+| `dashboard/sake/` | Brewing calculations: plan, analysis, forecast, water, costs, sensory. |
+| `dashboard/desktop/` | Desktop app and its build — see [`dashboard/desktop/README.md`](dashboard/desktop/README.md). |
+| `.github/workflows/desktop.yml` | Builds the desktop packages (started by hand). |
 | `tracker/` | 🧪 **Beta** — optional temperature node (USB always-on or battery), see [`tracker/README.md`](tracker/README.md). |
-| `PROTOCOL.md` | ESP32 ↔ Pi wire format. |
+| `PROTOCOL.md` | ESP32 ↔ server wire format. |
 
 ## Quick start
 
@@ -141,17 +179,31 @@ mpremote cp -r . :                   # or use Thonny / ampy
 `secrets.py` is gitignored. **Without it the firmware still runs fully** — just locally,
 with WiFi off. Set your pins in `pins.py`, then configure everything from the LCD menu.
 
-### 2. Raspberry Pi dashboard (optional)
+### 2. Dashboard on a server (optional)
+
+On a fresh Debian host, as root (installs a `fermenter` service in
+`/opt/FermentiMcFermentiFace`; running it again updates):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/hobblefuzz/FermentiMcFermentiFace/main/dashboard/deploy/install.sh | sh
+```
+
+By hand:
 
 ```bash
 cd dashboard
 python3 -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
-python3 server.py                    # http://<pi-ip>:8080
+python3 server.py                    # http://<server-ip>:8080
 ```
 
-Then on the ESP32: **Global → WiFi = ON**, and **Ext ctrl = ON** to let the Pi drive the
-setpoints. Details incl. the systemd/sudo setup: [`dashboard/README.md`](dashboard/README.md).
+Then on the ESP32: **Global → WiFi = ON**, and **Ext ctrl = ON** to let the dashboard drive
+the setpoints. Details: [`dashboard/README.md`](dashboard/README.md).
+
+### 3. Desktop app (brewing without a server)
+
+Download the package for your system (see [Desktop app](#desktop-app)), unpack it and start
+the app. Building it yourself: [`dashboard/desktop/README.md`](dashboard/desktop/README.md).
 
 ### Running without WiFi
 
@@ -172,12 +224,12 @@ but they are no substitute for a safe electrical build. Use at your own risk.
 
 ## Status
 
-Running in production on a real fermenter. The controller, dashboard and autonomous profile
-execution are complete and tested, including a full power-cut recovery test.
-
-`tracker/` is **beta**: on USB power (always-on mode, configured from the dashboard) it is
-simple and reliable; the battery hardware is still being sorted out (a standard dev board's
-regulator and quiescent current make it a poor battery device).
+| Part | State |
+|---|---|
+| Fermenter controller | In use on a real fermenter; autonomous profiles tested incl. a power-cut recovery. |
+| Dashboard | In use; integrations (MQTT, InfluxDB, Prometheus / Grafana) untested. |
+| Desktop app | New: builds for Windows, macOS and Linux pass their start check; not signed. |
+| Tracker | **Beta**: reliable on USB power (always-on mode); battery hardware not settled yet. |
 
 ## License
 

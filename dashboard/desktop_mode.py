@@ -14,6 +14,10 @@ outside can mark.
 
 The key is kept in data/desktop.key (0600), so a browser that was opened from
 the app stays signed in across restarts of the app.
+
+Unsaved entries: static/desktop.js reports for each page (the app's window,
+a browser tab) whether it has entries that are not saved yet
+(POST /api/desktop/unsaved); the app asks before it quits while one has.
 """
 
 import hmac
@@ -29,8 +33,27 @@ COOKIE = "fmcff_desktop"
 PARAM = "app_key"
 HOSTS = ("127.0.0.1", "localhost")
 YEAR = 365 * 86400
+UNSAVED = "/api/desktop/unsaved"
 
 _key = ""
+_unsaved: set[str] = set()          # the pages with unsaved entries
+
+
+def unsaved() -> bool:
+    """Whether a page of the dashboard has entries that are not saved yet."""
+    return bool(_unsaved)
+
+
+def _report():
+    d = request.get_json(silent=True)
+    page = str(d.get("page", ""))[:64] if isinstance(d, dict) else ""
+    if not page:
+        return Response("page missing", 400, mimetype="text/plain")
+    if d.get("on"):
+        _unsaved.add(page)
+    else:
+        _unsaved.discard(page)
+    return Response(status=204)
 
 
 def key(data_dir: str) -> str:
@@ -74,7 +97,9 @@ def check():
         r = redirect(request.path)                     # the key does not stay in the address bar
         r.set_cookie(COOKIE, _key, max_age=YEAR, httponly=True, samesite="Strict")
         return r
-    if hmac.compare_digest(request.cookies.get(COOKIE, ""), _key) or _token_sent():
+    if hmac.compare_digest(request.cookies.get(COOKIE, ""), _key):
+        return _report() if request.path == UNSAVED and request.method == "POST" else None
+    if _token_sent():
         return None
     return Response(
         "<!doctype html><meta charset=utf-8><title>FermentiMcFermentiFace</title>"

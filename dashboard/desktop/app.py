@@ -13,6 +13,8 @@ Browser (Linux; on macOS / Windows if the web view is missing; --browser or
 FMCFF_BROWSER=1): the dashboard opens in the default browser, a small window
 keeps the app (Open dashboard, Data folder, Quit); without Tk or a display the
 app runs until it is ended.
+Quitting while a page of the dashboard (the window, a browser tab) has
+unsaved entries: the app asks first.
 
 Started again while it runs: opens the dashboard in the browser and ends.
 A restored backup restarts the app (--restarted: wait for the port).
@@ -178,14 +180,24 @@ def _smoke_window(url: str) -> bool:
     return ok
 
 
+UNSAVED_ASK = "The dashboard has unsaved changes. Quit anyway and lose them?"
+
+
 def _window(url: str, data: str):
     """The dashboard in the app's window (pywebview); raises if there is no web view."""
     import webview
     from webview.menu import Menu, MenuAction
+
+    import desktop_mode
     webview.settings["ALLOW_DOWNLOADS"] = True
     webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
-    webview.create_window(NAME, url, width=1320, height=900, min_size=(420, 560),
-                          text_select=True, zoomable=True, background_color="#0f1216")
+    win = webview.create_window(NAME, url, width=1320, height=900, min_size=(420, 560),
+                                text_select=True, zoomable=True, background_color="#0f1216",
+                                localization={"global.quitConfirmation": UNSAVED_ASK})
+
+    def closing():                  # pywebview asks after this (closing the window, Cmd+Q) if confirm_close
+        win.confirm_close = desktop_mode.unsaved()
+    win.events.closing += closing
     menu = [Menu("Dashboard", [MenuAction("Open in browser", lambda: webbrowser.open(url)),
                                MenuAction("Show data folder", lambda: _reveal(data))])]
     gui = "edgechromium" if os.name == "nt" else None          # never the old Internet Explorer view
@@ -217,8 +229,25 @@ def _browser(url: str, data: str, icon: str, open_now: bool):
         anchor="w", pady=(4, 10))
     row = tk.Frame(f)
     row.pack(anchor="w")
+    asking = []
+
+    def ask():
+        import desktop_mode
+        from tkinter import messagebox
+        if asking:
+            return
+        asking.append(1)
+        try:
+            if not desktop_mode.unsaved() or messagebox.askokcancel(NAME, UNSAVED_ASK, icon="warning", parent=root):
+                root.destroy()
+        finally:
+            asking.clear()
+
+    def quit_():                    # the question after the click (macOS: Tk ends on a dialog inside the close)
+        root.after(50, ask)
+    root.protocol("WM_DELETE_WINDOW", quit_)
     for text, cmd in (("Open dashboard", lambda: webbrowser.open(url)), ("Data folder", lambda: _reveal(data)),
-                      ("Quit", root.destroy)):
+                      ("Quit", quit_)):
         tk.Button(row, text=text, command=cmd).pack(side="left", padx=(0, 6))
     root.mainloop()
 

@@ -2,7 +2,8 @@
 FMCFF_DESKTOP=1): 127.0.0.1 only, the app's cookie from /?app_key=, tokens
 on to auth.py, the key kept; the server with its data folder from
 FMCFF_DATA, the Devices part off at first, no shutdown / reboot, the page
-with desktop.js; a restore restarts the app."""
+with desktop.js; a restore restarts the app; the pages report unsaved
+entries, so the app can ask before it quits."""
 
 import json
 import os
@@ -38,6 +39,7 @@ class Gate(unittest.TestCase):
         auth.init(self.app, self.tmp.name)
         self.app.register_blueprint(brewing.bp)
         self.key = desktop_mode.key(self.tmp.name)
+        desktop_mode._unsaved.clear()
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -74,6 +76,29 @@ class Gate(unittest.TestCase):
         r = c.get("/api/templates", headers={"Authorization": "Bearer nonsense"}, **HOST)
         self.assertEqual(r.status_code, 401)                                    # auth.py checked it
         self.assertEqual(c.get("/api/templates?token=nonsense", **HOST).status_code, 401)
+
+    def test_unsaved_pages(self):
+        u, dm = "/api/desktop/unsaved", self.dm
+        c = self.app.test_client()
+        self.assertEqual(c.post(u, json={"page": "w", "on": True}, **HOST).status_code, 403)   # not without the app
+        self.assertFalse(dm.unsaved())
+        c.get(f"/?app_key={self.key}", **HOST)
+        self.assertEqual(c.post(u, json={"page": "w", "on": True}, **HOST).status_code, 204)   # the window
+        c.post(u, json={"page": "tab", "on": True}, **HOST)                                   # a browser tab
+        self.assertTrue(dm.unsaved())
+        c.post(u, json={"page": "w", "on": False}, **HOST)
+        self.assertTrue(dm.unsaved())                                                         # the tab still has
+        c.post(u, json={"page": "tab", "on": False}, **HOST)
+        c.post(u, json={"page": "gone", "on": False}, **HOST)                                 # never reported: fine
+        self.assertFalse(dm.unsaved())
+        self.assertEqual(c.post(u, json={"on": True}, **HOST).status_code, 400)
+        self.assertEqual(c.post(u, data="x", **HOST).status_code, 400)
+        self.assertEqual(c.get(u, **HOST).status_code, 404)                                   # only POST
+        self.assertFalse(dm.unsaved())
+        t = self.app.test_client(use_cookies=False)                                         # a token is no page
+        self.assertEqual(t.post(u, json={"page": "x", "on": True}, headers={"Authorization": "Bearer nonsense"},
+                                **HOST).status_code, 401)
+        self.assertFalse(dm.unsaved())
 
 
 @unittest.skipIf(flask is None, "Flask not installed")

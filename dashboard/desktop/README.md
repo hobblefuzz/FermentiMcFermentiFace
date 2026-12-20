@@ -1,9 +1,9 @@
 # Desktop app
 
 The dashboard as an app for macOS, Windows and Linux: the server runs inside
-the app on 127.0.0.1, no server or Raspberry Pi needed. Brewing, sensory,
-inventory, analyses, exports and backups as on the server; the Devices part
-(fermenter, tracker) starts switched off.
+the app on 127.0.0.1, no separate server needed. Brewing, sensory, inventory,
+analyses, exports and backups as on the server; the Devices part (fermenter,
+tracker) starts switched off.
 
 | | macOS | Windows | Linux |
 |---|---|---|---|
@@ -18,6 +18,8 @@ inventory, analyses, exports and backups as on the server; the Devices part
   Without a web view (or with `--browser` / `FMCFF_BROWSER=1`) the app uses
   the browser as on Linux.
 - Started a second time: opens the dashboard in the browser.
+- Quitting (closing the window, Cmd+Q, Quit) while a page — the window or a
+  browser tab — has unsaved entries: the app asks first.
 - Access: 127.0.0.1 only, with the app's key (`desktop.key` in the data
   folder, see `desktop_mode.py`); API tokens work as on the server.
 - Exports and backups ask where to save; a restored backup restarts the app.
@@ -29,7 +31,8 @@ inventory, analyses, exports and backups as on the server; the Devices part
 
 GitHub Actions, workflow **Desktop apps** (`.github/workflows/desktop.yml`,
 started by hand): builds and checks the four packages; they are attached to
-the run for 30 days.
+the run for 30 days (*Actions → Desktop apps → run → Artifacts*, GitHub login
+needed).
 
 On one's own computer (for its system and architecture):
 
