@@ -354,6 +354,10 @@ class Mcp(Base):
         r, err = self.call("add_measurement", brix=16.5, sg=1.008, temp_c=11.5, note="by MCP")
         self.assertFalse(err, r)
         self.assertIn("baume", r["computed"])
+        r, err = self.call("add_measurement", baume=1.2, abv=8.0, abv_method="ebulliometer", abv_factor=2, abv_by="measured")
+        self.assertFalse(err, r)
+        self.assertEqual((r["computed"]["density_by"], r["computed"]["abv"], r["computed"]["abv_by"]), ("baume", 16.0, "ebulliometer"))
+        self.assertEqual(r["computed"]["measured_another_way"], ["abv", "density"])
         r, err = self.call("add_note", text="Smells of pear")
         self.assertFalse(err, r)
         sched = self.c.get(f"/api/batches/{self.bid}/schedule").get_json()["tasks"]
@@ -368,7 +372,7 @@ class Mcp(Base):
         self.assertTrue(err)
         self.assertIn("Stages:", msg)
         ev = self.c.get(f"/api/batches/{self.bid}/events").get_json()
-        self.assertEqual(sorted(e["kind"] for e in ev), ["addition", "measurement", "measurement", "note", "task"])
+        self.assertEqual(sorted(e["kind"] for e in ev), ["addition", "measurement", "measurement", "measurement", "note", "task"])
         aud = self.c.get(f"/api/brewing/audit?batch={self.bid}&limit=5").get_json()
         self.assertEqual(aud[0]["who"], "token:Claude")
 

@@ -47,6 +47,7 @@ LIVE = BR.LIVE
 DAYS = 3                 # tasks of today and the next days
 LAST_TASTINGS = 5
 MAX_INV = 6              # inventory warnings listed, the rest counted
+HIDE_CODES = {"method_density", "method_abv"}    # batch warnings not repeated on the Home page
 DAY = 86400
 
 
@@ -77,7 +78,10 @@ def _batches(app, now: float, trackers: dict) -> list[dict]:
             "id", "name", "day", "moromi_day", "baume", "abv", "smv", "delta_be", "last_measurement", "target_date",
             "final_baume", "abv_at_target", "next_task", "next_task_time", "overdue_tasks", "warnings", "tracker",
             "open_tasks")}
-            | {"temp": t and t.get("temp"), "temp_ts": t and t.get("ts"), "tracker_online": t and t.get("online")})
+            | {"temp": t and t.get("temp"), "temp_ts": t and t.get("ts"), "tracker_online": t and t.get("online"),
+               # a change of the ways of measuring is for the batch page, not the overview
+               "warnings": [w for c, w in zip(b.get("warning_codes") or [], b.get("warnings") or [])
+                            if c not in HIDE_CODES] if b.get("warning_codes") else b.get("warnings")})
     return out
 
 

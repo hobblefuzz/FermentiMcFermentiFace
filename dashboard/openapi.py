@@ -51,7 +51,7 @@ S = SUMMARY = {
     # brewing
     "brewing.status": "Schema version of brewing.db, read-only state",
     "brewing.audit": "Raw change log, newest first (?table=&id=, ?batch=, ?limit=); readable: /api/changes",
-    "brewing.instruments": {"GET": "Instruments: calibration defaults, pycnometer flasks, tares, titration setup",
+    "brewing.instruments": {"GET": "Instruments: calibration defaults, pycnometer flasks, tares, titration setup, ways of measuring (defaults and labels)",
                             "PUT": "Change the instruments"},
     "brewing.calc": "Plan -> amounts in g / ml (computes only)",
     "brewing.rice_preview": "Draft rice lot -> net weights and gains (computes only)",

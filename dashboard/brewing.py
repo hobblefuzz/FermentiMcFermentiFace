@@ -844,8 +844,9 @@ def _ts(v, default):
 
 # ----------------------------------------------------------- instruments
 def _clean_instruments(d) -> dict:
-    """Calibration defaults for new batches, pycnometer flasks and the tares
-    (cloth, bowl, baskets, ...) used when weighing rice."""
+    """Calibration defaults for new batches, pycnometer flasks, the tares
+    (cloth, bowl, baskets, ...) used when weighing rice and the ways of
+    measuring a new batch starts with."""
     d = d if isinstance(d, dict) else {}
     flasks = []
     for f in d.get("flasks") or []:
@@ -862,14 +863,26 @@ def _clean_instruments(d) -> dict:
         name = str(t.get("name") or "").strip()[:40]
         if name and name not in [x["name"] for x in tares]:
             tares.append({"name": name, "g": B.num(t.get("g"))})
+    w = d.get("ways") if isinstance(d.get("ways"), dict) else {}
+    ways = {"density_by": w.get("density_by") if w.get("density_by") in B.A.DENSITY_BY else "flask",
+            "abv_by": w.get("abv_by") if w.get("abv_by") in (B.A.ABV_FORMULA, "measured") else B.A.ABV_FORMULA,
+            "abv_method": w.get("abv_method") if w.get("abv_method") in B.A.ABV_METHODS else "ebulliometer"}
     return {"brix_offset": B.offset(d.get("brix_offset")),
             "abv_offset": B.offset(d.get("abv_offset")), "flasks": flasks, "tares": tares,
-            "titration": CALC.titration(d.get("titration"))}
+            "titration": CALC.titration(d.get("titration")), "ways": ways}
+
+
+# the ways of measuring (sake/analysis.py), for the forms: [key, label] in the order of the choices
+# (a JSON object would come out sorted by key); abv_by: the labels by key
+WAY_LABELS = {"density": [list(x) for x in B.A.DENSITY_BY.items()], "abv": [list(x) for x in B.A.ABV_METHODS.items()],
+              "abv_by": B.A.ABV_BY, "jp": list(B.A.JP_15_4)}
 
 
 def _instruments(c) -> dict:
+    """The instrument settings (ways: the ways a measurement starts with
+    while its batch has none yet) and the labels of the ways."""
     row = c.execute("SELECT value FROM meta WHERE key='instruments'").fetchone()
-    return _clean_instruments(json.loads(row["value"]) if row else None)
+    return {**_clean_instruments(json.loads(row["value"]) if row else None), "way_labels": WAY_LABELS}
 
 
 @bp.route("/api/brewing/instruments", methods=["GET", "PUT"])

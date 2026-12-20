@@ -138,6 +138,9 @@ def row_out(x) -> dict:
     return clean({"id": x.get("id"), "time": fmt_ts(x["ts"]), "day": r(x.get("day"), 1),
                   "moromi_day": r(x.get("moromi_day"), 1), "brix": d.get("brix"), "sg": r(x.get("sg"), 4),
                   "baume": r(x.get("baume")), "smv": r(x.get("smv"), 1), "abv": r(x.get("abv"), 1),
+                  "density_by": x.get("density_by"), "abv_by": x.get("abv_by"),
+                  "abv_other_way": r(x.get("abv_alt"), 1), "abv_other_way_by": x.get("abv_alt_by"),
+                  "measured_another_way": sorted((x.get("method_change") or {}).keys()) or None,
                   "delta_baume_per_day": r(x.get("delta_be")), "rate": x.get("rate"),
                   "delta_baume_measured": r(x.get("delta_be_measured")) if x.get("dilution_be") is not None else None,
                   "baume_drop_by_water": r(x.get("dilution_be")),
@@ -381,10 +384,12 @@ def _post_event(b, kind, data, note="", ts=None):
 
 def t_add_measurement(a):
     b = find_batch(a.get("batch"))
-    keys = ("brix", "sg", "temp_c", "acidity", "amino", "flask_empty_g", "flask_water_g", "flask_sample_g")
+    keys = ("brix", "sg", "baume", "smv", "abv", "temp_c", "acidity", "amino", "flask_empty_g", "flask_water_g",
+            "flask_sample_g")
     data = {k: a[k] for k in keys if a.get(k) is not None}
     if not data:
         raise ToolError("give at least one reading (e.g. brix and sg)")
+    data.update({k: a[k] for k in ("abv_method", "abv_by", "abv_factor") if a.get(k) is not None})
     ev = _post_event(b, "measurement", data, a.get("note"), parse_time(a.get("time")))
     A = api("GET", f"/api/batches/{b['id']}/analysis")
     row = next((x for x in A["rows"] if x.get("id") == ev["id"]), None)
@@ -496,9 +501,18 @@ TOOLS = [
           "profile": {"type": "string", "description": "Target profile name; empty = the last used"}},
          ("volume_l",), fn=t_water_blend),
     tool("add_measurement", "Log a measurement",
-         "Log a measurement of a started batch. Brix (refractometer) and the specific gravity: sg directly, or "
-         "the three pycnometer weights. Returns the computed Baume, SMV and ABV.",
+         "Log a measurement of a started batch. Brix (refractometer) and the density: sg directly, the three "
+         "pycnometer weights, or a reading of a Japanese Baume hydrometer (baume) or nihonshu-do meter (smv). "
+         "ABV comes from Brix and SG, or give abv measured directly (with abv_method). Returns the computed "
+         "Baume, SMV and ABV and the ways they were measured.",
          {**BATCH, **TIME, "brix": NUM, "sg": NUM, "temp_c": NUM,
+          "baume": {"type": "number", "description": "Baume read on a Baume hydrometer (15 °C) instead of sg"},
+          "smv": {"type": "number", "description": "SMV read on a nihonshu-do meter (15 °C) instead of sg"},
+          "abv": {"type": "number", "description": "ABV measured directly (% vol, as read)"},
+          "abv_method": {"type": "string", "enum": ["ebulliometer", "distillation", "meter", "lab", "other"]},
+          "abv_factor": {"type": "number", "description": "Dilution factor of the abv reading (1:1 diluted = 2)"},
+          "abv_by": {"type": "string", "enum": ["brix_sg", "measured"],
+                     "description": "Which ABV counts when both are there (default: measured)"},
           "acidity": {"type": "number", "description": "Acidity as san-do (ml of 0.1 N NaOH per 10 ml sample)"},
           "amino": {"type": "number", "description": "Amino acidity as amino-san-do (formol titration, ml of 0.1 N NaOH per 10 ml)"},
           "flask_empty_g": NUM, "flask_water_g": NUM, "flask_sample_g": NUM, "note": {"type": "string"}},

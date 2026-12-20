@@ -10,6 +10,7 @@ import csv
 import datetime as dt
 import io
 
+from . import analysis as A
 from . import plan as P
 from . import schedule as S
 from . import rice as RICE
@@ -29,6 +30,7 @@ def _r(v, d):
 
 def measurement_rows(an: dict | None) -> list[list]:
     head = ["Time", "Day [d]", "Moromi day [d]", "Brix [°Bx]", "Flask [g]", "+ Water [g]", "+ Sample [g]",
+            "Density by", "Baumé read [°Bé]", "SMV read", "ABV read [%]", "Dilution factor", "ABV from", "ABV other way [%]",
             "Acidity [san-do]", "Amino [amino-san-do]", "SG", "Baumé [°Bé]", "SMV", "ABV [%]", "ΔBé fermentation [°Bé/d]", "ΔBé measured [°Bé/d]",
             "Dilution by water [°Bé]", "Temp [°C]",
             "Extract [g/100 ml]", "Orig. extract [°P]", "Dissolution [kg/kg]", "Molality [mol/kg]",
@@ -43,6 +45,10 @@ def measurement_rows(an: dict | None) -> list[list]:
         temp = r.get("temp_mean") if r.get("temp_mean") is not None else d.get("temp_c")
         rows.append([_dt(r["ts"]), _r(r["day"], 2), _r(md, 2) if md is not None and md >= 1 else None,
                      d.get("brix"), d.get("flask_empty_g"), d.get("flask_water_g"), d.get("flask_sample_g"),
+                     A.way_label("density", r.get("density_by")) if r.get("density_by") else "",
+                     d.get("baume"), d.get("smv"), d.get("abv"), d.get("abv_factor"),
+                     A.way_label("abv", r.get("abv_by"), r.get("abv_name") or "") if r.get("abv_by") else "",
+                     _r(r.get("abv_alt"), 2),
                      d.get("acidity"), d.get("amino"), _r(r.get("sg"), 4), _r(r.get("baume"), 2),
                      _r(r.get("smv"), 1), _r(r.get("abv"), 2), _r(r.get("delta_be"), 3),
                      _r(r.get("delta_be_measured"), 3), _r(r.get("dilution_be"), 2), _r(temp, 2),
@@ -225,10 +231,14 @@ def finishing_rows(f: dict, end_name: str = "Pressing") -> list[list]:
                      d.get("hold_min"), " · ".join(v for v in (d.get("method"), d.get("vessel")) if v),
                      bottles, d.get("lot") or "", x["note"]])
     rows += [["Bottled [L]", None, _r(f["bottled_l"], 2)], [],
-             ["Analysis", "Sample", "ABV [%]", "ABV from", "SMV", "SMV from", "Baumé [°Bé]", "SG", "Brix [°Bx]",
-              "Acidity [san-do]", "Amino [amino-san-do]", "pH", "Glucose [%]", "Temp [°C]", "Note"]]
+             ["Analysis", "Sample", "ABV [%]", "ABV from", "ABV other way [%]", "SMV", "SMV from", "Density by",
+              "Baumé [°Bé]", "SG", "Brix [°Bx]", "Acidity [san-do]", "Amino [amino-san-do]", "pH", "Glucose [%]",
+              "Temp [°C]", "Note"]]
     for r in f["analyses"]:
-        rows.append([_dt(r["ts"]), r["sample"] or "", r["abv"], r["abv_source"] or "", r["smv"], r["smv_source"] or "",
+        rows.append([_dt(r["ts"]), r["sample"] or "", r["abv"],
+                     A.way_label("abv", r["abv_by"], r.get("abv_name") or "") if r["abv_by"] else "", _r(r.get("abv_alt"), 2),
+                     r["smv"], r["smv_source"] or "",
+                     A.way_label("density", r["density_by"]) if r["density_by"] else "",
                      r["baume"], _r(r["sg"], 4), r["brix"], r["acidity"], r["amino"], r["ph"], r["glucose"],
                      r["temp_c"], r["note"]])
     return rows

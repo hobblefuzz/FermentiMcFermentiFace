@@ -1150,7 +1150,9 @@
       const note = r.note ? esc(r.note.length > 60 ? r.note.slice(0, 57) + "…" : r.note) : "";
       return `<div class="t">${fmtDate(r.ts)} · day ${fx(r.day, 1)}${mday(r) ? ` · moromi ${fx(mday(r), 1)}` : ""}</div>
         <div class="trow"><span>Baumé</span><b class="cham">${fx(r.baume, 2)}</b></div>
-        <div class="trow"><span>ABV</span><b class="rh">${r.abv == null ? "–" : fx(r.abv, 1) + " %"}</b></div>
+        <div class="trow"><span>ABV${r.abv != null && r.abv_by !== "brix_sg" ? ` (${esc(wayLabel(ins, "abv", r.abv_by, r.abv_name))})` : ""}</span><b class="rh">${r.abv == null ? "–" : fx(r.abv, 1) + " %"}</b></div>
+        ${r.abv_alt != null ? `<div class="trow"><span>${esc(wayLabel(ins, "abv", r.abv_alt_by, r.abv_name))}</span><b>${fx(r.abv_alt, 1)} %</b></div>` : ""}
+        ${["density", "abv"].filter(k => (r.method_change || {})[k]).map(k => `<div class="t warnc">⇄ ${k === "abv" ? "ABV" : "Density"}: ${esc(r.method_change[k].from_label)} → ${esc(r.method_change[k].to_label)}</div>`).join("")}
         ${r.ref && r.ref.baume ? `<div class="trow"><span>Reference Bé</span><b class="${refCls(r.ref.baume)}">${fx(r.ref.baume.ref, 2)} ± ${fx(r.ref.baume.sd, 2)}</b></div>` : ""}
         ${r.ref && r.ref.abv ? `<div class="trow"><span>Reference ABV</span><b class="${refCls(r.ref.abv)}">${fx(r.ref.abv.ref, 1)} ± ${fx(r.ref.abv.sd, 1)} %</b></div>` : ""}
         ${r.ref && r.ref.ahead_days != null ? `<div class="trow"><span>vs reference</span><b>${aheadText(r.ref.ahead_days)}</b></div>` : ""}
@@ -1235,19 +1237,27 @@
       { k: "empty", h: "Flask [g]", t: "Pycnometer, empty", c: r => g3(r.data.flask_empty_g) || "–" },
       { k: "water", h: "+ Water [g]", t: "Pycnometer filled with water", c: r => g3(r.data.flask_water_g) || "–" },
       { k: "sample", h: "+ Sample [g]", t: "Pycnometer filled with the sample", c: r => g3(r.data.flask_sample_g) || "–" },
+      { k: "dby", h: "Density by", t: "How the density was measured", c: r => esc(wayLabel(ins, "density", r.density_by)) },
+      { k: "aby", h: "ABV from", t: "Where the ABV comes from: Brix + SG, or measured directly",
+        c: r => esc(wayLabel(ins, "abv", r.abv_by, r.abv_name)) + (r.data.abv_factor ? ` <span class="dim">×${fx(r.data.abv_factor, 1)}</span>` : "") },
       { k: "acid", h: "Acidity", t: "Acidity as san-do (ml of 0.1 N NaOH per 10 ml)", c: r => fx(r.data.acidity, 2) },
       { k: "amino", h: "Amino", t: "Amino acidity as amino-san-do (formol titration, ml of 0.1 N NaOH per 10 ml)", c: r => fx(r.data.amino, 2) },
       { k: "sg", h: "SG", t: "Specific gravity: measured, or from the pycnometer weights", c: r => r.sg == null ? "–" : r.sg.toFixed(4) },
       { k: "baume", h: "Baumé [°Bé]", out: true, c: r => `<b>${fx(r.baume, 2)}</b>`,
         cls: r => refCls(r.ref && r.ref.baume), tip: r => refTip(r.ref && r.ref.baume, 2) },
       { k: "smv", h: "SMV", t: "Sake meter value (nihonshu-do)", c: r => fx(r.smv, 1) },
-      { k: "abv", h: "ABV [%]", c: r => `<b>${fx(r.abv, 1)}</b>`,
-        cls: r => refCls(r.ref && r.ref.abv), tip: r => refTip(r.ref && r.ref.abv, 1, " %") },
+      { k: "abv", h: "ABV [%]", c: r => `<b>${fx(r.abv, 1)}</b>${(r.method_change || {}).abv ? ' <span class="warnc">⇄</span>' : ""}`,
+        cls: r => refCls(r.ref && r.ref.abv),
+        tip: r => [r.abv != null ? wayLabel(ins, "abv", r.abv_by, r.abv_name) : "", refTip(r.ref && r.ref.abv, 1, " %"),
+                   (r.method_change || {}).abv ? changeText(r.method_change.abv) : ""].filter(Boolean).join(" · ") },
+      { k: "aalt", h: "ABV other way [%]", t: "The other ABV of the measurement, a comparison (measured directly, or from Brix + SG)",
+        tip: r => r.abv_alt != null ? wayLabel(ins, "abv", r.abv_alt_by, r.abv_name) : "", c: r => fx(r.abv_alt, 1) },
       { k: "refd", h: "vs ref [d]", ref: true, t: "Days ahead (+) or behind (−) the reference course: the moromi day on which the reference has this Baumé, minus this one",
         c: r => r.ref && r.ref.ahead_days != null ? (Math.abs(r.ref.ahead_days) < 0.05 ? "0.0" : signed(r.ref.ahead_days, 1)) : "–" },
       { k: "dbe", h: "ΔBé [°Bé/d]", t: "Baumé drop per day by fermentation since the previous measurement; after a water addition without the part of the dilution (💧)",
         cls: r => r.rate === "stall" ? "bad" : r.rate === "fast" ? "warnc" : "",
-        c: r => `${fx(r.delta_be, 2)}${r.stall_suspected ? " ⚠" : ""}${r.diluted ? ` <span title="${esc(dilutionText(r))}">💧</span>` : ""}` },
+        c: r => `${fx(r.delta_be, 2)}${r.stall_suspected ? " ⚠" : ""}${r.diluted ? ` <span title="${esc(dilutionText(r))}">💧</span>` : ""}`
+          + ((r.method_change || {}).density ? ` <span class="warnc" title="${esc(changeText(r.method_change.density) + " No stall / fast warning from this step.")}">⇄</span>` : "") },
       { k: "temp", h: "Temp [°C]", t: "Moromi temperature: tracker mean since the previous measurement, else the value entered",
         tip: r => r.temp_mean != null ? `${fx(r.temp_min, 1)} – ${fx(r.temp_max, 1)} °C` : "",
         c: r => fx(r.temp_mean != null ? r.temp_mean : r.data.temp_c, 1) },
@@ -1260,10 +1270,16 @@
         c: r => fx(r.molality, 2) },
       { k: "bmd", h: "BMD [°Bé·d]", t: "Baumé × moromi day", c: r => fx(r.bmd, 1) },
     ];
-    const MCOLS_HIDDEN = ["empty", "water", "sample"];   // pycnometer weights: hidden unless chosen
+    const MCOLS_HIDDEN = ["empty", "water", "sample", "dby", "aby", "aalt"];   // pycnometer weights, ways: hidden unless chosen
     const hiddenCols = () => {
-      try { const v = localStorage.getItem(MCOLS_KEY); return new Set(v == null ? MCOLS_HIDDEN : JSON.parse(v)); }
-      catch (e) { return new Set(MCOLS_HIDDEN); }
+      try {
+        const v = localStorage.getItem(MCOLS_KEY), s = new Set(v == null ? MCOLS_HIDDEN : JSON.parse(v));
+        if (v != null && !localStorage.getItem(MCOLS_KEY + ".ways")) {      // columns added later start hidden
+          ["dby", "aby", "aalt"].forEach(k => s.add(k));
+          localStorage.setItem(MCOLS_KEY, JSON.stringify([...s])); localStorage.setItem(MCOLS_KEY + ".ways", "1");
+        }
+        return s;
+      } catch (e) { return new Set(MCOLS_HIDDEN); }
     };
 
     function tableHtml() {
@@ -1305,6 +1321,10 @@
           <div class="mgroup"><h3>Calibration</h3>
             <label>Brix offset [°Bx] (added to each reading)${inp("cBrixOff", st.brix_offset, "0.1")}</label>
             <label>ABV offset [%] (added to the result)${inp("cAbvOff", st.abv_offset, "0.1")}</label>
+            ${A.abv_check ? `<div class="sub">${A.abv_check.n} measurement${A.abv_check.n === 1 ? "" : "s"} with ABV measured and from Brix + SG:
+              measured ${A.abv_check.diff >= 0 ? "+" : "−"}${fx(Math.abs(A.abv_check.diff), 2)} % on average.
+              ${A.abv_check.offset !== A.abv_check.current ? `<button type="button" class="linkbtn" id="cAbvSug" title="Puts it into the field; Save settings keeps it">Use ABV offset ${fx(A.abv_check.offset, 1)}</button>` : "The offset matches."}</div>` : ""}
+            <div class="sub">The offsets act on Brix + SG only, not on an ABV measured directly.</div>
           </div>
           <div class="mgroup"><h3>ΔBé warnings</h3>
             ${LIMITS.slice(0, 3).map(([k, l, step]) => `<label>${l}${inp("cL_" + k, L[k], step)}</label>`).join("")}
@@ -1335,7 +1355,8 @@
         <div id="schedBox" data-tab="stages"></div>
         <div id="finBox" data-tab="stages"></div>
         <section class="card" id="measCard" data-tab="moromi">
-          <div class="card-head"><h2>Measurements</h2>
+          <div class="card-head"><div class="htitle"><h2>Measurements</h2>
+            <span class="help" data-tip="${esc(WAYS_HELP)}">?</span></div>
             <div class="headbtns">${colPicker()}<button id="mAdd" class="go need-doc">+ Measurement</button><button id="nAdd" class="need-doc">+ Note</button></div></div>
           ${settingsBox()}
           <div id="mForm"></div>
@@ -1343,7 +1364,7 @@
         </section>
         <section class="card" data-tab="moromi">
           <div class="card-head"><div class="htitle"><h2>Course</h2>
-            <span class="help" data-tip="Days since the start (day 0). Solid lines: logged additions; dashed: stages not logged yet and the pressing day (forecast once the target date is known, else the plan). Blue dashed: forecast (decay model); grey dotted: straight line as in the spreadsheet. The shaded range is the 90 % confidence interval for reaching the target Baumé. With a reference course: its bands (±1 SD darker, ±2 SD lighter) around a dotted centre line, Baumé and ABV in their colours. Zoom: drag across the chart (touch: pinch, trackpad: pinch); swipe sideways to move; double-click or Reset zoom shows everything. Tick the legend entries to show or hide parts.">?</span></div>
+            <span class="help" data-tip="Days since the start (day 0). Solid lines: logged additions; dashed: stages not logged yet and the pressing day (forecast once the target date is known, else the plan). Blue dashed: forecast (decay model); grey dotted: straight line as in the spreadsheet. The shaded range is the 90 % confidence interval for reaching the target Baumé. With a reference course: its bands (±1 SD darker, ±2 SD lighter) around a dotted centre line, Baumé and ABV in their colours. Zoom: drag across the chart (touch: pinch, trackpad: pinch); swipe sideways to move; double-click or Reset zoom shows everything. Tick the legend entries to show or hide parts. Amber dashed with ⇄: measured another way from there on; values on either side may not be comparable.">?</span></div>
             <div class="headbtns"><label class="refpick">Reference <select id="refSel">${refOptions(refsCache || [], b.plan.reference)}</select></label>
               ${A.reference ? `<a class="btnlink" href="#references/${A.reference.id}" title="Open the reference course">↗</a>` : ""}</div></div>
           ${has || A.temps.length ? `<div class="chart-wrap"><canvas id="cTime"></canvas><div class="tip" id="tTime" hidden></div></div>
@@ -1399,6 +1420,7 @@
         $("mTable").innerHTML = tableHtml();
         wireTable();
       });
+      if ($("cAbvSug")) $("cAbvSug").onclick = () => { $("cAbvOff").value = A.abv_check.offset; $("cAbvOff").focus(); };
       $("cSave").onclick = async () => {
         const settings = { brix_offset: $("cBrixOff").value, abv_offset: $("cAbvOff").value };
         LIMITS.forEach(([k]) => { settings[k] = $("cL_" + k).value; });
@@ -1534,6 +1556,8 @@
           color: c.press, dash: f.press.source === "logged" ? [1, 0] : undefined });
       }
       if (now != null) markers.push({ x: now, label: "now", color: rgbaV("--fg-rgb", .6), dash: [1, 0] });
+      rows.filter(r => r.method_change && !r.excluded).forEach(r => markers.push({ x: r.day, color: css("--warn-fg"), dash: [5, 3],
+        label: "⇄ " + ["density", "abv"].filter(k => r.method_change[k]).map(k => `${k === "abv" ? "ABV" : "density"}: ${r.method_change[k].to_label}`).join(", ") }));
       const hover = rows.map(r => ({ x: r.day, html: tipHtml(r), prio: true }));
       const step = Math.max(1, Math.floor(temps.length / 400));
       if (tR) temps.forEach((p, i) => { if (i % step === 0) hover.push({ x: p[0],
@@ -1600,14 +1624,14 @@
       const isNew = ev.id == null, note = ev.kind === "note";
       const d = ev.data || {};
       const lastFlask = [...A.rows].reverse().find(r => r.data.flask_empty_g != null);
-      const lastDirect = [...A.rows].reverse().find(r => r.data.sg != null || r.data.flask_sample_g != null);
+      const lastWay = [...A.rows].reverse().find(r => !r.excluded && (r.density_by || r.abv_by));
       const flasks = ins.flasks;
       let empty = d.flask_empty_g, water = d.flask_water_g, flask = d.flask || "";
       if (isNew) {
         const src = lastFlask ? lastFlask.data : flasks[0] ? { flask: flasks[0].name, flask_empty_g: flasks[0].empty_g, flask_water_g: flasks[0].water_g } : {};
         empty = src.flask_empty_g; water = src.flask_water_g; flask = src.flask || "";
       }
-      const direct = isNew ? !!(lastDirect && lastDirect.data.sg != null) : d.sg != null;
+      const w = waysStart(d, lastWay, ins, isNew);
       const v = x => x == null ? "" : x;
       const titr = titrOf(d, ins);
       box.innerHTML = note ? `
@@ -1626,18 +1650,7 @@
               <label>Brix [°Bx] (refractometer)<input type="number" step="0.1" id="fBrix" value="${v(d.brix)}"></label>
               <label>Temperature [°C] (optional)<input type="number" step="0.1" id="fTemp" value="${v(d.temp_c)}"></label>
             </div>
-            <div class="mgroup"><h3>Specific gravity</h3>
-              <label class="chk"><input type="radio" name="fMode" value="flask"${direct ? "" : " checked"}> Pycnometer</label>
-              <label class="chk"><input type="radio" name="fMode" value="sg"${direct ? " checked" : ""}> SG measured directly</label>
-              <div id="fFlaskBox"${direct ? " hidden" : ""}>
-                <label>Flask<select id="fFlask"><option value="">— weights below —</option>
-                  ${flasks.map(x => `<option${x.name === flask ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
-                <label>Empty [g]<input type="number" step="0.001" id="fEmpty" value="${g3(empty)}"></label>
-                <label>With water [g]<input type="number" step="0.001" id="fWater" value="${g3(water)}"></label>
-                <label>With sample [g]<input type="number" step="0.001" id="fSample" value="${g3(d.flask_sample_g)}"></label>
-              </div>
-              <div id="fSgBox"${direct ? "" : " hidden"}><label>SG<input type="number" step="0.0001" id="fSg" value="${v(d.sg)}"></label></div>
-            </div>
+            ${waysFields("f", isNew && lastWay && lastWay.data.abv_factor ? { ...d, abv_factor: lastWay.data.abv_factor } : d, w, ins, { flask, empty, water })}
             <div class="mgroup"><h3>Optional: acids</h3>
               ${acidFields("f", d, titr)}
               <label class="chk"><input type="checkbox" id="fExcl"${ev.excluded ? " checked" : ""}> Exclude from ΔBé and forecast</label>
@@ -1648,14 +1661,10 @@
           <div class="btns"><button id="fSave" class="go">Save</button><button id="fCancel">Cancel</button>
             ${isNew ? "" : '<button id="fDel" class="stop">Delete</button>'}</div>
         </div>`;
-      const mode = () => (box.querySelector('input[name="fMode"]:checked') || {}).value;
       const payload = () => {
         const ts = new Date($("fTs").value).getTime() / 1000;
         if (note) return { ts, kind: "note", note: $("fNote").value };
-        const data = { brix: val("fBrix"), temp_c: val("fTemp"), ...acidData("f", titr) };
-        if (mode() === "sg") data.sg = val("fSg");
-        else Object.assign(data, { flask: $("fFlask").value, flask_empty_g: val("fEmpty"),
-                                   flask_water_g: val("fWater"), flask_sample_g: val("fSample") });
+        const data = { brix: val("fBrix"), temp_c: val("fTemp"), ...waysData("f"), ...acidData("f", titr) };
         return { ts, kind: "measurement", data, note: $("fNote").value, excluded: $("fExcl").checked };
       };
       let pt = null;
@@ -1667,17 +1676,22 @@
           const p = payload();
           try {
             const r = await api("POST", `/api/batches/${b.id}/preview`, { ...p, id: ev.id });
-            $("fPrev").innerHTML = !r || r.sg == null ? "Enter the flask weights or the SG."
-              : `SG <b>${r.sg.toFixed(4)}</b> · Baumé <b>${fx(r.baume, 2)}</b> · SMV <b>${fx(r.smv, 1)}</b> · ABV <b>${r.abv == null ? "–" : fx(r.abv, 1) + " %"}</b>`
+            const mc = (r && r.method_change) || {};
+            $("fPrev").innerHTML = !r || (r.sg == null && r.abv == null) ? "Enter a density reading (or an ABV)."
+              : (r.sg == null ? "" : `SG <b>${r.sg.toFixed(4)}</b> · Baumé <b>${fx(r.baume, 2)}</b> · SMV <b>${fx(r.smv, 1)}</b> · `)
+                + `ABV <b>${r.abv == null ? "–" : fx(r.abv, 1) + " %"}</b>`
+                + (r.abv != null ? ` (${esc(wayLabel(ins, "abv", r.abv_by, r.abv_name))}${r.abv_alt != null
+                  ? `; ${esc(wayLabel(ins, "abv", r.abv_alt_by, r.abv_name))} ${fx(r.abv_alt, 1)} %` : ""})` : "")
                 + (r.delta_be != null ? ` · ΔBé/day <b class="${r.rate === "stall" ? "bad" : r.rate === "fast" ? "warnc" : ""}">${fx(r.delta_be, 2)}</b>` : "")
                 + (r.dilution_be != null ? ` (fermentation; measured ${fx(r.delta_be_measured, 2)}, water ${fx(r.dilution_be, 2)} Bé)` : "")
                 + (r.ref && r.ref.baume ? ` · reference Bé <b class="${refCls(r.ref.baume)}">${fx(r.ref.baume.ref, 2)} ± ${fx(r.ref.baume.sd, 2)}</b>` : "")
                 + (r.ref && r.ref.ahead_days != null ? ` (${aheadText(r.ref.ahead_days)})` : "")
-                + ` · day ${fx(r.day, 1)}`;
+                + ` · day ${fx(r.day, 1)}`
+                + ["density", "abv"].filter(k => mc[k]).map(k => `<div class="warnc">⇄ ${k === "abv" ? "ABV" : "Density"}: ${esc(changeText(mc[k]))}</div>`).join("");
           } catch (e) { $("fPrev").textContent = ""; }
         }, 300);
       };
-      if (!note) wireAcids("f", titr);
+      if (!note) { wireAcids("f", titr); wireWays("f", ins, preview); }
       if ($("fTitr")) $("fTitr").onclick = async () => {        // to the titration, back with the acids
         const p = payload();
         let r = null;
@@ -1689,14 +1703,6 @@
           sample: r && r.day != null ? `Moromi day ${fx(r.day, 0)}` : "Moromi", lab_id: d.lab_id || null, back: location.hash.slice(1) });
       };
       box.querySelectorAll("input, select, textarea").forEach(el => el.addEventListener("input", () => { setDirty(true); preview(); }));
-      box.querySelectorAll('input[name="fMode"]').forEach(el => el.onchange = () => {
-        $("fFlaskBox").hidden = mode() === "sg"; $("fSgBox").hidden = mode() !== "sg"; preview();
-      });
-      if ($("fFlask")) $("fFlask").onchange = () => {
-        const x = flasks.find(f => f.name === $("fFlask").value);
-        if (x) { $("fEmpty").value = g3(x.empty_g); $("fWater").value = g3(x.water_g); }
-        preview();
-      };
       const close = () => { form = null; box.innerHTML = ""; setDirty(false); };
       $("fCancel").onclick = close;
       $("fSave").onclick = async () => {
@@ -2921,8 +2927,9 @@
     + "With the inventory: each bottle size can go into a product item as a lot (code: the lot code, else the batch's name; "
     + "price: the batch's costs per bottle), and the bottles, closures and labels used are booked from their lots.";
   const ANA_HELP = "Analyses of the finished sake (genshu, diluted, stored or bottled), apart from the moromi measurements: "
-    + "they do not enter the course or the forecast. ABV and SMV (nihonshu-do) as measured; without them they are computed "
-    + "from Brix and SG as for the moromi (with this batch's calibration). Acidity as san-do and amino acidity as amino-san-do: "
+    + "they do not enter the course or the forecast. The density and the ABV by the ways of the moromi measurements: SG, Baumé "
+    + "and SMV (nihonshu-do) from one density reading; the ABV measured directly or from Brix and SG (with this batch's calibration), "
+    + "with both the one chosen counts and the other is a comparison. Acidity as san-do and amino acidity as amino-san-do: "
     + "ml of 0.1 N NaOH per 10 ml sake; titrated with another sample volume or NaOH (Instruments), the ml are converted. The map places each analysis by SMV (left sweeter, right drier) and acidity "
     + "(higher = richer, lower = lighter); the cross marks SMV 0 and acidity 1.4 as an orientation only.";
 
@@ -3152,7 +3159,12 @@
     let form = null;
     const F = A.finishing, R = F.analyses, L = F.latest;
     const tile = (lbl, k, d, sub = "") => L[k] ? `<div class="stat"><div class="lbl">${lbl}</div><div class="val">${k === "smv" ? signed(L[k].value, d) : fx(L[k].value, d)}${k === "abv" ? " %" : ""}</div><div class="sub">${fmtDate(L[k].ts)}${sub}</div></div>` : "";
-    const src = (r, k) => r[k + "_source"] === "calculated" ? ' title="computed from Brix and SG"' : "";
+    const src = (r, k) => {                                // the way of the value, the other ABV as a comparison
+      const t = k === "abv" ? wayLabel(ins, "abv", r.abv_by, r.abv_name)
+        + (r.abv_alt != null ? ` · ${wayLabel(ins, "abv", r.abv_alt_by, r.abv_name)}: ${fx(r.abv_alt, 1)} %` : "")
+        : r.density_by ? wayLabel(ins, "density", r.density_by) : "";
+      return t && t !== "–" ? ` title="${esc(t)}"` : "";
+    };
 
     function render() {
       box.innerHTML = `<section class="card">
@@ -3168,7 +3180,7 @@
             <td${src(r, "smv")}>${r.smv == null ? "–" : signed(r.smv, 1)}${r.smv_source === "calculated" ? "*" : ""}</td>
             <td>${fx(r.baume, 2)}</td><td>${fx(r.acidity, 2)}</td><td>${fx(r.amino, 2)}</td><td>${fx(r.ph, 2)}</td>
             <td class="nm">${esc(r.note)}</td></tr>`).join("")}</tbody></table></div>${smvMap(R)}</div>
-          ${R.some(r => r.abv_source === "calculated" || r.smv_source === "calculated") ? '<p class="hint">* computed from Brix and SG</p>' : ""}`
+          ${R.some(r => r.abv_source === "calculated" || r.smv_source === "calculated") ? '<p class="hint">* computed: ABV from Brix + SG, SMV from the density reading (the tooltip names the way)</p>' : ""}`
         : '<p class="hint">ABV, SMV, acidity, amino acidity and pH of the pressed, diluted or bottled sake: apart from the moromi measurements.</p>'}
       </section>`;
       $("saAdd").onclick = () => open({ kind: "analysis", data: { sample: F.steps.some(x => x.kind === "dilution") ? "diluted" : "genshu" } });
@@ -3183,30 +3195,16 @@
       form = { ev };
       const fb = $("saForm"), isNew = ev.id == null, d = ev.data || {};
       const v = x => x == null ? "" : x;
-      const flasks = (ins && ins.flasks) || [];
-      const direct = d.flask_sample_g == null, titr = titrOf(d, ins);
+      const titr = titrOf(d, ins);
+      const w = waysStart(d, R[R.length - 1] || [...A.rows].reverse().find(r => !r.excluded && (r.density_by || r.abv_by)), ins, isNew);
       fb.innerHTML = `<div class="mform"><div class="mgroups">
           <div class="mgroup"><h3>${isNew ? "New analysis" : "Analysis"}</h3>
             <label>Date &amp; time<input type="datetime-local" id="saTs" value="${localInput(ev.ts || Date.now() / 1000)}"></label>
             <label>Sample<select id="saSample"><option value="">–</option>${Object.entries(SAMPLE_LBL).map(([k, l]) => `<option value="${k}"${k === d.sample ? " selected" : ""}>${l}</option>`).join("")}</select></label>
             <label>Temperature [°C]<input type="number" step="0.1" id="saTemp" value="${v(d.temp_c)}"></label>
+            <label>Brix [°Bx] (refractometer)<input type="number" step="0.1" id="saBrix" value="${v(d.brix)}"></label>
           </div>
-          <div class="mgroup"><h3>Alcohol &amp; SMV</h3>
-            <label>ABV measured [%]<input type="number" step="0.1" id="saAbv" value="${v(d.abv)}"></label>
-            <label>SMV measured (nihonshu-do)<input type="number" step="0.5" id="saSmv" value="${v(d.smv)}"></label>
-            <div class="sub">Or from Brix and SG:</div>
-            <label>Brix [°Bx]<input type="number" step="0.1" id="saBrix" value="${v(d.brix)}"></label>
-            <label class="chk"><input type="radio" name="saMode" value="sg"${direct ? " checked" : ""}> SG measured directly</label>
-            <label class="chk"><input type="radio" name="saMode" value="flask"${direct ? "" : " checked"}> Pycnometer</label>
-            <div id="saSgBox"${direct ? "" : " hidden"}><label>SG<input type="number" step="0.0001" id="saSg" value="${v(d.sg)}"></label></div>
-            <div id="saFlaskBox"${direct ? " hidden" : ""}>
-              <label>Flask<select id="saFlask"><option value="">— weights below —</option>
-                ${flasks.map(x => `<option${x.name === d.flask ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
-              <label>Empty [g]<input type="number" step="0.001" id="saEmpty" value="${g3(d.flask_empty_g)}"></label>
-              <label>With water [g]<input type="number" step="0.001" id="saWater" value="${g3(d.flask_water_g)}"></label>
-              <label>With sample [g]<input type="number" step="0.001" id="saSample_g" value="${g3(d.flask_sample_g)}"></label>
-            </div>
-          </div>
+          ${waysFields("sa", d, w, ins, { flask: d.flask, empty: d.flask_empty_g, water: d.flask_water_g })}
           <div class="mgroup"><h3>Acids &amp; more</h3>
             ${acidFields("sa", d, titr)}
             <label>pH<input type="number" step="0.01" id="saPh" value="${v(d.ph)}"></label>
@@ -3215,31 +3213,23 @@
         <label class="notes">Note<textarea id="saNote" rows="2">${esc(ev.note || "")}</textarea></label>
         <div class="btns"><button id="saSave" class="go">Save</button><button id="saCancel">Cancel</button>
           ${isNew ? "" : '<button id="saDel" class="stop">Delete</button>'}</div></div>`;
-      const mode = () => (fb.querySelector('input[name="saMode"]:checked') || {}).value;
-      fb.querySelectorAll('input[name="saMode"]').forEach(r => r.onchange = () => {
-        $("saSgBox").hidden = mode() !== "sg"; $("saFlaskBox").hidden = mode() !== "flask";
-      });
-      $("saFlask").onchange = () => {
-        const f = flasks.find(x => x.name === $("saFlask").value);
-        if (f) { $("saEmpty").value = g3(f.empty_g); $("saWater").value = g3(f.water_g); }
-      };
       wireAcids("sa", titr);
+      wireWays("sa", ins, () => setDirty(true));
       fb.querySelectorAll("input, textarea, select").forEach(el => el.addEventListener("input", () => setDirty(true)));
       const close = () => { form = null; fb.innerHTML = ""; setDirty(false); };
       $("saCancel").onclick = close;
       const num = id => { const x = $(id).value.trim().replace(",", "."); return x === "" || isNaN(+x) ? null : +x; };
       const bodyOf = ts => {
-        const data = { sample: $("saSample").value, temp_c: num("saTemp"), abv: num("saAbv"), smv: num("saSmv"), brix: num("saBrix"),
+        const data = { sample: $("saSample").value, temp_c: num("saTemp"), brix: num("saBrix"), ...waysData("sa"),
                        ...acidData("sa", titr), ph: num("saPh"), glucose: num("saGlc") };
-        if (mode() === "sg") data.sg = num("saSg");
-        else Object.assign(data, { flask: $("saFlask").value, flask_empty_g: num("saEmpty"), flask_water_g: num("saWater"), flask_sample_g: num("saSample_g") });
         return { ts, kind: "analysis", data, note: $("saNote").value };
       };
       $("saTitr").onclick = () => {                              // to the titration, back with the acids
         const t0 = new Date($("saTs").value).getTime() / 1000, ts = isNaN(t0) ? Date.now() / 1000 : t0;
         setDirty(false); form = null;
-        window.titrationLink({ batch: b.id, name: b.name, event: ev.id ?? null, ts, what: "sake analysis", body: bodyOf(ts),
-          smv: num("saSmv"), abv: num("saAbv"), sample: SAMPLE_LBL[$("saSample").value] || "Sake", lab_id: d.lab_id || null,
+        const body = bodyOf(ts);
+        window.titrationLink({ batch: b.id, name: b.name, event: ev.id ?? null, ts, what: "sake analysis", body,
+          smv: body.data.smv ?? null, abv: body.data.abv ?? null, sample: SAMPLE_LBL[$("saSample").value] || "Sake", lab_id: d.lab_id || null,
           back: location.hash.slice(1) });
       };
       $("saSave").onclick = async () => {
@@ -3304,6 +3294,109 @@
     if (lab) out.lab_id = lab;                       // the titration record the acids came from
     return out;
   }
+
+  // ───────────────────────────────────────── ways of measuring (sake/analysis.py)
+  const WAYS_HELP = "Each measurement picks its ways. Density: pycnometer weights, an SG reading, a Baumé hydrometer or a nihonshu-do "
+    + "meter (both Japanese ones read at 15 °C against water at 4 °C); SG, Baumé and SMV follow from the one reading. ABV: from Brix "
+    + "and SG (with the calibration offsets) or measured directly (ebulliometer, distillation, digital meter, lab; with the dilution "
+    + "factor if the sample was diluted); with both, the one chosen counts and the other is shown as a comparison, and the settings "
+    + "suggest an ABV offset from them. A new measurement starts with the ways of the one before. ⇄ marks a change: values on "
+    + "either side may not be comparable (a Japanese hydrometer against room-temperature readings: about 0.1 Bé / 1 SMV); "
+    + "the ΔBé of that step gives no stall / fast warning. Columns: Density by, ABV from and ABV other way under Columns.";
+  // The density by a pycnometer, an SG reading or a Japanese hydrometer (15 °C,
+  // SG 15/4); the ABV from Brix + SG or measured directly, the other one kept as a
+  // comparison. A form starts with the ways of its entry, else those of the last
+  // measurement, else those set under Instruments.
+  const WAYS_STD = { density_by: "flask", abv_by: "brix_sg", abv_method: "ebulliometer" };
+  function wayLabel(ins, series, key, name) {
+    if (!key) return "–";
+    const L = (ins && ins.way_labels) || {};
+    const l = series === "density" ? Object.fromEntries(L.density || []) : L.abv_by || {};
+    return (l[key] || key) + (key === "other" && name ? ` (${name})` : "");
+  }
+  function waysStart(d, last, ins, isNew) {
+    const W = (ins && ins.ways) || WAYS_STD, methods = (((ins && ins.way_labels) || {}).abv || []).map(x => x[0]);
+    const read = [["sg", "sg"], ["flask_sample_g", "flask"], ["baume", "baume"], ["smv", "smv"]].find(([k]) => d[k] != null);
+    const lastM = last && [last.abv_by, last.abv_alt_by].find(k => methods.includes(k));
+    return {
+      density: d.density_by || (read && read[1]) || (last && last.density_by) || W.density_by,
+      abvBy: d.abv_by || (d.abv != null ? "measured" : !isNew ? "brix_sg"
+        : last && last.abv_by ? (last.abv_by === "brix_sg" ? "brix_sg" : "measured") : W.abv_by),
+      method: d.abv != null ? (d.abv_method || "") : lastM || W.abv_method,
+    };
+  }
+  function waysFields(p, d, w, ins, fl) {
+    const v = x => x == null ? "" : x, L = (ins && ins.way_labels) || {}, flasks = (ins && ins.flasks) || [];
+    const box = (k, html) => `<div id="${p}W_${k}"${w.density === k ? "" : " hidden"}>${html}</div>`;
+    const showA = w.abvBy === "measured" || d.abv != null;
+    return `<div class="mgroup"><h3>Density</h3>
+        <label>Measured with<select id="${p}DBy">${(L.density || []).map(([k, l]) =>
+          `<option value="${k}"${k === w.density ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
+        ${box("flask", `<label>Flask<select id="${p}Flask"><option value="">— weights below —</option>
+            ${flasks.map(x => `<option${x.name === fl.flask ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
+          <label>Empty [g]<input type="number" step="0.001" id="${p}Empty" value="${g3(fl.empty)}"></label>
+          <label>With water [g]<input type="number" step="0.001" id="${p}Water" value="${g3(fl.water)}"></label>
+          <label>With sample [g]<input type="number" step="0.001" id="${p}FSample" value="${g3(d.flask_sample_g)}"></label>`)}
+        ${box("sg", `<label>SG<input type="number" step="0.0001" id="${p}Sg" value="${v(d.sg)}"></label>`)}
+        ${box("baume", `<label>Baumé read [°Bé]<input type="number" step="0.1" id="${p}Be" value="${v(d.baume)}"></label>`)}
+        ${box("smv", `<label>SMV read<input type="number" step="0.5" id="${p}SmvR" value="${v(d.smv)}"></label>`)}
+        <div class="sub" id="${p}DSub"${(L.jp || []).includes(w.density) ? "" : " hidden"}>Read at 15 °C against water at 4 °C (SG 15/4, the Japanese standard).</div>
+      </div>
+      <div class="mgroup"><h3>Alcohol</h3>
+        <label class="chk"><input type="radio" name="${p}ABy" value="brix_sg"${w.abvBy === "measured" ? "" : " checked"}> ABV from Brix + SG</label>
+        <label class="chk"><input type="radio" name="${p}ABy" value="measured"${w.abvBy === "measured" ? " checked" : ""}> ABV measured</label>
+        <button type="button" class="linkbtn" id="${p}AShow"${showA ? " hidden" : ""}>+ ABV measured as a comparison</button>
+        <div id="${p}ABox"${showA ? "" : " hidden"}>
+          <label>Method<select id="${p}AM">${w.method === "" ? '<option value="" selected>not noted</option>' : ""}${(L.abv || []).map(([k, l]) =>
+            `<option value="${k}"${k === w.method ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
+          <label id="${p}ANameL"${w.method === "other" ? "" : " hidden"}>Name of the method<input id="${p}AName" maxlength="40" value="${esc(d.abv_name || "")}"></label>
+          <label><span id="${p}ALbl">ABV read [%]</span><input type="number" step="0.1" id="${p}Abv" value="${v(d.abv)}"></label>
+          <label>Dilution factor<input type="number" step="0.1" min="1" id="${p}AF" value="${v(d.abv_factor)}" placeholder="1 · diluted 1:1 = 2"></label>
+        </div>
+      </div>`;
+  }
+  function wireWays(p, ins, onChange) {
+    const L = (ins && ins.way_labels) || {}, flasks = (ins && ins.flasks) || [];
+    const aby = () => (document.querySelector(`input[name="${p}ABy"]:checked`) || {}).value;
+    const upd = () => {
+      const by = $(p + "DBy").value;
+      ["flask", "sg", "baume", "smv"].forEach(k => { const el = $(`${p}W_${k}`); if (el) el.hidden = by !== k; });
+      $(p + "DSub").hidden = !(L.jp || []).includes(by);
+      if (aby() === "measured") { $(p + "ABox").hidden = false; $(p + "AShow").hidden = true; }
+      $(p + "ALbl").textContent = aby() === "measured" ? "ABV read [%]" : "ABV read [%] (a comparison)";
+      $(p + "ANameL").hidden = $(p + "AM").value !== "other";
+    };
+    $(p + "DBy").addEventListener("change", () => { upd(); onChange(); });
+    document.querySelectorAll(`input[name="${p}ABy"]`).forEach(r => r.addEventListener("change", () => { upd(); onChange(); }));
+    $(p + "AM").addEventListener("change", () => { upd(); onChange(); });
+    $(p + "AShow").onclick = () => { $(p + "ABox").hidden = false; $(p + "AShow").hidden = true; $(p + "Abv").focus(); };
+    $(p + "Flask").addEventListener("change", () => {
+      const x = flasks.find(f => f.name === $(p + "Flask").value);
+      if (x) { $(p + "Empty").value = g3(x.empty_g); $(p + "Water").value = g3(x.water_g); }
+      onChange();
+    });
+    upd();
+  }
+  function waysData(p) {
+    const n = id => numIn($(p + id)), by = $(p + "DBy").value;
+    const out = { density_by: by, abv_by: (document.querySelector(`input[name="${p}ABy"]:checked`) || {}).value || "brix_sg" };
+    if (by === "flask") Object.assign(out, { flask: $(p + "Flask").value, flask_empty_g: n("Empty"),
+                                             flask_water_g: n("Water"), flask_sample_g: n("FSample") });
+    else if (by === "sg") out.sg = n("Sg");
+    else if (by === "baume") out.baume = n("Be");
+    else if (by === "smv") out.smv = n("SmvR");
+    const a = n("Abv");
+    if (a != null) {
+      out.abv = a;
+      if ($(p + "AM").value) out.abv_method = $(p + "AM").value;
+      if (out.abv_method === "other" && $(p + "AName").value.trim()) out.abv_name = $(p + "AName").value.trim();
+      if (n("AF") != null) out.abv_factor = n("AF");
+    }
+    return out;
+  }
+  // "Measured another way than before …" of a row's method_change (sake/analysis.py)
+  const changeText = c => `Measured another way than before: ${c.from_label} → ${c.to_label}; values on either side may not be comparable.`
+    + (c.basis ? " Different reference (15/4 °C vs. room temperature): about 0.1 Bé / 1 SMV apart." : "");
 
   // ───────────────────────────────────────── tastings (sake/tasting.py)
   const TASTE_HELP = "A tasting in the steps of a systematic tasting: context, appearance, nose, palate, conclusion "
@@ -3821,12 +3914,21 @@
       vi.innerHTML = `
         <section class="card">
           <div class="card-head"><div class="htitle"><h2>Instruments</h2>
-            <span class="help" data-tip="Flasks (pycnometers) fill their weights into the measurement form; tares are offered when weighing rice lots and can be changed per weighing. Calibration offsets are copied into each new batch and can be changed there.">?</span></div>
+            <span class="help" data-tip="Flasks (pycnometers) fill their weights into the measurement form; tares are offered when weighing rice lots and can be changed per weighing. Calibration offsets are copied into each new batch and can be changed there. Ways of measuring: what the first measurement of a batch starts with; later ones start with the ways of the measurement before, and each measurement can pick its own (a change is marked: values on either side may not be comparable).">?</span></div>
             <span class="dirtyhint" hidden>unsaved changes</span></div>
           <div class="mgroups">
             <div class="mgroup"><h3>Calibration for new batches</h3>
               <label>Brix offset [°Bx] (added to each reading)<input type="number" step="0.1" data-k="brix_offset" value="${ins.brix_offset}"></label>
               <label>ABV offset [%] (added to the result)<input type="number" step="0.1" data-k="abv_offset" value="${ins.abv_offset}"></label>
+            </div>
+            <div class="mgroup"><h3>Ways of measuring</h3>
+              <label>Density by<select data-w="density_by">${ins.way_labels.density.map(([k, l]) =>
+                `<option value="${k}"${k === ins.ways.density_by ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
+              <label>ABV<select data-w="abv_by">${[["brix_sg", "from Brix + SG"], ["measured", "measured"]].map(([k, l]) =>
+                `<option value="${k}"${k === ins.ways.abv_by ? " selected" : ""}>${l}</option>`).join("")}</select></label>
+              <label>ABV measured with<select data-w="abv_method">${ins.way_labels.abv.map(([k, l]) =>
+                `<option value="${k}"${k === ins.ways.abv_method ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
+              <div class="sub">For the first measurement of a batch; each measurement can pick its own.</div>
             </div>
             <div class="mgroup"><h3>Titration (acidity, amino acidity)</h3>
               <label>Sample [ml]<input type="number" step="1" min="0" data-tt="sample_ml" value="${ins.titration.sample_ml}"></label>
@@ -3860,6 +3962,7 @@
       lockView(vi);
       vi.querySelectorAll("[data-k]").forEach(el => el.oninput = () => { ins[el.dataset.k] = el.value; setDirty(true); });
       vi.querySelectorAll("[data-tt]").forEach(el => el.oninput = () => { ins.titration[el.dataset.tt] = el.value; setDirty(true); });
+      vi.querySelectorAll("[data-w]").forEach(el => el.onchange = () => { ins.ways[el.dataset.w] = el.value; setDirty(true); });
       vi.querySelectorAll("[data-f]").forEach(el => el.oninput = () => {
         const [i, k] = el.dataset.f.split(".");
         ins.flasks[+i][k] = k === "name" ? el.value : (el.value === "" ? null : +el.value);

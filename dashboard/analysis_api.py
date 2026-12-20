@@ -134,7 +134,8 @@ def analysis_view():
         currency = BR._currency(c)
     return jsonify(BR.B._finite({
         "axis": axis, "currency": currency, "min_n": M.MIN_N, "sd_floor": M.SD_FLOOR, "references": refs,
-        "batches": [{k: b[k] for k in ("id", "name", "status", "started", "tomezoe_ts", "origin")} for b in batches],
+        "batches": [{**{k: b[k] for k in ("id", "name", "status", "started", "tomezoe_ts", "origin")},
+                     "ways": M.ways(b["rows"])} for b in batches],
         "courses": {k: {"label": M.COURSES[k][0], "unit": M.COURSES[k][1], **v} for k, v in M.courses(batches, axis).items()},
         "figures": M.figure_table(figs), "ssi": {bid: f.get("ssi") for bid, f in figs.items()}}))
 

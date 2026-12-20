@@ -64,8 +64,9 @@ class Analyses(unittest.TestCase):
         d = B.clean_data("analysis", {"sample": "nope", "abv": "16.5", "smv": 4, "acidity": 1.6})
         self.assertEqual(d, {"abv": 16.5, "smv": 4.0, "acidity": 1.6})
         r = FN.analysis_row({"id": 1, "ts": 5, "data": d})
-        self.assertEqual((r["abv"], r["abv_source"], r["smv"], r["smv_source"], r["baume"], r["sg"]),
-                         (16.5, "measured", 4.0, "measured", -0.4, None))
+        self.assertEqual((r["abv"], r["abv_source"], r["smv"], r["smv_source"], r["baume"], r["density_by"], r["abv_by"]),
+                         (16.5, "measured", 4.0, "measured", -0.4, "smv", "measured"))
+        self.assertAlmostEqual(r["sg"], 1443 / 1447)              # the SMV reading gives the SG
         r = FN.analysis_row({"id": 2, "ts": 6, "data": B.clean_data("analysis", {"brix": 8.0, "sg": 0.995})},
                             brix_offset=0.2, abv_offset=0.5)
         self.assertEqual((r["smv"], r["smv_source"], r["baume"], r["abv_source"]), (7.3, "calculated", -0.73, "calculated"))
@@ -75,7 +76,7 @@ class Analyses(unittest.TestCase):
         self.assertAlmostEqual(r["sg"], 0.995)
         s = FN.summary([{"id": 1, "ts": 5, "kind": "analysis", "data": d},
                         {"id": 2, "ts": 9, "kind": "analysis", "data": {"acidity": 1.7, "ph": 4.2}}])
-        self.assertEqual({k: v["value"] for k, v in s["latest"].items()},
+        self.assertEqual({k: v["value"] for k, v in s["latest"].items() if k != "sg"},
                          {"abv": 16.5, "smv": 4.0, "baume": -0.4, "acidity": 1.7, "ph": 4.2})
 
 
@@ -109,7 +110,7 @@ class Api(unittest.TestCase):
         sh = dict(X.sheets(c.get(f"/api/batches/{bid}").get_json(), a, [], {"tasks": [], "anchors": []}, []))
         rows = sh["After pressing"]
         self.assertEqual([r[1] for r in rows[1:3]], ["Pressing", "Racking"])
-        self.assertEqual(rows[-1][1:6], ["genshu", 12.9, "calculated", 5.8, "calculated"])
+        self.assertEqual(rows[-1][1:8], ["genshu", 12.9, "Brix + SG", None, 5.8, "calculated", "SG"])
         x = c.get(f"/api/batches/{bid}/export.xlsx")
         self.assertEqual(x.status_code, 200)
 

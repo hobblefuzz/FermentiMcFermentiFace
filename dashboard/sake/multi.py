@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import math
 
+from . import analysis as A
 from . import tasting as TS
 
 DAY = 86400.0
@@ -165,6 +166,20 @@ def band(per_batch: dict[int, dict[int, float]]) -> list[dict]:
     """Per whole day the spread over the batches: {x, n, mean, sd, min, max}."""
     days = sorted({d for g in per_batch.values() for d in g})
     return [{"x": d, **stats([g[d] for g in per_batch.values() if d in g])} for d in days]
+
+
+def ways(rows: list[dict]) -> dict:
+    """How the valid measurements of a batch were measured: {"density": [labels], "abv": [labels]},
+    in the order of first use (sake/analysis.py ways)."""
+    out = {"density": [], "abv": []}
+    for r in rows:
+        if r.get("excluded"):
+            continue
+        for series, key, name in (("density", r.get("density_by"), ""), ("abv", r.get("abv_by"), r.get("abv_name") or "")):
+            label = A.way_label(series, key, name) if key else None
+            if label and label not in out[series]:
+                out[series].append(label)
+    return out
 
 
 def courses(batches: list[dict], axis: str = "mday") -> dict:

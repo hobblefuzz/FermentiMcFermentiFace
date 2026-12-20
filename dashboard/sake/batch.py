@@ -65,8 +65,10 @@ RICE_STAGES = {"kakemai": ("soaked", "steamed"), "koji": RICE.STAGES}
 
 # Readings of a measurement, all optional. Acidity and amino acidity as
 # san-do / amino-san-do; titrated, the NaOH used (acid_ml, amino_ml) is kept
-# with the setup and gives the san-do (sake/calc.py acids).
-MEASUREMENT_FIELDS = ("brix", "flask_empty_g", "flask_water_g", "flask_sample_g", "sg",
+# with the setup and gives the san-do (sake/calc.py acids). The density as
+# pycnometer weights, SG, or a Baumé / nihonshu-do reading (baume, smv); abv:
+# measured directly. The ways (analysis.WAY_KEYS) say which counts.
+MEASUREMENT_FIELDS = ("brix", "flask_empty_g", "flask_water_g", "flask_sample_g", "sg", "baume", "smv", "abv",
                       "temp_c", "acidity", "amino")
 
 # Per batch, editable at any time (not part of the frozen plan).
@@ -144,7 +146,7 @@ def _clean_data(kind: str, data: dict) -> dict:
         out = {k: v for k, v in out.items() if v is not None}
         if _text(data.get("flask")):
             out["flask"] = _text(data.get("flask"))
-        return CALC.acids(data, out)
+        return {**CALC.acids(data, out), **A.clean_ways(data)}
     if kind == "rice":
         k = data.get("kind") if data.get("kind") in RICE_KINDS else "kakemai"
         weights = data.get("weights") if isinstance(data.get("weights"), dict) else {}
@@ -216,8 +218,10 @@ def _clean_data(kind: str, data: dict) -> dict:
 
 def check_event(kind: str, data: dict, note: str) -> str | None:
     """Why an event cannot be stored, or None."""
-    if kind == "measurement" and not data:
-        return "enter at least one reading"
+    if kind == "measurement":
+        if not any(k not in A.WAY_KEYS and k != "flask" for k in data):
+            return "enter at least one reading"
+        return A.check_ways(data)
     if kind == "note" and not note.strip():
         return "the note is empty"
     if kind == "rice":
@@ -597,12 +601,7 @@ def settings(batch: dict, adds: list[dict] | None = None, reference: dict | None
 
 
 def measurement(ev: dict) -> A.Measurement:
-    d = ev.get("data") or {}
-    return A.Measurement(
-        ts=float(ev["ts"]), brix=d.get("brix"),
-        flask_empty_g=d.get("flask_empty_g"), flask_water_g=d.get("flask_water_g"),
-        flask_sample_g=d.get("flask_sample_g"), sg=d.get("sg"),
-        excluded=bool(ev.get("excluded")), note=ev.get("note") or "")
+    return A.Measurement.of(ev["ts"], ev.get("data") or {}, bool(ev.get("excluded")), ev.get("note") or "")
 
 
 def _measurements(events):
@@ -849,7 +848,9 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
         warnings.append(("floor_above_target", f"At this pace Baumé levels out at {fc.decay.floor_be:.2f}, "
                                                f"above the target {target_be:.2f}."))
 
+    warnings += method_warnings(rows)
     tome_logged = any(a["stage"] == plan["tome_stage"] for a in adds)
+    finishing = FN.summary(events, s.brix_offset, s.abv_offset)
     if adds and not tome_logged and not pressed and valid and valid[-1].moromi_day and valid[-1].moromi_day >= 1:
         warnings.append(("tome_not_logged",
                          f"{plan['tome_stage']} is not logged yet: moromi days count from its planned day."))
@@ -873,7 +874,8 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
         "reference": ref,
         "notes": [{"id": e.get("id"), "ts": e["ts"], "note": e.get("note") or ""}
                   for e in events if e.get("kind") == "note"],
-        "finishing": FN.summary(events, s.brix_offset, s.abv_offset),
+        "finishing": finishing,
+        "abv_check": A.abv_check(_abv_pairs(rows, finishing["analyses"]), s.abv_offset),
         "tastings": TS.summary(events),
         "forecast": {
             "target_be": target_be,
@@ -897,6 +899,37 @@ def analyze(batch: dict, events: list[dict], temps=None, now: float | None = Non
         "warnings": [t for _, t in warnings],
         "warning_codes": [c for c, _ in warnings],
     })
+
+
+def method_warnings(rows) -> list[tuple[str, str]]:
+    """A warning per series measured another way than before (the last change)."""
+    out = []
+    for series, what in (("density", "Density (Baumé, SMV)"), ("abv", "ABV")):
+        ch = [r for r in rows if not r.excluded and (r.method_change or {}).get(series)]
+        if not ch:
+            continue
+        last, c = ch[-1], ch[-1].method_change[series]
+        when = (f"moromi day {int(last.moromi_day)}" if last.moromi_day is not None and last.moromi_day >= 1
+                else f"day {int(last.day)}")
+        more = f", {len(ch)} changes" if len(ch) > 1 else ""
+        text = (f"{what}: measured another way since {when} ({c['from_label']} → {c['to_label']}{more}); "
+                "values before and after may not be comparable.")
+        if c["basis"]:
+            text += " Different reference (15/4 °C vs. room temperature): about 0.1 Bé / 1 SMV apart."
+        out.append((f"method_{series}", text))
+    return out
+
+
+def _abv_pairs(rows, analyses) -> list[tuple[float, float]]:
+    """(measured, from Brix + SG) of the valid measurements and the analyses that have both."""
+    out = []
+    for r in [{"abv": r.abv, "abv_by": r.abv_by, "abv_alt": r.abv_alt, "abv_alt_by": r.abv_alt_by}
+              for r in rows if not r.excluded] + list(analyses):
+        if r["abv"] is None or r["abv_alt"] is None or A.ABV_FORMULA not in (r["abv_by"], r["abv_alt_by"]):
+            continue
+        calc, read = (r["abv"], r["abv_alt"]) if r["abv_by"] == A.ABV_FORMULA else (r["abv_alt"], r["abv"])
+        out.append((read, calc))
+    return out
 
 
 def preview(batch: dict, events: list[dict], draft: dict, reference: dict | None = None) -> dict | None:

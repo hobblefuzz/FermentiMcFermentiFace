@@ -106,6 +106,17 @@
     if (picked.size >= 2) await results([...picked]);
   }
 
+  // batches measured in different ways (sake/multi.py ways): their values may not be comparable
+  function waysHint(B, key) {
+    const series = key === "abv" ? "abv" : ["baume", "smv", "bmd", "delta_be"].includes(key) ? "density" : null;
+    if (!series) return "";
+    const by = {};
+    B.forEach(b => ((b.ways || {})[series] || []).forEach(l => (by[l] = by[l] || []).push(b.name)));
+    const ls = Object.keys(by);
+    return ls.length < 2 ? "" : `<p class="hint warnc">⚠ ${series === "abv" ? "ABV" : "Density"} measured in different ways:
+      ${ls.map(l => `${esc(l)} (${by[l].map(esc).join(", ")})`).join("; ")}. Their values may not be comparable.</p>`;
+  }
+
   // ───────── the analysis of the picked batches
   let D = null, Dkey = "";
   async function results(ids) {
@@ -138,7 +149,8 @@
           ${st.hi.map(id => `<span class="lgi">${no(id)} ${esc(B.find(b => b.id === id).name)}</span>`).join("")}
           ${refOk && st.ref ? `<span class="lgi dash"><i style="--c:${REF}"></i>reference</span>` : ""}</div>
         <p class="hint">${n2 ? `${n2} day${n2 === 1 ? "" : "s"} with values of ${D.min_n} or more batches.` : `No day with values of ${D.min_n} batches yet.`}
-          Between two measurements a straight line; nothing beyond a batch's first and last measurement. Hover the chart for the values of a day.</p>`
+          Between two measurements a straight line; nothing beyond a batch's first and last measurement. Hover the chart for the values of a day.</p>
+        ${waysHint(B, st.key)}`
         : '<p class="hint">None of these batches has values for this yet.</p>'}
       </section>
       <section class="card">

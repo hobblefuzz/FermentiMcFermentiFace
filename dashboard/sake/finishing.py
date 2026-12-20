@@ -35,9 +35,9 @@ from .numeric import xround
 STEPS = {"oribiki": "Racking", "filtration": "Filtration", "hiire": "Pasteurisation", "storage": "Maturation",
          "bottling": "Bottling", "other": "Other step"}
 SAMPLES = {"genshu": "Genshu (undiluted)", "diluted": "Diluted", "stored": "Stored", "bottled": "Bottled"}
-NUMS = ("brix", "sg", "flask_empty_g", "flask_water_g", "flask_sample_g", "abv", "smv",
+NUMS = ("brix", "sg", "flask_empty_g", "flask_water_g", "flask_sample_g", "baume", "abv", "smv",
         "acidity", "amino", "ph", "glucose", "temp_c")
-READINGS = ("brix", "sg", "flask_sample_g", "abv", "smv", "acidity", "amino", "ph", "glucose")
+READINGS = ("brix", "sg", "flask_sample_g", "baume", "abv", "smv", "acidity", "amino", "ph", "glucose")
 MAX_BOTTLE_ROWS = 10
 
 
@@ -100,11 +100,11 @@ def clean_analysis(data) -> dict:
         out["sample"] = d["sample"]
     if _text(d.get("flask")):
         out["flask"] = _text(d.get("flask"))
-    return CALC.acids(d, out)
+    return {**CALC.acids(d, out), **A.clean_ways(d)}
 
 
 def check_analysis(d: dict) -> str | None:
-    return None if any(k in d for k in READINGS) else "enter at least one value"
+    return A.check_ways(d) if any(k in d for k in READINGS) else "enter at least one value"
 
 
 def bottled_l(d: dict) -> float:
@@ -115,26 +115,25 @@ def bottled_l(d: dict) -> float:
 
 
 def analysis_row(ev: dict, brix_offset=0.0, abv_offset=0.0) -> dict:
-    """An analysis with SG, Baumé, SMV and ABV: measured where entered, else
-    computed from Brix and SG (with the batch's calibration offsets)."""
+    """An analysis with SG, Baumé, SMV and ABV by the ways of its readings
+    (sake/analysis.py): the density by a pycnometer, SG or a hydrometer, the
+    ABV measured or from Brix and SG (with the batch's calibration offsets).
+    *_source: "measured" where read, "calculated" where computed."""
     d = ev.get("data") or {}
-    m = A.Measurement(ts=float(ev["ts"]), brix=d.get("brix"), flask_empty_g=d.get("flask_empty_g"),
-                      flask_water_g=d.get("flask_water_g"), flask_sample_g=d.get("flask_sample_g"), sg=d.get("sg"))
-    sg = m.specific_gravity()
+    m = A.Measurement.of(ev["ts"], d)
+    sg, calc = m.specific_gravity(), None
     row = {"id": ev.get("id"), "ts": ev["ts"], "sample": d.get("sample"), "note": ev.get("note") or "", "data": d,
-           "sg": sg, "baume": None, "smv": d.get("smv"), "smv_source": "measured" if d.get("smv") is not None else None,
-           "abv": d.get("abv"), "abv_source": "measured" if d.get("abv") is not None else None}
+           "sg": sg, "baume": None, "smv": None, "density_by": None}
     for k in ("acidity", "amino", "ph", "glucose", "temp_c", "brix"):
         row[k] = d.get(k)
     if sg is not None:
-        row["baume"] = A.baume(sg)
-        if row["smv"] is None:
-            row["smv"], row["smv_source"] = A.smv(sg), "calculated"
-        if row["abv"] is None and d.get("brix") is not None:
-            row["abv"] = xround(A.abv_from_brix_sg(d["brix"] + brix_offset, sg) + abv_offset, 1)
-            row["abv_source"] = "calculated"
-    elif row["smv"] is not None:
-        row["baume"] = xround(-row["smv"] / 10, 2)
+        row.update(baume=A.baume(sg), smv=A.smv(sg), density_by=m.density_method())
+        if d.get("brix") is not None:
+            calc = xround(A.abv_from_brix_sg(d["brix"] + brix_offset, sg) + abv_offset, 1)
+    row["abv"], row["abv_by"], row["abv_alt"], row["abv_alt_by"] = A.pick_abv(m, calc)
+    row["abv_name"] = m.abv_name if "other" in (row["abv_by"], row["abv_alt_by"]) else ""
+    row["smv_source"] = None if row["smv"] is None else "measured" if row["density_by"] == "smv" else "calculated"
+    row["abv_source"] = None if row["abv"] is None else "calculated" if row["abv_by"] == A.ABV_FORMULA else "measured"
     return row
 
 
