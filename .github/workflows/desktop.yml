@@ -1,0 +1,51 @@
+# The desktop app (dashboard/desktop) for Windows, Linux and macOS: started by
+# hand (Actions → Desktop apps → Run workflow). Each system builds its package
+# and starts it once (build.py --smoke); the packages are attached to the run
+# as artifacts for 30 days. Not signed.
+name: Desktop apps
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, target: windows-x64 }
+          - { os: ubuntu-22.04, target: linux-x64 }        # older glibc: runs on more distributions
+          - { os: macos-15, target: macos-arm64 }
+          - { os: macos-15-intel, target: macos-x64 }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Tk for the small window (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tk8.6
+          python -c "import tkinter; tkinter.Tcl()"
+      - name: Install
+        run: python -m pip install -r dashboard/desktop/requirements.txt
+      - name: Tests (Linux)
+        if: runner.os == 'Linux'
+        working-directory: dashboard
+        run: python -m unittest discover -s tests
+      - name: Build and check
+        run: python dashboard/desktop/build.py --smoke
+      - uses: actions/upload-artifact@v7
+        with:
+          name: FermentiMcFermentiFace-${{ matrix.target }}
+          path: |
+            dashboard/desktop/dist/*.zip
+            dashboard/desktop/dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 30
