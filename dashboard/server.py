@@ -25,6 +25,10 @@ Endpoints:
   /api/ha                    Home Assistant as a data source: trackers, koji values (ha_source.py)
   /api/timers                soaking / steaming / free timers, kept on the server (timers.py)
   GET  /                     live status page
+
+Environment: FMCFF_DATA  the data folder (default: data/ next to this file);
+FMCFF_DESKTOP=1  run by the desktop app (desktop/app.py, desktop_mode.py): on
+127.0.0.1 only, the Devices part off at first, no shutdown / reboot.
 """
 
 import os
@@ -51,9 +55,11 @@ import openapi
 import brewing
 import prefs
 import home
+import desktop_mode
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DATA = os.path.join(HERE, "data")
+DATA = os.environ.get("FMCFF_DATA") or os.path.join(HERE, "data")
+DESKTOP = os.environ.get("FMCFF_DESKTOP") == "1"
 os.makedirs(DATA, exist_ok=True)
 # a restore uploaded before the restart is applied first, before anything reads data/
 backup.init(DATA, schema=lambda: brewing.SCHEMA_VERSION)
@@ -67,6 +73,8 @@ TRACKER_CFG_FILE = os.path.join(DATA, "tracker_config.json")  # per-tracker sett
 app = Flask(__name__)
 app.config["TEMPLATES_AUTO_RELOAD"] = True   # pick up index.html edits without a restart
 app.jinja_env.auto_reload = True
+if DESKTOP:
+    desktop_mode.init(app, DATA)   # before auth: this computer only, the app's cookie
 auth.init(app, DATA)        # tokens, optional password (off by default)
 
 # recipe templates + batches (data/brewing.db); batch temperatures come from the tracker log
@@ -77,7 +85,7 @@ app.register_blueprint(brewing.bp)
 app.register_blueprint(backup.bp)
 app.register_blueprint(openapi.bp)
 app.register_blueprint(mcp_server.bp)
-prefs.init(DATA)               # dashboard-wide view settings (Devices on / off)
+prefs.init(DATA, devices=not DESKTOP)   # dashboard-wide view settings (Devices on / off)
 app.register_blueprint(prefs.bp)
 app.register_blueprint(home.bp)   # Home page (start page): attention, batches, tasks, devices, tastings, cellar
 if RESTORED:
@@ -443,8 +451,10 @@ POWER_CMDS = {"shutdown": "poweroff", "reboot": "reboot"}
 def _power_allowed():
     """True if the service user may run poweroff/reboot via sudo without a
     password (sudoers rule, see README).  Not the case in the server
-    container, where the service runs without sudo."""
+    container, where the service runs without sudo, nor in the desktop app."""
     sudo = shutil.which("sudo")
+    if DESKTOP:
+        return False
     if not sudo:
         return False
     try:
@@ -720,13 +730,18 @@ def index():
     static = os.path.join(HERE, "static")
     v = int(max(os.path.getmtime(os.path.join(static, f))
                 for f in os.listdir(static) if f.endswith((".js", ".css"))))
-    return render_template("index.html", v=v, prefs=prefs.load(), me=auth.me())
+    return render_template("index.html", v=v, prefs=prefs.load(), me=auth.me(), desktop=DESKTOP)
 
 
-if __name__ == "__main__":
+def background():
+    """The server's background threads (also started by the desktop app)."""
     backup.scheduler()          # daily USB backup, where set up
     integrations.scheduler(app) # sends to MQTT / InfluxDB, where switched on
     notify.scheduler(app)       # push notifications, where switched on
     timers.scheduler()          # timers that run out: push
     ha_source.scheduler()       # reads Home Assistant, where switched on
-    app.run(host="0.0.0.0", port=8080)
+
+
+if __name__ == "__main__":
+    background()
+    app.run(host="127.0.0.1" if DESKTOP else "0.0.0.0", port=8080)

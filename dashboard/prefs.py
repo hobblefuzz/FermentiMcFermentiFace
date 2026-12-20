@@ -38,9 +38,11 @@ THEMES = ("dark", "light", "auto")
 DATA = None
 
 
-def init(data_dir: str):
+def init(data_dir: str, devices: bool = True):
+    """devices: the Devices part at first (off in the desktop app)."""
     global DATA
     DATA = data_dir
+    DEFAULTS["devices"] = devices
 
 
 def load() -> dict:

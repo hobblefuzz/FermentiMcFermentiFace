@@ -314,6 +314,7 @@
   </div>
 
   <script>window.PREFS = {{ prefs|tojson }}; window.ME = {{ me|tojson }};</script>
+  {% if desktop %}<script src="/static/desktop.js?v={{ v }}"></script>{% endif %}
   <script src="/static/role.js?v={{ v }}"></script>
   <script src="/static/app.js?v={{ v }}"></script>
   <script src="/static/charts.js?v={{ v }}"></script>

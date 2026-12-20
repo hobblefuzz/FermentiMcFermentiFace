@@ -498,8 +498,14 @@ def _stash_users():
         os.replace(p + ".tmp", p)
 
 
+RESTART = None      # the desktop app: a function that restarts the app (desktop/app.py)
+
+
 def _restart_later(delay=0.5):
-    """Under systemd (Restart=always) the server ends itself and comes back."""
+    """Under systemd (Restart=always) the server ends itself and comes back;
+    the desktop app restarts itself."""
+    if RESTART is not None:
+        return RESTART()
     if not os.environ.get("INVOCATION_ID"):
         return False
     threading.Timer(delay, lambda: os._exit(0)).start()
@@ -518,7 +524,7 @@ def status(now: float | None = None) -> dict:
                 "mount": MOUNT, "folder": FOLDER, "ok": u.get("ok"), "error": u.get("error"), "try": u.get("try")},
             "last": last, "due": bool(s["remind"] and (not last or now - last > s["remind_hours"] * 3600)),
             "files": data_files(), "restore": st["restore"], "pending": os.path.exists(_pending()),
-            "managed": bool(os.environ.get("INVOCATION_ID"))}
+            "managed": bool(os.environ.get("INVOCATION_ID")) or RESTART is not None}
 
 
 @bp.route("/api/backup")

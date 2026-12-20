@@ -850,7 +850,8 @@ if ($("delProf")) $("delProf").onclick = async () => {
 };
 
 $("logToggle").onclick = async () => { await fetch("/api/logging/toggle", { method: "POST" }); pollStatus(); };
-$("csvExport").onclick = () => { location.href = "/api/export.csv"; };
+const saveFile = href => window.saveFile ? window.saveFile(href) : (location.href = href);   // desktop.js: as a download
+$("csvExport").onclick = () => saveFile("/api/export.csv");
 $("plotReset").onclick = async () => {
   if (!confirm("Permanently delete all logged data (plot + CSV)?")) return;
   await fetch("/api/log/reset", { method: "POST" });
@@ -903,7 +904,7 @@ $("mRanges").querySelectorAll("button").forEach(b => b.onclick = () => {
   b.classList.add("active"); mRangeMin = +b.dataset.min; pollMoromi();
 });
 $("mCsv").onclick = () => {
-  location.href = "/api/track/export.csv?device=" + encodeURIComponent(mDevice);
+  saveFile("/api/track/export.csv?device=" + encodeURIComponent(mDevice));
 };
 $("mPlotReset").onclick = async () => {
   // Name the device — with several trackers this button is easy to misfire.

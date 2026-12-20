@@ -29,3 +29,7 @@ docs/*.xlsx
 
 # Exported logs dropped in for analysis (dashboard CSV downloads)
 *_log.csv
+
+# Desktop app builds
+dashboard/desktop/build/
+dashboard/desktop/dist/
