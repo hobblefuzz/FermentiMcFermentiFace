@@ -10,12 +10,18 @@ batches side by side.
                                        comma; ?point=1 for a decimal point)
   POST /api/analysis/reference         {ids, name}: a new reference course from the
                                        Baumé and ABV spread over the moromi day
-  GET  /api/analysis/variables?ids=…   the quantities (sake/catalogue.py: group, unit, core,
-                                       search words, help) and one value per batch of each
-  GET  /api/analysis/variables.csv?ids=…  the same as CSV (a row per batch)
+  GET  /api/analysis/variables?ids=…&keys=…
+                                       the quantities (sake/catalogue.py: group, unit, core,
+                                       search words, help; the families from the data of these
+                                       batches, the families with a number) and one value per
+                                       batch of each; keys: families with a number to compute
+                                       (e.g. at_day:baume:10)
+  GET  /api/analysis/variables.csv?ids=…  the core quantities, a row per batch; &long=1: every
+                                       quantity with a value, a row per batch and quantity
   GET  /api/analysis/correlation?ids=…&x=…&y=…&method=spearman|pearson&control=…
                                        two quantities over the batches (sake/correlation.py)
   GET  /api/analysis/matrix?ids=…&vars=a,b,…&method=…   every pair of up to MAX_VARS quantities
+Quantity keys of a family carry names percent-encoded (sake/catalogue.py): in a URL, encode the key once more.
   GET  /api/analysis/days?ids=…&x=…&y=…&xmode=value|change&ymode=…&lag=0..3&method=…
                                        two day values within the batches (sake/multi.py DAY_VARS,
                                        sake/correlation.py within)
@@ -29,6 +35,7 @@ import time
 from flask import Response, jsonify, request
 
 import brewing as BR
+import inventory_api
 import trace_api
 from sake import catalogue as CAT
 from sake import correlation as CR
@@ -38,8 +45,7 @@ from sake import reference as RF
 bp = BR.bp
 LIVE = BR.LIVE
 MAX_VARS = 15                   # quantities in one matrix
-_FIGS = {}                      # batch id -> (signature, figures): the analysis of a batch is not cheap
-_ROWS = {}                      # batch id -> (signature, analysis rows): for the day values
+_CACHE = {}                     # batch id -> (signature, entry): the analysis of a batch is not cheap
 
 
 def _ids(v) -> list[int]:
@@ -59,13 +65,90 @@ def _started_rows(c, ids: list[int]) -> list:
     return [rows[i] for i in ids if i in rows]
 
 
-def _analyze(c, row) -> tuple[dict, dict]:
-    """(batch dict, analysis payload) as the batch view gets them."""
+def _analyze(c, row) -> tuple[dict, dict, list, dict]:
+    """(batch dict, analysis payload, events, snapshots) as the batch view gets them."""
     batch = BR._batch(row)
     evs, snap = BR._events(c, batch["id"]), BR._snapshots(c, batch["id"])
     a = BR.B.analyze(batch, evs, BR._tracker_temps(batch, snap), now=time.time(), currency=BR._currency(c),
                      reference=BR._ref_for(c, batch["plan"]), inv=BR._inv(c, batch))
-    return batch, a
+    return batch, a, evs, snap
+
+
+def _common(c) -> dict:
+    """What the figures of every batch take from the inventory (sake/multi.py figures ctx): item
+    categories, the water items as sources (by uid and by name), the fields of each category."""
+    waters = {}
+    for w in inventory_api.waters(c):
+        waters.setdefault(w["name"], w)
+        if w.get("uid"):
+            waters[w["uid"]] = w
+    return {"items": {r["id"]: r["category"] for r in c.execute("SELECT id, category FROM inv_items")},
+            "waters": waters, "fields": {k: x["fields"] for k, x in inventory_api._cats(c).items()}}
+
+
+def _inv_lots(c, a: dict) -> dict:
+    """The inventory lots a batch took rice, koji-kin and extras from: {lot id: {category, kind, values}}
+    (values: the item's fields, the lot's own over them)."""
+    ids = set()
+    for x in a.get("lots") or []:
+        ids |= {r.get("inv_lot") for r in (x.get("lots") or []) + (x.get("kin_lots") or [])}
+    for x in a.get("additions") or []:
+        ids |= {r.get("inv_lot") for e in x.get("extras") or [] for r in e.get("lots") or []}
+    ids = sorted(i for i in ids if isinstance(i, int))
+    out = {}
+    for r in c.execute(f"SELECT l.id, l.data AS ld, i.category, i.data AS idata FROM inv_lots l JOIN inv_items i "
+                       f"ON i.id=l.item_id WHERE l.id IN ({','.join('?' * len(ids))})", ids) if ids else []:
+        idata = json.loads(r["idata"] or "{}")
+        out[r["id"]] = {"category": r["category"], "kind": idata.get("kind"),
+                        "values": {**idata, **json.loads(r["ld"] or "{}")}}
+    return out
+
+
+def _koji_runs(batch, evs, snap) -> dict:
+    """The key figures of the koji runs linked to the batch's koji lots (sake/koji.py stats): {lot id: stats}."""
+    out, runs = {}, None
+    for x in BR.B.lots(batch, evs):
+        if x["kind"] != "koji":
+            continue
+        s = snap["koji"].get(x["id"])
+        if s:                                           # brought along from an import
+            out[x["id"]] = BR.K.stats(s["series"], s["t0"], s["t1"])
+            continue
+        lnk = BR.K.link(x.get("run"))
+        if not lnk:
+            continue
+        if lnk["t1"] is None and runs is None:
+            runs = BR._runs()
+        t0, t1, _ = BR.K.resolve(lnk, runs or [], time.time())
+        try:
+            series, _ = BR.SERIES(t0, t1) if BR.SERIES else ([], [])
+        except Exception as e:
+            print("[analysis] fermenter series:", e)
+            continue
+        out[x["id"]] = BR.K.stats(series, t0, t1)
+    return out
+
+
+def _entry(c, row, common) -> dict:
+    """A started batch for the analysis, from a cache while nothing changed (a running batch: at most ten
+    minutes old, its tracker logs on): batch, analysis payload, key figures, families from its data."""
+    ev = c.execute("SELECT COUNT(*), MAX(updated), MAX(deleted) FROM batch_events WHERE batch_id=?", (row["id"],)).fetchone()
+    inv = c.execute("SELECT (SELECT MAX(updated) FROM inv_items), (SELECT MAX(updated) FROM inv_lots), "
+                    "(SELECT COUNT(*) FROM inv_lots)").fetchone()
+    sig = (BR.DB, row["updated"], tuple(ev), tuple(inv), int(time.time() // 600) if row["status"] == "running" else None)
+    hit = _CACHE.get(row["id"])
+    if hit and hit[0] == sig:
+        return hit[1]
+    batch, a, evs, snap = _analyze(c, row)
+    ctx = {**common(), "inv": _inv_lots(c, a), "koji": _koji_runs(batch, evs, snap)}
+    e = {"batch": batch, "a": a, "figs": M.figures(batch, a, ctx), "dyn": M.dynamic(batch, a, ctx)}
+    _CACHE[row["id"]] = (sig, e)
+    return e
+
+
+def _commons(c):
+    memo = {}
+    return lambda: memo.setdefault("x", _common(c))
 
 
 def _origin(batch) -> dict | None:
@@ -89,39 +172,38 @@ def analysis_batches():
         return jsonify(BR.B._finite(out))
 
 
-def _figures(c, row) -> dict:
-    """The key figures of a started batch, from a cache while nothing changed
-    (a running batch: at most ten minutes old, its tracker logs on)."""
-    ev = c.execute("SELECT COUNT(*), MAX(updated), MAX(deleted) FROM batch_events WHERE batch_id=?", (row["id"],)).fetchone()
-    sig = (BR.DB, row["updated"], tuple(ev), int(time.time() // 600) if row["status"] == "running" else None)
-    hit = _FIGS.get(row["id"])
-    if hit and hit[0] == sig:
-        return hit[1]
-    batch, a = _analyze(c, row)
-    f = M.figures(batch, a)
-    _FIGS[row["id"]] = (sig, f)
-    return f
-
-
-def _table(c, ids):
-    """(batches [{id, name, started, origin}], {variable: {id: value}})."""
-    batches, figs = [], {}
+def _table(c, ids, extra=()):
+    """(batches [{id, name, started, origin}], {quantity: {id: value}}, families from the data [Q]):
+    every quantity of the catalogue, the families from the data of these batches, and the families with
+    a number asked for (extra keys)."""
+    batches, ent, common = [], {}, _commons(c)
     for row in _started_rows(c, ids):
         settings = BR.B.clean_settings(json.loads(row["settings"] or "{}"))
         batches.append({"id": row["id"], "name": row["name"], "started": row["started"], "status": row["status"],
                         "origin": settings.get("origin"), "experiment": settings.get("experiment")})
-        figs[row["id"]] = _figures(c, row)
-    return batches, {k: {b["id"]: figs[b["id"]].get(k) for b in batches} for k, *_ in M.VARIABLES}
+        ent[row["id"]] = _entry(c, row, common)
+    table = {k: {b["id"]: ent[b["id"]]["figs"].get(k) for b in batches} for k, *_ in M.VARIABLES}
+    dyn = {}
+    for b in batches:
+        for q in ent[b["id"]]["dyn"][1]:
+            dyn.setdefault(q.key, q)
+    for k in dyn:
+        table[k] = {b["id"]: ent[b["id"]]["dyn"][0].get(k) for b in batches}
+    for k in extra:
+        if CAT.param_of(k):
+            table[k] = {b["id"]: M.param_value(k, ent[b["id"]]["a"]) for b in batches}
+    return batches, table, list(dyn.values())
 
 
 def _load(c, ids):
-    batches, figs = [], {}
+    batches, figs, common = [], {}, _commons(c)
     for row in _started_rows(c, ids):
-        batch, a = _analyze(c, row)
+        e = _entry(c, row, common)
+        batch, a = e["batch"], e["a"]
         batches.append({"id": batch["id"], "name": batch["name"], "status": batch["status"], "started": batch["started"],
                         "tomezoe_ts": (a.get("settings") or {}).get("tomezoe_ts"), "origin": _origin(batch),
                         "rows": a.get("rows") or []})
-        figs[batch["id"]] = M.figures(batch, a)
+        figs[batch["id"]] = e["figs"]
     return batches, figs
 
 
@@ -180,64 +262,81 @@ def analysis_reference():
         return jsonify({"id": rid, "name": name, "points": len(ref["points"])})
 
 
-def _catalogue():
-    return [q.row() for q in CAT.BATCH]
+def _catalogue(dyn=()) -> list[dict]:
+    """The quantities: the catalogue's, its families with a number, those from the data of the batches."""
+    return [q.row() for q in CAT.BATCH] + [q.row() for q in CAT.PARAM] + [q.row() for q in dyn]
+
+
+def _keys(v) -> list[str]:
+    return [k for k in dict.fromkeys(str(v or "").split(",")) if k][:MAX_VARS * 2]
 
 
 @bp.route("/api/analysis/variables")
 def analysis_variables():
+    """?ids=…&keys=…: keys: families with a number to compute too (e.g. at_day:baume:10)."""
     with BR._conn() as c:
-        batches, table = _table(c, _ids(request.args.get("ids")))
-    return jsonify(BR.B._finite({"variables": _catalogue(), "groups": CAT.GROUPS, "batches": batches, "values": table,
+        batches, table, dyn = _table(c, _ids(request.args.get("ids")), _keys(request.args.get("keys")))
+    return jsonify(BR.B._finite({"variables": _catalogue(dyn), "groups": CAT.GROUPS, "batches": batches, "values": table,
                                  "min_n": CR.MIN_N, "few_n": CR.FEW_N, "max_vars": MAX_VARS,
                                  "day_variables": [q.row() for q in CAT.DAY], "max_lag": M.MAX_LAG}))
 
 
 @bp.route("/api/analysis/variables.csv")
 def analysis_variables_csv():
-    point = request.args.get("point") in ("1", "true")
+    """A row per batch with the core quantities; ?long=1: a row per batch and quantity with a value, every
+    quantity (the families from the data too)."""
+    a = request.args
+    point, long_ = a.get("point") in ("1", "true"), a.get("long") in ("1", "true")
     with BR._conn() as c:
-        batches, table = _table(c, _ids(request.args.get("ids")))
-    head = ["batch", "started", "origin"] + [f"{lbl} [{u}]" if u else lbl for _, _, lbl, u, _ in M.VARIABLES]
+        batches, table, dyn = _table(c, _ids(a.get("ids")))
     rnd = lambda v, d: round(v, d) if isinstance(v, (int, float)) else v
-    rows = [head] + [[b["name"], trace_api._day(b["started"]), "imported" if b["origin"] else "own",
-                      *[rnd(table[k][b["id"]], d) for k, _, _, _, d in M.VARIABLES]] for b in batches]
+    origin = lambda b: "imported" if b["origin"] else "own"
+    if long_:
+        rows = [["batch", "started", "origin", "group", "quantity", "unit", "key", "value"]]
+        for q in list(CAT.BATCH) + list(dyn):
+            for b in batches:
+                v = table[q.key].get(b["id"])
+                if v is not None:
+                    rows.append([b["name"], trace_api._day(b["started"]), origin(b), q.group, q.label, q.unit, q.key,
+                                 rnd(v, q.decimals)])
+        name = "batch_variables_long.csv"
+    else:
+        qs = [q for q in CAT.BATCH if q.core]
+        rows = [["batch", "started", "origin"] + [f"{q.label} [{q.unit}]" if q.unit else q.label for q in qs]]
+        rows += [[b["name"], trace_api._day(b["started"]), origin(b), *[rnd(table[q.key][b["id"]], q.decimals) for q in qs]]
+                 for b in batches]
+        name = "batch_variables.csv"
     return Response(trace_api._csv(rows, point), mimetype="text/csv; charset=utf-8",
-                    headers={"Content-Disposition": "attachment; filename=batch_variables.csv"})
-
-
-def _var(k):
-    return k if any(k == v[0] for v in M.VARIABLES) else None
+                    headers={"Content-Disposition": f"attachment; filename={name}"})
 
 
 @bp.route("/api/analysis/correlation")
 def analysis_correlation():
     a = request.args
-    x, y, z = _var(a.get("x")), _var(a.get("y")), _var(a.get("control")) if a.get("control") else None
+    x, y, z = a.get("x"), a.get("y"), a.get("control") or None
     if not x or not y:
         return BR._err("pick two quantities (x, y)")
     if x == y:
         return BR._err("pick two different quantities")
     with BR._conn() as c:
-        batches, table = _table(c, _ids(a.get("ids")))
-    res = CR.pair(table[x], table[y], a.get("method") or "spearman", table[z] if z and z not in (x, y) else None)
+        batches, table, _ = _table(c, _ids(a.get("ids")), [k for k in (x, y, z) if k])
+    if x not in table or y not in table or (z and z not in table):
+        return BR._err("no such quantity")
+    z = z if z not in (x, y) else None
+    res = CR.pair(table[x], table[y], a.get("method") or "spearman", table[z] if z else None)
     pts = [{"id": b["id"], "name": b["name"], "imported": bool(b["origin"]), "experiment": b.get("experiment"), "x": table[x][b["id"]],
             "y": table[y][b["id"]], **({"z": table[z][b["id"]]} if z else {})} for b in batches]
-    return jsonify(BR.B._finite({**res, "x": x, "y": y, "control": z if z not in (x, y) else None, "points": pts,
+    return jsonify(BR.B._finite({**res, "x": x, "y": y, "control": z, "points": pts,
                                  "min_n": CR.MIN_N, "few_n": CR.FEW_N}))
 
 
 def _day_rows(c, ids) -> list[dict]:
-    """[{id, name, origin, rows}] of the started batches (rows of the analysis, from a cache while nothing changed)."""
+    """[{id, name, origin, rows}] of the started batches (rows of the analysis, from the cache)."""
+    common = _commons(c)
     out = []
     for row in _started_rows(c, ids):
-        ev = c.execute("SELECT COUNT(*), MAX(updated), MAX(deleted) FROM batch_events WHERE batch_id=?", (row["id"],)).fetchone()
-        sig = (BR.DB, row["updated"], tuple(ev), int(time.time() // 600) if row["status"] == "running" else None)
-        hit = _ROWS.get(row["id"])
-        if not hit or hit[0] != sig:
-            batch, a = _analyze(c, row)
-            hit = _ROWS[row["id"]] = (sig, a.get("rows") or [])
-        out.append({"id": row["id"], "name": row["name"], "origin": _origin(BR._batch(row)), "rows": hit[1]})
+        e = _entry(c, row, common)
+        out.append({"id": row["id"], "name": row["name"], "origin": _origin(e["batch"]), "rows": e["a"].get("rows") or []})
     return out
 
 
@@ -267,12 +366,15 @@ def analysis_days():
 
 @bp.route("/api/analysis/matrix")
 def analysis_matrix():
-    keys = [k for k in dict.fromkeys(str(request.args.get("vars") or "").split(",")) if _var(k)]
+    keys = _keys(request.args.get("vars"))
     if len(keys) < 2:
         return BR._err("pick at least two quantities")
     if len(keys) > MAX_VARS:
         return BR._err(f"at most {MAX_VARS} quantities in one matrix")
     with BR._conn() as c:
-        _, table = _table(c, _ids(request.args.get("ids")))
+        _, table, _ = _table(c, _ids(request.args.get("ids")), keys)
+    keys = [k for k in keys if k in table]
+    if len(keys) < 2:
+        return BR._err("pick at least two quantities")
     return jsonify(BR.B._finite({**CR.matrix(table, keys, request.args.get("method") or "spearman"),
                                  "min_n": CR.MIN_N}))

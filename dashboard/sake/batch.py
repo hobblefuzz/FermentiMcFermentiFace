@@ -84,12 +84,12 @@ BATCH_SETTINGS = {"tracker": "", "brix_offset": 0.0, "abv_offset": 0.0, "moves":
 
 def experiment(v) -> dict | None:
     """A batch marked as an experiment: {what: what was varied, var: a quantity of the
-    correlation (sake/multi.py VARIABLES) or "", vs: ids of the batches to compare with}."""
+    correlation (sake/catalogue.py, a family's key too) or "", vs: ids of the batches to compare with}."""
     if not isinstance(v, dict):
         return None
     what = str(v.get("what") or "").strip()[:120]
-    var = str(v.get("var") or "").strip()[:40]
-    var = var if var.replace("_", "").isalnum() else ""
+    var = str(v.get("var") or "").strip()[:160]
+    var = var if var and all(ch.isascii() and (ch.isalnum() or ch in "_:%.-") for ch in var) else ""
     vs = []
     for x in (v.get("vs") if isinstance(v.get("vs"), list) else [])[:10]:
         if str(x).isdigit() and int(x) > 0 and int(x) not in vs:

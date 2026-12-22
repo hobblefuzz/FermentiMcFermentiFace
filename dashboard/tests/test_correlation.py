@@ -130,6 +130,8 @@ class Correlation(unittest.TestCase):
                          {"what": "koji 25 %", "var": "koji_pct", "vs": [3, 4]})
         self.assertIsNone(B.experiment({"what": "", "var": "", "vs": [1]}))
         self.assertIsNone(B.experiment({"var": "drop;table"}))          # not a key: nothing left
+        self.assertEqual(B.experiment({"var": "stage:Hatsu%20zoe:temp"})["var"], "stage:Hatsu%20zoe:temp")   # a family
+        self.assertEqual(B.experiment({"var": "at_day:baume:10.5"})["var"], "at_day:baume:10.5")
         s = B.clean_settings({"experiment": {"what": "x"}})
         self.assertEqual(B.clean_settings({"tracker": "t"}, base=s)["experiment"]["what"], "x")   # kept on other changes
         self.assertIsNone(B.clean_settings({"experiment": None}, base=s)["experiment"])
@@ -157,7 +159,7 @@ class Correlation(unittest.TestCase):
         self.assertEqual(v["values"]["acidity"][str(ids[2])], 1.4)
         self.assertIn("t_acid", [x["key"] for x in v["variables"]])
         by = {x["key"]: x for x in v["variables"]}                # the catalogue (sake/catalogue.py)
-        self.assertEqual(v["groups"], ["Plan", "Course", "Finished sake", "Sensory"])
+        self.assertEqual(v["groups"][:3], ["Plan", "Rice & koji", "Water"])
         self.assertTrue(by["acidity"]["core"] and not by["t_acid"]["core"])
         self.assertIn("日本酒度", by["smv"]["words"])
         self.assertTrue(all(x["group"] in v["groups"] and x["label"] for x in v["variables"]))
@@ -175,8 +177,12 @@ class Correlation(unittest.TestCase):
         self.assertEqual(len(m["cells"]), 6)
         self.assertEqual(c.get(f"/api/analysis/matrix?ids={q}&vars=abv").status_code, 400)
         csv = c.get(f"/api/analysis/variables.csv?ids={q}&point=1").get_data(as_text=True)
-        self.assertIn("Acidity (mean) [0–5]", csv.splitlines()[0])
+        self.assertIn("Polish ratio, kakemai [%]", csv.splitlines()[0])     # the core ones
+        self.assertNotIn("Acidity (mean)", csv.splitlines()[0])
         self.assertEqual(len(csv.splitlines()), 7)
+        long_ = c.get(f"/api/analysis/variables.csv?ids={q}&point=1&long=1").get_data(as_text=True).splitlines()
+        self.assertEqual(long_[0], "batch,started,origin,group,quantity,unit,key,value")
+        self.assertIn("b2,", next(x for x in long_ if ",t_acid," in x and x.startswith("b2,")))
         # the experiment mark and the day values
         c.put(f"/api/batches/{ids[0]}", json={"settings": {"experiment": {"what": "more koji", "var": "koji_pct", "vs": [ids[1]]}}})
         lst = {b["id"]: b for b in c.get("/api/analysis/batches").get_json()}
@@ -198,6 +204,30 @@ class Correlation(unittest.TestCase):
         self.assertEqual(c.get(f"/api/analysis/days?ids={bid}&x=acidity&y=acidity").status_code, 400)
         self.assertEqual(c.get(f"/api/analysis/days?ids={bid}&x=nope&y=amino").status_code, 400)
         self.assertEqual(c.get(f"/api/analysis/days?ids={bid}&x=acidity&y=amino&lag=9").get_json()["lag"], 0)
+        # families: with a number (asked for), from the data (stages, additions)
+        from urllib.parse import quote
+        v = c.get(f"/api/analysis/variables?ids={q}&keys=at_day:baume:3,at_day:baume:999,nope").get_json()
+        self.assertIsNotNone(v["values"]["at_day:baume:3"][str(bid)])
+        self.assertIsNone(v["values"]["at_day:baume:3"][str(ids[1])])
+        self.assertNotIn("at_day:baume:999", v["values"])
+        self.assertIn("at_day:baume", {x["key"]: x for x in v["variables"]})
+        for i, b in enumerate(ids):
+            for st, kg, kk, w in (("Moto", 60 + i, 0, 300), ("Hatsuzoe", 50, 100 + 10 * i, 600)):
+                c.post(f"/api/batches/{b}/events", json={"ts": 1_000_000 + 3600 * (1 if st == "Moto" else 30), "kind": "addition",
+                       "data": {"stage": st, "koji_g": kg, "kakemai_g": kk, "water_ml": w,
+                                "extras": [{"name": "Lactic acid 88 %", "amount": 0.9 + 0.1 * i, "unit": "g"}] if st == "Moto" else []}})
+        v = c.get(f"/api/analysis/variables?ids={q}").get_json()
+        keys = {x["key"]: x for x in v["variables"]}
+        moto = f"stage:{quote('Moto', safe='')}:water"
+        self.assertEqual((keys[moto]["group"], keys[moto]["label"]), ("Stages", "Moto: water"))
+        self.assertAlmostEqual(v["values"][moto][str(ids[0])], 100 / 3)
+        lac = "add:" + quote("Lactic acid 88 %", safe="") + ":" + quote("g/L water", safe="")
+        self.assertAlmostEqual(v["values"][lac][str(ids[2])], 1.1 / 0.9)          # per litre of all water
+        r = c.get(f"/api/analysis/correlation?ids={q}&x={quote(lac)}&y=acidity").get_json()
+        self.assertEqual((r["x"], r["n"], round(r["r"], 6)), (lac, 6, 1.0))
+        self.assertEqual(c.get(f"/api/analysis/correlation?ids={q}&x=stage:nope:water&y=acidity").status_code, 400)
+        m = c.get(f"/api/analysis/matrix?ids={q}&vars={quote(lac)},acidity,{quote('at_day:baume:3')}").get_json()
+        self.assertEqual(len(m["cells"]), 3)
 
 
 class Catalogue(unittest.TestCase):
@@ -217,6 +247,96 @@ class Catalogue(unittest.TestCase):
                "delta_be": 1.0, "temp_mean": 12.0, "temp_max": 13.0, "data": {"acidity": 1.5, "amino": 1.0}}
         for q in CAT.DAY:
             self.assertEqual(list(M.day_values([row], q.key)), [3], q.key)
+
+
+class Families(unittest.TestCase):
+    """The quantities beyond the plan and the course (sake/multi.py): rice and koji, the water blend, after
+    pressing, costs by category, the families from the data and those with a number."""
+
+    def test_rice_water_after_costs(self):
+        from sake import multi as M
+        from sake import water as W
+        a = {"lots": [
+            {"id": 1, "kind": "kakemai", "input_g": 1000, "report": {"soaked": {"gain_pct": 30}, "steamed": {"gain_pct": 40}},
+             "lots": [{"inv_lot": 5, "qty": 1000}]},
+            {"id": 2, "kind": "kakemai", "input_g": 3000, "report": {"soaked": {"gain_pct": 34}}, "soak_h": 1.5},
+            {"id": 3, "kind": "koji", "input_g": 500, "report": {"dekoji": {"gain_pct": 18}}, "kin_g": 0.5,
+             "lots": [{"inv_lot": 6, "qty": 500}]}],
+            "yield": {"pressed": {"volume_l": 5.0}},
+            "finishing": {"pressed_ts": 1000.0, "steps": [
+                {"kind": "dilution", "ts": 2000.0, "data": {"water_ml": 500}},
+                {"kind": "step", "ts": 3000.0, "data": {"step": "hiire", "temp_c": 65, "pu": {"result": {"pu": 30}}}},
+                {"kind": "step", "ts": 4000.0, "data": {"step": "storage", "temp_c": 10}},
+                {"kind": "step", "ts": 1000.0 + 20 * 86400, "data": {"step": "bottling"}}]},
+            "costs": {"genshu_l": 5.0, "lines": [{"item_id": 5, "cost": 20.0}, {"key": "water", "cost": 1.0},
+                                                 {"item_id": 9, "cost": 4.0, "consumable": True}, {"key": "item", "cost": 7.0}]}}
+        ctx = {"inv": {5: {"category": "rice", "values": {"polish_pct": 60}}, 6: {"category": "rice", "values": {"polish_pct": 50}}},
+               "koji": {3: {"hours": 44.0, "core_max": 41.5}}, "items": {5: "rice", 9: "cons"},
+               "waters": {"u1": W.clean_source({"values": {"Ca": 20, "Mg": 5}}), "B": W.clean_source({"values": {"Ca": 40}})}}
+        plan = {"water": {"sources": [{"uid": "u1", "name": "A", "share": 0.5}, {"name": "B", "share": 0.5}],
+                          "salts": {"epsom": 0.1}}}
+        f = M.figures({"amounts": {}, "plan": plan}, a, ctx)
+        self.assertAlmostEqual(f["kake_soak"], 33.0)                    # by dry input
+        self.assertEqual((f["kake_steam"], f["kake_soak_h"], f["kake_polish"], f["koji_polish"]), (40, 1.5, 60, 50))
+        self.assertEqual((f["koji_dekoji"], f["kin_used"], f["kr_hours"], f["kr_core_max"], f["kr_rh_mean"]),
+                         (18, 1.0, 44.0, 41.5, None))
+        self.assertAlmostEqual(f["w_Ca"], 30.0)
+        self.assertIsNone(f["w_Mg"])                                     # unknown in one water
+        self.assertIsNone(f["w_hardness"])
+        self.assertAlmostEqual(f["dil_pct"], 10.0)
+        self.assertEqual((f["pu"], f["hiire_temp"], f["hiire_n"], f["storage_temp"]), (30, 65, 1, 10))
+        self.assertAlmostEqual(f["mature_days"], 20.0)
+        self.assertEqual((f["cost_rice"], f["cost_water"], f["cost_cons"], f["cost_chem"]), (4.0, 0.2, 0.8, None))
+        f = M.figures({"amounts": {}, "plan": {"water": {"sources": [{"name": "X", "share": 1}]}}}, {}, ctx)
+        self.assertIsNone(f["w_Ca"])                                     # a water not in the inventory
+
+    def test_dynamic_and_numbers(self):
+        from sake import catalogue as CAT
+        from sake import multi as M
+        a = {"additions": [
+            {"stage": "Moto", "ts": 0.0, "day": 0.0, "koji_dry_g": 100, "kakemai_dry_g": 0, "water_ml": 400,
+             "extras": [{"name": "Lactic acid", "amount": 2.0, "unit": "ml", "lots": [{"inv_lot": 7, "qty": 2.0}]},
+                        {"name": "Dry yeast", "amount": 5.0, "unit": "g", "lots": [{"inv_lot": 8, "qty": 5.0}]}]},
+            {"stage": "Tome", "ts": 86400.0, "day": 1.0, "koji_dry_g": 100, "kakemai_dry_g": 300, "water_ml": 1600,
+             "extras": [{"name": "Lactic acid", "amount": 2.0, "unit": "ml"}, {"name": "Salt", "amount": 1.0}]}],
+            "lots": [{"id": 1, "kind": "kakemai", "input_g": 300, "lots": [{"inv_lot": 5, "qty": 100}, {"inv_lot": 6, "qty": 300}]}],
+            "temps": [[3600.0, 10.0], [7200.0, 12.0], [86400.0 + 3600, 7.0], [86400.0 + 50000, 99.0]],
+            "settings": {"tomezoe_ts": 86400.0},
+            "rows": [{"moromi_day": 0.5, "baume": 1.0}, {"moromi_day": 1, "baume": 9.0}, {"moromi_day": 3, "baume": 5.0},
+                     {"moromi_day": 5, "baume": 1.0, "excluded": True}, {"moromi_day": 6, "baume": -1.0}]}
+        plan = {"additions": [{"name": "Lactic acid", "basis": "water_total"}, {"name": "Dry yeast", "basis": "cells_rice"}]}
+        ctx = {"inv": {5: {"category": "rice", "values": {"protein_g": 6.0}}, 6: {"category": "rice", "values": {"protein_g": 8.0}},
+                       7: {"category": "chem", "values": {"purity_pct": 88}},
+                       8: {"category": "micro", "kind": "yeast", "values": {"cfu_g": 2e10}}},
+               "fields": {"rice": [{"key": "polish_pct", "label": "Polish ratio", "type": "number"},
+                                   {"key": "protein_g", "label": "Protein", "type": "number", "unit": "g/100 g"},
+                                   {"key": "variety", "label": "Variety", "type": "text"}],
+                          "micro": [{"key": "cfu_g", "label": "cfu/g", "type": "number"}]}}
+        vals, qs = M.dynamic({"plan": plan}, a, ctx)
+        by = {q.key: q for q in qs}
+        st = lambda n, w: CAT.stage_q(n, w).key
+        self.assertEqual((vals[st("Moto", "day")], vals[st("Tome", "day")]), (0.0, 1.0))
+        self.assertAlmostEqual(vals[st("Moto", "rice")], 20.0)
+        self.assertAlmostEqual(vals[st("Tome", "koji")], 25.0)
+        self.assertAlmostEqual(vals[st("Moto", "water")], 20.0)
+        self.assertAlmostEqual(vals[st("Moto", "temp")], 11.0)            # its first 12 h
+        self.assertEqual(by[st("Moto", "water")].label, "Moto: water")
+        self.assertAlmostEqual(vals[CAT.add_q("Lactic acid", "ml/L water").key], 2.0)    # 4 ml in 2 L
+        self.assertAlmostEqual(vals[CAT.add_q("Dry yeast", "g/kg rice").key], 10.0)     # 5 g, 500 g rice
+        self.assertEqual(vals[CAT.add_q("Salt", "g").key], 1.0)                         # not in the plan: the amount
+        self.assertAlmostEqual(vals["field:rice:protein_g"], 7.5)
+        self.assertEqual(vals["field:yeast:cfu_g"], 2e10)
+        self.assertNotIn("field:rice:polish_pct", vals)
+        self.assertNotIn("field:rice:variety", vals)
+        self.assertEqual(CAT.parse(st("Moto", "day")), ["stage", "Moto", "day"])
+        self.assertEqual(M.param_value("at_day:baume:2", a), 7.0)               # between day 1 and 3
+        self.assertIsNone(M.param_value("at_day:baume:9", a))
+        self.assertAlmostEqual(M.param_value("at_day:temp:1", a), 7.0)          # the day around moromi day 1
+        self.assertAlmostEqual(M.param_value("reach:baume:0", a), 5.5)          # 5.0 on day 3, -1.0 on day 6; the moto not
+        self.assertEqual(M.param_value("reach:baume:9.5", a), 1)
+        self.assertIsNone(M.param_value("reach:baume:-5", a))
+        self.assertIsNone(M.param_value("at_day:baume:x", a))
+        self.assertEqual(CAT.param_label(CAT.PARAM_BY_KEY["reach:baume"], 0.5), "Moromi day Baumé falls to 0.5 °Bé")
 
 
 if __name__ == "__main__":

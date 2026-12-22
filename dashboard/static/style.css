@@ -888,7 +888,11 @@ h3.corrh { font-size:.85rem; text-transform:uppercase; letter-spacing:.06em; col
 .qpbtn i { font-style:normal; color:var(--dim); margin-left:auto; font-size:.7rem; }
 .qpbtn.qpadd { background:var(--chip); border-style:dashed; border-radius:999px; padding:.2rem .65rem; }
 .qpbtn:hover { border-color:var(--dim); }
-.mgroup .qp, .mgroup .qpbtn { width:100%; max-width:none; }
+.qp { gap:.35rem; align-items:center; }
+.corrpicked .qpnum { width:3.6rem; padding:.05rem .25rem; margin-left:.3rem; font-size:.8rem; }
+.qpnum { width:4.6rem; background:var(--input); border:1px solid var(--line); color:var(--fg); border-radius:6px; padding:.28rem .35rem; font:inherit; font-size:.85rem; }
+.mgroup .qp { width:100%; }
+.mgroup .qpbtn { flex:1 1 auto; max-width:none; }
 .qppanel { position:fixed; z-index:1000; background:var(--pop); border:1px solid var(--line); border-radius:8px;
   box-shadow:var(--shadow); display:flex; flex-direction:column; font-size:.85rem; color:var(--fg); }
 .qpq { margin:.45rem; background:var(--input); border:1px solid var(--line); color:var(--fg); border-radius:6px;

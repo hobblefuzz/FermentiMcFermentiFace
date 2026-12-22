@@ -132,6 +132,19 @@ class Exchange(unittest.TestCase):
         self.assertEqual((len(an["temps"]), an["temps"][-1][1]), (6, 13.0))
         self.assertGreater(an["temps"][-1][0], an["temps"][-2][0])
 
+    def test_koji_run_in_the_analysis(self):
+        """The key figures of a koji lot's run are quantities of the analysis: from the log, and from the copy
+        an imported batch brought along."""
+        bid = self.make_batch()
+        v = self.ok(self.c.get(f"/api/analysis/variables?ids={bid}"))
+        self.assertEqual((v["values"]["kr_hours"][str(bid)], v["values"]["kr_core_max"][str(bid)]), (45.0, 75.0))
+        self.assertEqual(v["values"]["kake_soak_h"][str(bid)], 4.2)
+        x = self.c.get(f"/api/batches/{bid}/export.json").get_json()
+        self.target()
+        nid = self.ok(self.c.post("/api/import", json=x))["batches"][0]["id"]
+        v = self.ok(self.c.get(f"/api/analysis/variables?ids={nid}"))
+        self.assertEqual((v["values"]["kr_hours"][str(nid)], v["values"]["kr_core_max"][str(nid)]), (45.0, 75.0))
+
     def test_second_import_is_a_copy(self):
         self.make_batch()
         x = self.c.get("/api/templates/1/export.json").get_json()

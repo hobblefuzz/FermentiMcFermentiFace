@@ -238,7 +238,7 @@
     const v = (x, d) => x == null ? "–" : fx(x, d);
     const body = D.figures.map(r => {
       const head = r.group !== group ? (group = r.group, `<tr class="grp"><td colspan="${B.length + 4}">${esc(r.group)}</td></tr>`) : "";
-      const unit = r.key === "cost_l" ? `${cur}/L` : r.unit, s = r.stats, d = r.decimals;
+      const unit = r.key.startsWith("cost_") ? `${cur}/L` : r.unit, s = r.stats, d = r.decimals;
       return head + `<tr><td>${esc(r.label)}${unit ? ` <span class="dim">[${esc(unit)}]</span>` : ""}</td>
         ${B.map(b => `<td>${v(r.values[b.id], d)}</td>`).join("")}
         <td>${s.n >= 2 ? `${fx(s.mean, d)} ± ${fx(s.sd, d)}` : s.n ? fx(s.mean, d) : "–"}</td>
@@ -273,6 +273,7 @@
     `<button class="chip${cs.mode === k ? " on" : ""}" data-cmode="${k}">${l}</button>`).join("")}</div>`;
   const wireMode = (box, again) => box.querySelectorAll("[data-cmode]").forEach(b => b.onclick = () => { cs.mode = b.dataset.cmode; again(); });
   let V = null, Vkey = "", P = {}, MX = {};
+  const isNum = k => /^[a-z_]+:[a-z_]+:-?\d+(\.\d+)?$/.test(k || "");     // a family with a number (sake/catalogue.py)
   const sign = (r, d = 2) => (r > 0 ? "+" : r < 0 ? "−" : "±") + fx(Math.abs(r), d);
   const pfmt = p => p == null ? "–" : p < 0.001 ? "< 0.001" : fx(p, p < 0.01 ? 3 : 2);
   const seenKey = ids => "anSeen:" + ids;
@@ -288,22 +289,33 @@
     const box = $("anCorrBox");
     if (!box) return;
     const key = ids.join(",");
-    if (Vkey !== key) { V = await api("GET", `/api/analysis/variables?ids=${key}`); Vkey = key; P = {}; MX = {}; DY = {}; }
+    // families with a number in use (e.g. at_day:baume:10): computed when asked for
+    const extra = [...new Set([cs.x, cs.y, cs.z, ...(cs.pick || [])].filter(isNum))].sort().join(",");
+    if (Vkey !== key + "|" + extra) {
+      if (!Vkey.startsWith(key + "|")) { P = {}; MX = {}; DY = {}; }
+      V = await api("GET", `/api/analysis/variables?ids=${key}${extra ? "&keys=" + encodeURIComponent(extra) : ""}`);
+      Vkey = key + "|" + extra;
+    }
     if (cs.mode === "days") return dayCorr(ids, colour, no);
-    const vars = V.variables, byKey = Object.fromEntries(vars.map(v => [v.key, v]));
+    const vars = V.variables, byKey = Object.fromEntries(vars.filter(v => !v.param).map(v => [v.key, v]));
+    const qOf = k => byKey[k] || (p => p ? { ...p.item, key: k, label: p.label, unit: p.item.unit, param: undefined } : null)(QPick.param(vars, k));
     const vals = k => Object.values(V.values[k] || {}).filter(v => v != null);
     const nOf = k => vals(k).length;
     const varies = k => { const a = vals(k); return a.length >= 2 && Math.max(...a) - Math.min(...a) > 1e-9; };
     const ok = k => nOf(k) >= V.min_n && varies(k);
-    const unitOf = v => v.key === "cost_l" ? `${D.currency}/L` : v.unit;
-    const lab = k => { const v = byKey[k]; return v ? v.label + (unitOf(v) ? ` [${unitOf(v)}]` : "") : k; };
-    if (!byKey[cs.x] || !byKey[cs.y] || cs.x === cs.y) {
+    const unitOf = v => v.key.startsWith("cost_") ? `${D.currency}/L` : v.unit;
+    const numIn = k => {                                   // the number of a family in a chip
+      const f = QPick.param(vars, k), p = f && f.item.param;
+      return p ? `<input type="number" class="qpnum" data-renum="${esc(k)}" value="${f.x}" min="${p.min}" max="${p.max}" step="${p.step}" title="${esc(p.label)}">` : "";
+    };
+    const lab = k => { const v = qOf(k); return v ? v.label + (unitOf(v) ? ` [${unitOf(v)}]` : "") : k; };
+    if (!qOf(cs.x) || !qOf(cs.y) || cs.x === cs.y) {
       const pref = [["temp_max", "acidity"], ["temp_mean", "drop_max"], ["koji_pct", "amino"], ["temp_max", "moromi_days"]];
       const good = vars.filter(v => ok(v.key)).map(v => v.key);
       const p = pref.find(([a, b]) => good.includes(a) && good.includes(b)) || (good.length >= 2 ? good.slice(0, 2) : [vars[0].key, vars[1].key]);
       [cs.x, cs.y] = p;
     }
-    if (cs.z && (!byKey[cs.z] || cs.z === cs.x || cs.z === cs.y)) cs.z = "";
+    if (cs.z && (!qOf(cs.z) || cs.z === cs.x || cs.z === cs.y)) cs.z = "";
     const groups = [...new Set([...(V.groups || []), ...vars.map(v => v.group)])].filter(g => vars.some(v => v.group === g));
     if (!cs.pick) {                                        // across the groups: what was done, how it went, what came out
       const pre = ["koji_pct", "water_ratio", "temp_max", "temp_mean", "drop_max", "moromi_days", "acidity", "amino", "smv",
@@ -311,9 +323,10 @@
       cs.pick = pre.length >= 3 ? pre : [cs.x, cs.y];
     }
     if (!cs.mat) cs.mat = cs.pick.length >= 3 ? "_pick" : groups.find(g => vars.filter(v => v.group === g && ok(v.key)).length >= 3) || groups[0];
-    const items = vars.map(v => ({ ...v, n: nOf(v.key), ok: ok(v.key) }));     // for the pickers (qpick.js)
+    const items = vars.map(v => v.param ? v : { ...v, n: nOf(v.key), ok: ok(v.key) });     // for the pickers (qpick.js)
     const pk = `${cs.x}|${cs.y}|${cs.z}|${cs.method}`;
-    if (!P[pk]) P[pk] = await api("GET", `/api/analysis/correlation?ids=${key}&x=${cs.x}&y=${cs.y}&method=${cs.method}${cs.z ? `&control=${cs.z}` : ""}`);
+    const enc = encodeURIComponent;
+    if (!P[pk]) P[pk] = await api("GET", `/api/analysis/correlation?ids=${key}&x=${enc(cs.x)}&y=${enc(cs.y)}&method=${cs.method}${cs.z ? `&control=${enc(cs.z)}` : ""}`);
     const R = P[pk];
     // every pair looked at in this session (these batches): q by Benjamini-Hochberg over them
     const seen = seenGet(key), sk = `${[cs.x, cs.y].sort().join("~")}|${cs.z}|${cs.method}`;
@@ -334,11 +347,12 @@
       </div>
       <p class="hint">${R.few ? `With ${V.min_n}–${V.few_n - 1} batches the interval is wide: one batch more or less can change a lot. ` : ""}${cs.z ? `With ${esc(lab(cs.z))} taken out of both. ` : ""}Exploratory: a relation over batches can come from anything that changed along with it — it says nothing about cause.</p>`;
     // the matrix: a group or picked quantities
-    const mKeys = cs.mat === "_pick" ? cs.pick.filter(k => byKey[k]) : vars.filter(v => v.group === cs.mat && ok(v.key)).map(v => v.key).slice(0, V.max_vars);
+    const mKeys = cs.mat === "_pick" ? cs.pick.filter(k => qOf(k)) : vars.filter(v => v.group === cs.mat && ok(v.key)).map(v => v.key).slice(0, V.max_vars);
     const left = cs.mat === "_pick" ? [] : vars.filter(v => v.group === cs.mat && !ok(v.key)).map(v => v.label);
     box.innerHTML = `<div class="card-head"><div class="htitle"><h2>Correlation</h2><span class="help" data-tip="${esc(CORR_HELP)}">?</span></div>
-        <div class="headbtns"><a class="btnlink" href="/api/analysis/variables.csv?ids=${key}" title="Every quantity per batch — German Excel: ; and a decimal comma">⬇ CSV</a>
-          <a class="btnlink" href="/api/analysis/variables.csv?ids=${key}&point=1" title="Comma-separated, decimal point">⬇ CSV (point)</a></div></div>
+        <div class="headbtns"><a class="btnlink" href="/api/analysis/variables.csv?ids=${key}" title="The core quantities, a row per batch — German Excel: ; and a decimal comma">⬇ CSV</a>
+          <a class="btnlink" href="/api/analysis/variables.csv?ids=${key}&point=1" title="The core quantities, a row per batch — comma-separated, decimal point">⬇ CSV (point)</a>
+          <a class="btnlink" href="/api/analysis/variables.csv?ids=${key}&long=1" title="Every quantity with a value, a row per batch and quantity (long format, for R, Python or a pivot table) — German Excel">⬇ All (long)</a></div></div>
       ${modeBar()}
       <div class="corrsel">
         <label>X <span id="anX"></span></label>
@@ -361,13 +375,13 @@
       <h3 class="corrh">Matrix</h3>
       <div class="ivfilter">${groups.map(g => `<button class="chip${cs.mat === g ? " on" : ""}" data-mat="${esc(g)}">${esc(g)}</button>`).join("")}
         <button class="chip${cs.mat === "_pick" ? " on" : ""}" data-mat="_pick">Own pick …</button></div>
-      ${cs.mat === "_pick" ? `<div class="corrpicked">${cs.pick.filter(k => byKey[k]).map(k => `<span class="chip on" title="${esc(byKey[k].help || "")}">${esc(lab(k))}<button type="button" data-unpick="${k}" title="Take it out">✕</button></span>`).join("")}
+      ${cs.mat === "_pick" ? `<div class="corrpicked">${cs.pick.filter(k => qOf(k)).map(k => `<span class="chip on" title="${esc(qOf(k).help || "")}">${esc(lab(k))}${numIn(k)}<button type="button" data-unpick="${esc(k)}" title="Take it out">✕</button></span>`).join("")}
         ${cs.pick.length < V.max_vars ? '<span id="anPickAdd"></span>' : ""}<span class="dim">${cs.pick.length} of at most ${V.max_vars}</span></div>` : ""}
       <div id="anMx"></div>
       ${left.length ? `<p class="hint">Left out (fewer than ${V.min_n} batches with values, or the same in all): ${left.map(esc).join(", ")}.</p>` : ""}`;
     const again = () => corr(ids, colour, no).catch(fail);
     wireMode(box, again);
-    const qp = { items, groups, store: "an", unitOf };
+    const qp = { items, groups, store: "an", unitOf, count: k => V.values[k] ? nOf(k) : null };
     QPick.create($("anX"), { ...qp, value: cs.x, onChange: k => { cs.x = k; if (cs.x === cs.y) cs.y = vars.find(v => v.key !== cs.x && ok(v.key))?.key || cs.y; again(); } });
     QPick.create($("anY"), { ...qp, value: cs.y, onChange: k => { cs.y = k; if (cs.x === cs.y) cs.x = vars.find(v => v.key !== cs.y && ok(v.key))?.key || cs.x; again(); } });
     QPick.create($("anZ"), { ...qp, value: cs.z, none: "none", exclude: [cs.x, cs.y], onChange: k => { cs.z = k; again(); } });
@@ -377,6 +391,13 @@
     box.querySelectorAll("[data-method]").forEach(b => b.onclick = () => { cs.method = b.dataset.method; again(); });
     box.querySelectorAll("[data-mat]").forEach(b => b.onclick = () => { cs.mat = b.dataset.mat; again(); });
     box.querySelectorAll("[data-unpick]").forEach(b => b.onclick = () => { cs.pick = cs.pick.filter(x => x !== b.dataset.unpick); again(); });
+    box.querySelectorAll("[data-renum]").forEach(n => n.onchange = () => {      // a family's number in the own pick
+      const f = QPick.param(vars, n.dataset.renum), x = +n.value, p = f && f.item.param;
+      if (!f || n.value === "" || !(x >= p.min && x <= p.max)) { n.value = f ? f.x : ""; return; }
+      const k = `${f.item.key}:${+x.toFixed(4)}`;
+      cs.pick = [...new Set(cs.pick.map(y => y === n.dataset.renum ? k : y))];
+      again();
+    });
     if ($("anSeenReset")) $("anSeenReset").onclick = e => { e.preventDefault(); sessionStorage.removeItem(seenKey(key)); again(); };
     scatterHover(R, lab);
     await matrix(key, mKeys, lab, again);
@@ -581,7 +602,7 @@
     const box = $("anMx");
     if (keys.length < 2) { box.innerHTML = '<p class="hint">At least two quantities with values of enough batches are needed for a matrix.</p>'; return; }
     const mk = keys.join(",") + "|" + cs.method;
-    if (!MX[mk]) MX[mk] = await api("GET", `/api/analysis/matrix?ids=${key}&vars=${keys.join(",")}&method=${cs.method}`);
+    if (!MX[mk]) MX[mk] = await api("GET", `/api/analysis/matrix?ids=${key}&vars=${keys.map(encodeURIComponent).join(",")}&method=${cs.method}`);
     const M = MX[mk], cell = {};
     M.cells.forEach(c => { cell[c.x + "|" + c.y] = c; cell[c.y + "|" + c.x] = c; });
     const total = D.batches.length, sym = cs.method === "spearman" ? "ρ" : "r";

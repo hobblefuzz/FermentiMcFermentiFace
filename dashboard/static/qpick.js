@@ -3,11 +3,15 @@
 // with a search. The quantities of sake/catalogue.py by group, the core ones (the others under "all quantities" and in
 // the search); those with too few values for the picked batches hidden (under "too few values", in the search last);
 // the ones picked last on top.
-//   QPick.create(el, {items: [{key, group, label, unit, core, words, help, n, ok}], groups, value, none, store,
-//                     button, exclude, strict, unitOf(item), id, onChange(key)}) -> {value, set(key)}
+//   QPick.create(el, {items: [{key, group, label, unit, core, words, help, n, ok, param}], groups, value, none, store,
+//                     button, exclude, strict, unitOf(item), count(key), id, onChange(key)}) -> {value, set(key)}
 //   n: values in the picked batches (0: not pickable); ok false: too few to relate (strict: not pickable either);
 //   none: the label of an empty choice; button: a fixed caption (an add button: the value stays empty);
 //   id: of a hidden input holding the value (an input event on each pick); store: where the recent ones are kept.
+//   param {label, unit, min, max, step, default}: a family with a number (sake/catalogue.py): its value is
+//   "<key>:<number>", set in a number field next to the picker; "…" in its label stands for the number.
+//   count(key): n of a value not among the items (a family's).
+//   QPick.param(items, key) -> {item, x, label} of a family's value, or null.
 (() => {
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   const fold = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -18,6 +22,12 @@
     try { localStorage.setItem("qpick:" + st, JSON.stringify([k, ...recentGet(st).filter(x => x !== k)].slice(0, RECENT))); } catch (e) { /* private mode */ }
   };
   let shown = null;                                     // the open list: {close}
+  function param(items, k) {
+    const s = String(k || ""), i = s.lastIndexOf(":");
+    const v = i > 0 ? items.find(x => x.param && x.key === s.slice(0, i)) : null, num = s.slice(i + 1);
+    if (!v || num === "" || !isFinite(+num)) return null;
+    return { item: v, x: +num, label: v.label.replace("…", `${num}${v.param.unit ? " " + v.param.unit : ""}`) };
+  }
 
   // how well a quantity matches the search words (each must be found): 0 not at all, the higher the better
   function score(v, terms) {
@@ -35,16 +45,33 @@
     const unit = v => (o.unitOf ? o.unitOf(v) : v.unit) || "";
     const name = v => v.label + (unit(v) ? ` [${unit(v)}]` : "");
     const find = k => o.items.find(v => v.key === k);
+    const fam = k => param(o.items, k);
     const can = v => v.n !== 0 && !(o.strict && v.ok === false);
     el.classList.add("qp");
-    el.innerHTML = `<button type="button" class="qpbtn${o.button ? " qpadd" : ""}"></button><input type="hidden"${o.id ? ` id="${esc(o.id)}"` : ""}>`;
-    const btn = el.querySelector(".qpbtn"), hid = el.querySelector("input");
+    el.innerHTML = `<button type="button" class="qpbtn${o.button ? " qpadd" : ""}"></button><input type="hidden"${o.id ? ` id="${esc(o.id)}"` : ""}>`
+      + '<input type="number" class="qpnum" hidden>';
+    const btn = el.querySelector(".qpbtn"), hid = el.querySelector("input[type=hidden]"), num = el.querySelector(".qpnum");
+    const set = k => {                                  // a new value: shown, in the hidden input, to the caller
+      value = k; paint(); hid.dispatchEvent(new Event("input", { bubbles: true }));
+      if (o.onChange) o.onChange(k);
+    };
     const paint = () => {
-      const v = find(value);
+      const v = find(value), f = v ? null : fam(value);
+      const n = v ? v.n : f && o.count ? o.count(value) : null;
       hid.value = value;
       btn.innerHTML = o.button ? esc(o.button)
-        : `<span>${esc(v ? name(v) : o.none || "—")}</span>${v && v.n != null ? `<small class="dim">n ${v.n}</small>` : ""}<i>▾</i>`;
-      btn.title = v ? v.help || name(v) : "";
+        : `<span>${esc(v ? name(v) : f ? name({ ...f.item, label: f.label }) : o.none || "—")}</span>${n != null ? `<small class="dim">n ${n}</small>` : ""}<i>▾</i>`;
+      btn.title = v ? v.help || name(v) : f ? f.item.help || f.label : "";
+      num.hidden = !f;
+      if (f) {
+        const p = f.item.param;
+        Object.assign(num, { min: p.min, max: p.max, step: p.step, value: f.x, title: p.label });
+      }
+    };
+    num.onchange = () => {
+      const f = fam(value), x = +num.value, p = f && f.item.param;
+      if (!f || num.value === "" || !(x >= p.min && x <= p.max)) { paint(); return; }
+      set(`${f.item.key}:${+x.toFixed(4)}`);
     };
 
     function open() {
@@ -65,7 +92,8 @@
         else { pan.style.bottom = ""; pan.style.top = (r.bottom + 4) + "px"; pan.style.maxHeight = Math.min(440, below) + "px"; }
       };
       const items = () => { const ex = new Set(typeof o.exclude === "function" ? o.exclude() : o.exclude || []); return o.items.filter(v => !ex.has(v.key)); };
-      const row = (v, tail = "") => `<div class="qpi${can(v) ? "" : " off"}${v.ok === false ? " few" : ""}${v.key === value ? " cur" : ""}" data-k="${esc(v.key)}"
+      const cur = v => v.key === value || (v.param && fam(value) && fam(value).item === v);
+      const row = (v, tail = "") => `<div class="qpi${can(v) ? "" : " off"}${v.ok === false ? " few" : ""}${cur(v) ? " cur" : ""}" data-k="${esc(v.key)}"
           role="option"${v.help ? ` title="${esc(v.help)}"` : ""}><span>${esc(v.label)}${unit(v) ? ` <span class="dim">[${esc(unit(v))}]</span>` : ""}${tail}</span>${v.n != null
           ? `<small class="dim">n ${v.n}</small>` : ""}</div>`;
       const picks = () => [...list.querySelectorAll(".qpi:not(.off)")];
@@ -100,8 +128,12 @@
         if (k && (!v || !can(v))) return;
         if (k) recentAdd(o.store || "q", k);
         close(true);
-        if (!o.button) { value = k; paint(); hid.dispatchEvent(new Event("input", { bubbles: true })); }
-        if (o.onChange) o.onChange(k);
+        if (v && v.param) {                            // a family: its number, the one set before if it is the same
+          const f = fam(value);
+          k = `${k}:${f && f.item === v ? f.x : v.param.default}`;
+        }
+        if (o.button) { if (o.onChange) o.onChange(k); } else set(k);
+        if (v && v.param && !o.button) num.focus();
       }
       const outside = e => { if (!pan.contains(e.target) && !btn.contains(e.target)) close(); };
       const onScroll = e => { if (!pan.contains(e.target)) place(); };
@@ -142,5 +174,5 @@
     return { get value() { return value; }, set(k) { value = k || ""; paint(); } };
   }
 
-  window.QPick = { create };
+  window.QPick = { create, param };
 })();
