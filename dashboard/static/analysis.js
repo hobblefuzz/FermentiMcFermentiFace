@@ -258,7 +258,14 @@
     + "would be by chance (the values of the one shuffled against the other). The more pairs you look at, the more show up by "
     + "chance: q is p corrected for every pair looked at in this session (Benjamini-Hochberg). Control: the relation with a "
     + "third quantity taken out of both (partial correlation). Exploratory: a relation over batches says nothing about cause.";
-  const cs = { x: null, y: null, z: "", method: "spearman", mat: "", pick: null, mode: "batches" };
+  const cs = { x: null, y: null, z: "", method: "spearman", mat: "", pick: null, mode: "batches", col: "", ry: null, rscope: "core", rall: false };
+  const RANK_HELP = "One quantity against every other one over the picked batches, the clearest first. p from the t-distribution "
+    + "(as in the matrix); q is p corrected for all the quantities tested here (Benjamini-Hochberg): the more are tested, the clearer "
+    + "a relation has to be to hold up — with all quantities more than with the core ones. Left out: fewer than five batches with both "
+    + "values, or the same value in all. Linked by construction: computed from the same values (the parts of the costs, the ions of "
+    + "the same water blend, the Baumé course, the shares of the stages …) or a straight line of each other: such a relation is no "
+    + "finding, so these are listed apart and not counted for q. Click a row for its scatter. Exploratory: what goes along over "
+    + "batches can come from anything that changed with it — it says nothing about cause.";
   const ds = { x: "temp_mean", y: "delta_be", xmode: "value", ymode: "value", lag: 0, off: new Set() };
   let DY = {};
   const DAY_HELP = "Two day values within the batches: the measurements on their moromi day (several on one day: their mean; "
@@ -269,10 +276,10 @@
     + "between the batches. Days follow each other and are not independent: the interval and p use the effective number of "
     + "points from the autocorrelation of both (Bretherton et al. 1999), and one degree of freedom less for each further batch. "
     + "Exploratory: a relation over the days says nothing about cause.";
-  const modeBar = () => `<div class="ivfilter corrmode">${[["batches", "Over batches"], ["days", "Days within batches"]].map(([k, l]) =>
+  const modeBar = () => `<div class="ivfilter corrmode">${[["batches", "Over batches"], ["rank", "What goes with …"], ["days", "Days within batches"]].map(([k, l]) =>
     `<button class="chip${cs.mode === k ? " on" : ""}" data-cmode="${k}">${l}</button>`).join("")}</div>`;
   const wireMode = (box, again) => box.querySelectorAll("[data-cmode]").forEach(b => b.onclick = () => { cs.mode = b.dataset.cmode; again(); });
-  let V = null, Vkey = "", P = {}, MX = {};
+  let V = null, Vkey = "", P = {}, MX = {}, RK = {};
   const isNum = k => /^[a-z_]+:[a-z_]+:-?\d+(\.\d+)?$/.test(k || "");     // a family with a number (sake/catalogue.py)
   const sign = (r, d = 2) => (r > 0 ? "+" : r < 0 ? "−" : "±") + fx(Math.abs(r), d);
   const pfmt = p => p == null ? "–" : p < 0.001 ? "< 0.001" : fx(p, p < 0.01 ? 3 : 2);
@@ -290,9 +297,9 @@
     if (!box) return;
     const key = ids.join(",");
     // families with a number in use (e.g. at_day:baume:10): computed when asked for
-    const extra = [...new Set([cs.x, cs.y, cs.z, ...(cs.pick || [])].filter(isNum))].sort().join(",");
+    const extra = [...new Set([cs.x, cs.y, cs.z, cs.ry, ...(cs.pick || [])].filter(isNum))].sort().join(",");
     if (Vkey !== key + "|" + extra) {
-      if (!Vkey.startsWith(key + "|")) { P = {}; MX = {}; DY = {}; }
+      if (!Vkey.startsWith(key + "|")) { P = {}; MX = {}; DY = {}; RK = {}; }
       V = await api("GET", `/api/analysis/variables?ids=${key}${extra ? "&keys=" + encodeURIComponent(extra) : ""}`);
       Vkey = key + "|" + extra;
     }
@@ -316,6 +323,10 @@
       [cs.x, cs.y] = p;
     }
     if (cs.z && (!qOf(cs.z) || cs.z === cs.x || cs.z === cs.y)) cs.z = "";
+    const items = vars.map(v => v.param ? v : { ...v, n: nOf(v.key), ok: ok(v.key) });     // for the pickers (qpick.js)
+    const groups0 = [...new Set([...(V.groups || []), ...vars.map(v => v.group)])].filter(g => vars.some(v => v.group === g));
+    if (cs.mode === "rank") return rankView({ ids, key, extra, vars, items, groups: groups0, qOf, lab, unitOf, ok, nOf, colour, no });
+    if (cs.col && !(V.categories || []).some(c => c.key === cs.col)) cs.col = "";
     const groups = [...new Set([...(V.groups || []), ...vars.map(v => v.group)])].filter(g => vars.some(v => v.group === g));
     if (!cs.pick) {                                        // across the groups: what was done, how it went, what came out
       const pre = ["koji_pct", "water_ratio", "temp_max", "temp_mean", "drop_max", "moromi_days", "acidity", "amino", "smv",
@@ -323,11 +334,11 @@
       cs.pick = pre.length >= 3 ? pre : [cs.x, cs.y];
     }
     if (!cs.mat) cs.mat = cs.pick.length >= 3 ? "_pick" : groups.find(g => vars.filter(v => v.group === g && ok(v.key)).length >= 3) || groups[0];
-    const items = vars.map(v => v.param ? v : { ...v, n: nOf(v.key), ok: ok(v.key) });     // for the pickers (qpick.js)
     const pk = `${cs.x}|${cs.y}|${cs.z}|${cs.method}`;
     const enc = encodeURIComponent;
     if (!P[pk]) P[pk] = await api("GET", `/api/analysis/correlation?ids=${key}&x=${enc(cs.x)}&y=${enc(cs.y)}&method=${cs.method}${cs.z ? `&control=${enc(cs.z)}` : ""}`);
     const R = P[pk];
+    const CC = catColours(R.points.map(p => p.id));
     // every pair looked at in this session (these batches): q by Benjamini-Hochberg over them
     const seen = seenGet(key), sk = `${[cs.x, cs.y].sort().join("~")}|${cs.z}|${cs.method}`;
     if (R.p != null) { seen[sk] = R.p; sessionStorage.setItem(seenKey(key), JSON.stringify(seen)); }
@@ -361,12 +372,15 @@
         <span class="ivfilter">${[["spearman", "Spearman ρ"], ["pearson", "Pearson r"]].map(([k, l]) =>
           `<button class="chip${cs.method === k ? " on" : ""}" data-method="${k}">${l}</button>`).join("")}
           <button class="chip" id="anSwap" title="Swap X and Y">⇄</button></span>
+        ${(V.categories || []).length ? `<label>Colour <select id="anCol"><option value="">highlighted batches</option>${V.categories.map(c =>
+          `<option value="${esc(c.key)}"${cs.col === c.key ? " selected" : ""}>${esc(c.label)}</option>`).join("")}</select></label>` : ""}
       </div>
       <div class="corrgrid">
-        <div class="chart-wrap" id="anScW">${scatter(R, colour, lab)}<div class="tip" id="anScT" hidden></div></div>
+        <div class="chart-wrap" id="anScW">${scatter(R, colour, lab, CC)}<div class="tip" id="anScT" hidden></div></div>
         <div class="corrstats">${stats}</div>
       </div>
-      <div class="legend">${R.points.some(p => !colour(p.id)) ? `<span class="lgi dot"><i style="--c:${NEUTRAL}"></i>batch</span>` : ""}
+      <div class="legend">${CC ? CC.legend.map(([c, l, n]) => `<span class="lgi dot"><i style="--c:${c}"></i>${esc(l)} <small class="dim">${n}</small></span>`).join("")
+          : R.points.some(p => !colour(p.id)) ? `<span class="lgi dot"><i style="--c:${NEUTRAL}"></i>batch</span>` : ""}
         ${R.points.some(p => p.imported) ? `<span class="lgi"><i class="ring" style="--c:${NEUTRAL}"></i>imported</span>` : ""}
         ${R.points.some(p => p.experiment) ? `<span class="lgi"><i class="ring xr" style="--c:${MEAN}"></i>⚗ experiment</span>` : ""}
         ${D.batches.filter(b => colour(b.id)).map(b => `<span class="lgi">${no(b.id)} ${esc(b.name)}</span>`).join("")}
@@ -388,6 +402,7 @@
     if ($("anPickAdd")) QPick.create($("anPickAdd"), { ...qp, button: "+ quantity", strict: true, exclude: cs.pick,
       onChange: k => { if (k && !cs.pick.includes(k) && cs.pick.length < V.max_vars) { cs.pick = [...cs.pick, k]; again(); } } });
     $("anSwap").onclick = () => { [cs.x, cs.y] = [cs.y, cs.x]; again(); };
+    if ($("anCol")) $("anCol").onchange = () => { cs.col = $("anCol").value; again(); };
     box.querySelectorAll("[data-method]").forEach(b => b.onclick = () => { cs.method = b.dataset.method; again(); });
     box.querySelectorAll("[data-mat]").forEach(b => b.onclick = () => { cs.mat = b.dataset.mat; again(); });
     box.querySelectorAll("[data-unpick]").forEach(b => b.onclick = () => { cs.pick = cs.pick.filter(x => x !== b.dataset.unpick); again(); });
@@ -399,8 +414,79 @@
       again();
     });
     if ($("anSeenReset")) $("anSeenReset").onclick = e => { e.preventDefault(); sessionStorage.removeItem(seenKey(key)); again(); };
-    scatterHover(R, lab);
+    scatterHover(R, lab, CC);
     await matrix(key, mKeys, lab, again);
+  }
+
+  // categories (Colour): the three most frequent values in the three highlight colours (they stay apart for every
+  // colour vision on both themes), the rest as "other", no value grey: {of(id) -> colour, name(id), legend}
+  function catColours(ids) {
+    const cat = cs.col && (V.categories || []).find(c => c.key === cs.col);
+    if (!cat) return null;
+    const cnt = {};
+    ids.forEach(id => { const v = cat.values[id]; if (v != null) cnt[v] = (cnt[v] || 0) + 1; });
+    const top = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a] || a.localeCompare(b)).slice(0, 3);
+    const rest = Object.keys(cnt).filter(v => !top.includes(v)), none = ids.filter(id => cat.values[id] == null).length;
+    const of = id => { const v = cat.values[id]; return v == null ? GREY : top.includes(v) ? CMP[top.indexOf(v)] : NEUTRAL; };
+    const legend = top.map((v, i) => [CMP[i], v, cnt[v]]);
+    if (rest.length) legend.push([NEUTRAL, `other (${rest.join(", ")})`, rest.reduce((s, v) => s + cnt[v], 0)]);
+    if (none) legend.push([GREY, "no value", none]);
+    return { of, name: id => cat.values[id] ?? "no value", label: cat.label, legend };
+  }
+
+  // ───────── what goes with Y: one quantity against all the others (sake/correlation.py rank)
+  async function rankView(o) {
+    const box = $("anCorrBox"), { key, extra, vars, items, groups, qOf, lab, ok } = o;
+    if (!qOf(cs.ry)) cs.ry = qOf(cs.y) ? cs.y : (vars.find(v => ok(v.key)) || vars[0]).key;
+    const rk = `${cs.ry}|${cs.method}|${cs.rscope}|${extra}`, enc = encodeURIComponent;
+    if (!RK[rk]) RK[rk] = await api("GET", `/api/analysis/ranking?ids=${key}&y=${enc(cs.ry)}&method=${cs.method}&scope=${cs.rscope}`
+      + (extra ? `&keys=${enc(extra)}` : ""));
+    const K = RK[rk], sym = cs.method === "spearman" ? "ρ" : "r";
+    const free = K.rows.filter(r => !r.linked), linked = K.rows.filter(r => r.linked);
+    const shown = cs.rall || free.length <= 20 ? free : free.slice(0, 15);
+    const grp = k => (qOf(k) || {}).group || "";
+    const bar = r => {                                   // the coefficient as a bar from the middle, in the matrix colours
+      const w = Math.abs(r) * 50, rgb = divRgb(r);
+      return `<span class="rbar"><i style="left:${r < 0 ? 50 - w : 50}%;width:${w}%;background:rgb(${rgb})"></i></span>`;
+    };
+    const row = (r, i) => `<tr data-rk="${esc(r.key)}" title="${esc(`${r.words || "no"} relation — click for the scatter`)}">
+        <td class="dim">${i + 1}</td><td>${esc(lab(r.key))} <span class="dim">· ${esc(grp(r.key))}</span></td>
+        <td class="num">${bar(r.r)} ${sign(r.r)}</td><td class="num dim">${r.ci ? `${sign(r.ci[0])} … ${sign(r.ci[1])}` : "–"}</td>
+        <td class="num">${r.n}</td><td class="num${r.q != null && r.q < 0.05 ? " qhit" : ""}">${pfmt(r.q)}${r.q != null && r.q < 0.05 ? "*" : ""}</td></tr>`;
+    const why = r => r.linked === "same" ? "a straight line of it (computed from it)" : `the same source: ${K.sources[r.linked] || r.linked}`;
+    const anyHit = free.some(r => r.q != null && r.q < 0.05);
+    box.innerHTML = `<div class="card-head"><div class="htitle"><h2>Correlation</h2><span class="help" data-tip="${esc(RANK_HELP)}">?</span></div></div>
+      ${modeBar()}
+      <div class="corrsel">
+        <label>What goes with <span id="anRY"></span></label>
+        <span class="ivfilter">${[["spearman", "Spearman ρ"], ["pearson", "Pearson r"]].map(([k, l]) =>
+          `<button class="chip${cs.method === k ? " on" : ""}" data-method="${k}">${l}</button>`).join("")}</span>
+        <span class="ivfilter">${[["core", "Core quantities"], ["all", "All quantities"]].map(([k, l]) =>
+          `<button class="chip${cs.rscope === k ? " on" : ""}" data-rscope="${k}">${l}</button>`).join("")}</span>
+      </div>
+      ${free.length ? `<div class="tablewrap"><table class="list rank"><thead><tr><th></th><th>Quantity</th><th class="num">${sym}</th>
+          <th class="num">95 % interval</th><th class="num">n</th><th class="num">q</th></tr></thead>
+        <tbody>${shown.map(row).join("")}</tbody></table></div>
+        ${free.length > shown.length ? `<button class="chip" id="anRAll">Show all ${free.length}</button>` : ""}`
+        : `<p class="hint">No other quantity has values of at least ${K.min_n} batches together with it.</p>`}
+      <p class="hint">${K.tests} quantit${K.tests === 1 ? "y" : "ies"} tested${K.too_few ? `, ${K.too_few} left out with fewer than ${K.min_n} batches` : ""}${
+        K.flat ? `, ${K.flat} the same in all` : ""}. * q below 5 %: holds up after the correction for the ${K.tests} tests${
+        free.length && !anyHit ? ` — none yet: with ${K.tests} tests and ${K.batches} batches only a very clear relation holds up` : ""}.${
+        K.batches < K.few_n ? ` With fewer than ${K.few_n} batches the intervals are wide.` : ""}</p>
+      ${linked.length ? `<details class="rlinked"><summary>Linked by construction (${linked.length}) — not counted for q</summary>
+        <table class="list rank"><tbody>${linked.map(r => `<tr data-rk="${esc(r.key)}"><td>${esc(lab(r.key))}</td>
+          <td class="num">${bar(r.r)} ${sign(r.r)}</td><td class="num">${r.n}</td><td class="dim">${esc(why(r))}</td></tr>`).join("")}</tbody></table></details>` : ""}`;
+    const again = () => corr(o.ids, o.colour, o.no).catch(fail);
+    wireMode(box, again);
+    QPick.create($("anRY"), { items, groups, store: "an", unitOf: o.unitOf, value: cs.ry,
+      count: k => V.values[k] ? o.nOf(k) : null, onChange: k => { cs.ry = k; cs.rall = false; again(); } });
+    box.querySelectorAll("[data-method]").forEach(b => b.onclick = () => { cs.method = b.dataset.method; again(); });
+    box.querySelectorAll("[data-rscope]").forEach(b => b.onclick = () => { cs.rscope = b.dataset.rscope; cs.rall = false; again(); });
+    if ($("anRAll")) $("anRAll").onclick = () => { cs.rall = true; again(); };
+    box.querySelectorAll("tr[data-rk]").forEach(t => t.onclick = () => {
+      cs.x = t.dataset.rk; cs.y = cs.ry; cs.z = ""; cs.mode = "batches";
+      again().then(() => box.scrollIntoView({ behavior: "smooth", block: "start" }));
+    });
   }
 
   // ───────── days within the batches (sake/correlation.py within)
@@ -543,7 +629,7 @@
   let W = 560, H = 340;                                     // a smaller frame on a phone: the text stays legible
   const ML = 50, MR = 14, MT = 12, MB = 44;
 
-  function scatter(R, colour, lab) {
+  function scatter(R, colour, lab, CC) {
     const pts = R.points.filter(p => p.x != null && p.y != null);
     [W, H] = ($("anCorrBox").clientWidth || 800) < 560 ? [370, 300] : [560, 340];
     if (!pts.length) return '<p class="hint">No batch has both values.</p>';
@@ -562,6 +648,10 @@
     const order = [...pts].sort((a, b) => (colour(a.id) ? 1 : 0) - (colour(b.id) ? 1 : 0));   // highlighted on top
     const marks = order.map(p => {
       const c = colour(p.id), x = X(p.x), y = Y(p.y), xr = p.experiment ? `<circle class="xring" cx="${x}" cy="${y}" r="${c ? 13 : 9.5}"/>` : "";
+      if (CC) {                                        // colour = category; a highlighted batch keeps its number
+        const i = c ? st.hi.indexOf(p.id) + 1 : 0;
+        return `${xr}<g class="hpt cpt${p.imported ? " imp" : ""}" style="--c:${CC.of(p.id)}"><circle cx="${x}" cy="${y}" r="${i ? 9 : 6}"/>${i ? `<text x="${x}" y="${y + 3.6}">${i}</text>` : ""}</g>`;
+      }
       if (!c) return `${xr}<circle class="pt${p.imported ? " imp" : ""}" cx="${x}" cy="${y}" r="5.5"/>`;
       const i = D.batches.length ? st.hi.indexOf(p.id) + 1 : 0;
       return `${xr}<g class="hpt${p.imported ? " imp" : ""}" style="--c:${c}"><circle cx="${x}" cy="${y}" r="9"/><text x="${x}" y="${y + 3.6}">${i}</text></g>`;
@@ -576,12 +666,13 @@
       ${line}${marks}${hits}</svg>`;
   }
 
-  function scatterHover(R, lab) {
+  function scatterHover(R, lab, CC) {
     const wrap = $("anScW"), tip = $("anScT"), svg = wrap && wrap.querySelector("svg");
     if (!svg) return;
     const show = el => {
       const p = R.points.find(q => q.id === +el.dataset.id), dec = k => (V.variables.find(v => v.key === k) || {}).decimals ?? 2;
       tip.innerHTML = `<div class="t">${esc(p.name)}${p.imported ? " · imported" : ""}</div>
+        ${CC ? `<div class="trow"><span>${esc(CC.label)}</span><b>${esc(CC.name(p.id))}</b></div>` : ""}
         ${p.experiment ? `<div class="trow"><span>⚗ varied</span><b>${esc(p.experiment.what || "–")}</b></div>` : ""}
         <div class="trow"><span>${esc(lab(cs.x))}</span><b>${fx(p.x, dec(cs.x))}</b></div>
         <div class="trow"><span>${esc(lab(cs.y))}</span><b>${fx(p.y, dec(cs.y))}</b></div>

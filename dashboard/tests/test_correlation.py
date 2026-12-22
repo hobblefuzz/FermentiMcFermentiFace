@@ -228,6 +228,22 @@ class Correlation(unittest.TestCase):
         self.assertEqual(c.get(f"/api/analysis/correlation?ids={q}&x=stage:nope:water&y=acidity").status_code, 400)
         m = c.get(f"/api/analysis/matrix?ids={q}&vars={quote(lac)},acidity,{quote('at_day:baume:3')}").get_json()
         self.assertEqual(len(m["cells"]), 3)
+        # what goes with acidity: the additions only among all quantities; the categories that tell batches apart
+        rk = c.get(f"/api/analysis/ranking?ids={q}&y=acidity").get_json()
+        self.assertEqual((rk["y"], rk["scope"], rk["batches"]), ("acidity", "core", 6))
+        self.assertNotIn(lac, [r["key"] for r in rk["rows"]])
+        rk = c.get(f"/api/analysis/ranking?ids={q}&y=acidity&scope=all").get_json()
+        row = next(r for r in rk["rows"] if r["key"] == lac)
+        self.assertEqual((row["n"], round(row["r"], 6), row["linked"], row["q"]), (6, 1.0, "same", None))   # a straight line
+        self.assertEqual(rk["tests"], len([r for r in rk["rows"] if not r["linked"]]))
+        rk = c.get(f"/api/analysis/ranking?ids={q}&y={quote(moto)}&scope=all").get_json()
+        self.assertNotIn(moto.replace("Moto", "Hatsuzoe"), [r["key"] for r in rk["rows"]])   # the same share in all
+        self.assertGreaterEqual(rk["flat"], 1)
+        self.assertEqual(c.get(f"/api/analysis/ranking?ids={q}&y=nope").status_code, 400)
+        self.assertEqual(v["categories"], [])          # one template, all own and running: nothing tells them apart
+        c.post(f"/api/batches/{ids[0]}/finish", json={})
+        v = c.get(f"/api/analysis/variables?ids={q}").get_json()
+        self.assertEqual([(x["key"], x["values"][str(ids[0])]) for x in v["categories"]], [("status", "finished")])
 
 
 class Catalogue(unittest.TestCase):
@@ -247,6 +263,57 @@ class Catalogue(unittest.TestCase):
                "delta_be": 1.0, "temp_mean": 12.0, "temp_max": 13.0, "data": {"acidity": 1.5, "amino": 1.0}}
         for q in CAT.DAY:
             self.assertEqual(list(M.day_values([row], q.key)), [3], q.key)
+
+
+class Ranking(unittest.TestCase):
+    def test_rank(self):
+        """y against every other quantity: by p, q over the tests; too few, flat, linked by construction and
+        straight lines of y apart."""
+        from sake import correlation as CR
+        ids = range(1, 9)
+        y = {i: float(i) for i in ids}
+        table = {"y": y, "good": {i: i + (0.5 if i % 2 else -0.5) for i in ids},
+                 "noise": {i: [3, 1, 4, 1, 5, 9, 2, 6][i - 1] for i in ids}, "twice": {i: 2 * i + 1.0 for i in ids},
+                 "few": {i: (i if i < 4 else None) for i in ids}, "flat": {i: 1.0 for i in ids},
+                 "sib": {i: -float(i) ** 2 for i in ids}}
+        res = CR.rank(table, "y", list(table), "spearman", lambda k: "src" if k == "sib" else None)
+        keys = [r["key"] for r in res["rows"]]
+        self.assertEqual(keys[:2], ["good", "noise"])
+        self.assertEqual(set(keys[2:]), {"twice", "sib"})
+        by = {r["key"]: r for r in res["rows"]}
+        self.assertEqual((by["twice"]["linked"], by["sib"]["linked"], by["sib"]["q"]), ("same", "src", None))
+        self.assertEqual((res["tests"], res["too_few"], res["flat"]), (2, 1, 1))
+        self.assertLessEqual(by["good"]["q"], by["noise"]["q"])
+        self.assertAlmostEqual(by["good"]["q"], min(1.0, by["good"]["p"] * 2))
+        self.assertAlmostEqual(by["sib"]["r"], -1.0)
+
+    def test_sources(self):
+        from sake import catalogue as CAT
+        self.assertEqual({CAT.source(k) for k in ("cost_l", "cost_rice")}, {"costs"})
+        self.assertEqual({CAT.source(k) for k in ("baume_end", "at_day:smv:10", "reach:baume:0", "drop_max")}, {"baume"})
+        self.assertEqual(CAT.source(CAT.stage_q("Moto", "rice").key), "stage_rice")
+        self.assertIsNone(CAT.source(CAT.stage_q("Moto", "temp").key))
+        self.assertIsNone(CAT.source("acidity"))
+        self.assertTrue(all(CAT.source(k) in CAT.SOURCES for k in ("w_Ca", "kr_hours", "temp_min", "kake_soak", "koji_dekoji")))
+
+    def test_categories(self):
+        """The item (or a text field) of the largest amount per category."""
+        from sake import multi as M
+        a = {"lots": [{"kind": "kakemai", "lots": [{"inv_lot": 1, "qty": 100}, {"inv_lot": 2, "qty": 300}]},
+                      {"kind": "koji", "lots": [{"inv_lot": 1, "qty": 50}], "kin_lots": [{"inv_lot": 3, "qty": 1}]}],
+             "additions": [{"extras": [{"lots": [{"inv_lot": 4, "qty": 5}, {"inv_lot": 5, "qty": 2}]}]}]}
+        ctx = {"inv": {1: {"category": "rice", "item": "Yamada", "values": {"variety": "Yamadanishiki"}},
+                       2: {"category": "rice", "item": "Omachi", "values": {"variety": "Omachi"}},
+                       3: {"category": "micro", "kind": "koji_kin", "item": "Hishiroku"},
+                       4: {"category": "micro", "kind": "yeast", "item": "K7"},
+                       5: {"category": "chem", "item": "Lactic acid"}},
+               "fields": {"rice": [{"key": "variety", "label": "Variety", "type": "text"},
+                                   {"key": "protein_g", "label": "Protein", "type": "number"}]}}
+        c = M.categories(a, ctx)
+        self.assertEqual({k: v for k, (_, v) in c.items()}, {"rice_kake": "Omachi", "rice_koji": "Yamada",
+                         "koji_kin": "Hishiroku", "yeast": "K7", "catfield:rice:variety": "Omachi"})
+        self.assertEqual(c["catfield:rice:variety"][0], "Rice used: Variety")
+        self.assertIsNone(M.categories({}, {})["yeast"][1])
 
 
 class Families(unittest.TestCase):

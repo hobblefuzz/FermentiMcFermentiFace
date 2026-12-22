@@ -913,6 +913,17 @@ h3.corrh { font-size:.85rem; text-transform:uppercase; letter-spacing:.06em; col
 .corrpicked .chip { display:inline-flex; align-items:center; gap:.3rem; }
 .corrpicked .chip button { background:none; border:none; color:inherit; opacity:.65; cursor:pointer; padding:0 .1rem; font-size:.8rem; }
 .corrpicked .chip button:hover { opacity:1; }
+table.rank td, table.rank th { padding:.3rem .5rem; text-align:left; }
+table.rank tr[data-rk] { cursor:pointer; }
+table.rank tr[data-rk]:hover td { background:var(--hover); }
+table.rank td.num, table.rank th.num { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
+table.rank td.qhit { font-weight:700; }
+.rbar { display:inline-block; position:relative; width:64px; height:8px; vertical-align:middle; margin-right:.35rem;
+  background:var(--hover); border-radius:2px; }
+.rbar::after { content:""; position:absolute; left:50%; top:-2px; bottom:-2px; width:1px; background:var(--dim); }
+.rbar i { position:absolute; top:0; bottom:0; border-radius:2px; }
+details.rlinked { margin-top:.6rem; }
+details.rlinked summary { cursor:pointer; color:var(--dim); }
 table.cormat { width:auto; border-collapse:separate; border-spacing:2px; font-size:.78rem; }
 table.cormat th { color:var(--dim); font-weight:400; text-align:center; padding:.1rem .2rem; }
 table.cormat th.rl { text-align:left; white-space:nowrap; padding-right:.5rem; color:var(--fg); }

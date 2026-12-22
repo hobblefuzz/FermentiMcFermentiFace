@@ -400,6 +400,41 @@ def dynamic(batch: dict, a: dict, ctx: dict | None = None) -> tuple[dict, list]:
     return vals, qs
 
 
+def categories(a: dict, ctx: dict) -> dict:
+    """Categories of a batch from the inventory items it used: {key: (label, text)} (sake/catalogue.py CATS,
+    catfield_q); per category the item, or the field's value, of the largest amount."""
+    inv, fields = ctx.get("inv") or {}, ctx.get("fields") or {}
+    used = {"rice_kake": [], "rice_koji": [], "koji_kin": [], "yeast": []}
+    for x in a.get("lots") or []:
+        for r in x.get("lots") or []:
+            used["rice_koji" if x.get("kind") == "koji" else "rice_kake"].append((inv.get(r.get("inv_lot")), r.get("qty")))
+        for r in x.get("kin_lots") or []:
+            used["koji_kin"].append((inv.get(r.get("inv_lot")), r.get("qty")))
+    for x in a.get("additions") or []:
+        for e in x.get("extras") or []:
+            for r in e.get("lots") or []:
+                used["yeast"].append((inv.get(r.get("inv_lot")), r.get("qty")))
+    used["koji_kin"] = [(l, q) for l, q in used["koji_kin"] if l and l.get("kind") != "yeast"]
+    used["yeast"] = [(l, q) for l, q in used["yeast"] if l and l.get("category") == "micro" and l.get("kind") == "yeast"]
+
+    def most(rows, of):
+        tot = {}
+        for l, q in rows:
+            v = of(l) if l else None
+            if v not in (None, ""):
+                tot[str(v)] = tot.get(str(v), 0.0) + (_f(q) or 0.0)
+        return max(sorted(tot), key=lambda k: tot[k]) if tot else None
+
+    out = {k: (CAT.CATS[k], most(rows, lambda l: l.get("item"))) for k, rows in used.items()}
+    for scope, cat, rows in (("rice", "rice", used["rice_kake"] + used["rice_koji"]), ("koji_kin", "micro", used["koji_kin"]),
+                             ("yeast", "micro", used["yeast"])):
+        for f in fields.get(cat) or []:
+            if f.get("type") in ("text", "select"):
+                key, label = CAT.catfield_q(scope, f)
+                out[key] = (label, most(rows, lambda l, k=f["key"]: (l.get("values") or {}).get(k)))
+    return out
+
+
 def param_value(key: str, a: dict) -> float | None:
     """The value of a family with a number (sake/catalogue.py PARAM) for one batch."""
     hit = CAT.param_of(key)

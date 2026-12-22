@@ -9,6 +9,10 @@
           key are percent-encoded (no ":" or "," of their own)
   DAY     a value per moromi day within a batch (sake/multi.py day_values): the
           correlation within batches
+  source  what a quantity is computed from where others are computed from it
+          too: between two of the same source a relation is by construction
+  CATS, catfield_q   categories of a batch (sake/multi.py categories): text, to
+          colour the points of the correlation by
 
 A quantity: key, group, label, unit, decimals; core (in the short list and the
 key figures table; the others are found by the search and under "all"); words
@@ -177,6 +181,51 @@ def field_q(scope: str, f: dict) -> Q:
     group, what = FIELD_SCOPES[scope]
     return Q(f"field:{scope}:{f['key']}", group, f"{what}: {f['label']}", f.get("unit") or "", 2, core=False,
              words="inventory field", help="The inventory field of the lots used, by amount")
+
+
+SOURCES = {
+    "costs": "the costs of the batch",
+    "water": "the planned water blend",
+    "koji_run": "the log of the koji run",
+    "temp": "the moromi temperature log",
+    "baume": "the Baumé measurements of the moromi",
+    "kake_w": "the weights of the kakemai",
+    "koji_w": "the weights of the koji rice",
+    "stage_rice": "the rice shares of the stages (they add up to 100 %)",
+    "stage_water": "the water shares of the stages (they add up to 100 %)",
+}
+BAUME = ("baume_end", "abv_end", "drop_max", "drop_max_day", "bmd_max", "bmd_max_day")
+
+
+def source(key: str) -> str | None:
+    """The key of SOURCES a quantity is computed from, or None."""
+    k = str(key)
+    if k.startswith("cost_"):
+        return "costs"
+    if k.startswith("w_"):
+        return "water"
+    if k.startswith("kr_"):
+        return "koji_run"
+    if k in ("temp_max", "temp_mean", "temp_min") or k.startswith("at_day:temp:"):
+        return "temp"
+    if k in BAUME or k.startswith(("at_day:baume:", "at_day:abv:", "at_day:smv:", "at_day:bmd:", "reach:baume:")):
+        return "baume"
+    if k in ("kake_soak", "kake_steam"):
+        return "kake_w"
+    if k in ("koji_soak", "koji_steam", "koji_dekoji"):
+        return "koji_w"
+    if k.startswith("stage:") and k.endswith((":rice", ":water")):
+        return "stage_" + k.rsplit(":", 1)[1]
+    return None
+
+
+CATS = {"template": "Template", "origin": "Own / imported", "status": "Status", "rice_kake": "Rice (kakemai)",
+        "rice_koji": "Rice (koji rice)", "koji_kin": "Koji-kin", "yeast": "Yeast"}
+
+
+def catfield_q(scope: str, f: dict) -> tuple[str, str]:
+    """(key, label) of a text or choice field of the inventory items used, as a category."""
+    return f"catfield:{scope}:{f['key']}", f"{FIELD_SCOPES[scope][1]}: {f['label']}"
 
 
 def parse(key: str) -> list[str]:

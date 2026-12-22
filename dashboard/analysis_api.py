@@ -15,12 +15,16 @@ batches side by side.
                                        search words, help; the families from the data of these
                                        batches, the families with a number) and one value per
                                        batch of each; keys: families with a number to compute
-                                       (e.g. at_day:baume:10)
+                                       (e.g. at_day:baume:10); the categories that tell the
+                                       batches apart (template, rice, yeast, … as text)
   GET  /api/analysis/variables.csv?ids=…  the core quantities, a row per batch; &long=1: every
                                        quantity with a value, a row per batch and quantity
   GET  /api/analysis/correlation?ids=…&x=…&y=…&method=spearman|pearson&control=…
                                        two quantities over the batches (sake/correlation.py)
   GET  /api/analysis/matrix?ids=…&vars=a,b,…&method=…   every pair of up to MAX_VARS quantities
+  GET  /api/analysis/ranking?ids=…&y=…&method=…&scope=core|all&keys=…
+                                       y against every other quantity, by p, with q over the
+                                       tests; pairs linked by construction apart
 Quantity keys of a family carry names percent-encoded (sake/catalogue.py): in a URL, encode the key once more.
   GET  /api/analysis/days?ids=…&x=…&y=…&xmode=value|change&ymode=…&lag=0..3&method=…
                                        two day values within the batches (sake/multi.py DAY_VARS,
@@ -87,8 +91,8 @@ def _common(c) -> dict:
 
 
 def _inv_lots(c, a: dict) -> dict:
-    """The inventory lots a batch took rice, koji-kin and extras from: {lot id: {category, kind, values}}
-    (values: the item's fields, the lot's own over them)."""
+    """The inventory lots a batch took rice, koji-kin and extras from: {lot id: {category, kind, item, values}}
+    (item: its name; values: the item's fields, the lot's own over them)."""
     ids = set()
     for x in a.get("lots") or []:
         ids |= {r.get("inv_lot") for r in (x.get("lots") or []) + (x.get("kin_lots") or [])}
@@ -96,10 +100,10 @@ def _inv_lots(c, a: dict) -> dict:
         ids |= {r.get("inv_lot") for e in x.get("extras") or [] for r in e.get("lots") or []}
     ids = sorted(i for i in ids if isinstance(i, int))
     out = {}
-    for r in c.execute(f"SELECT l.id, l.data AS ld, i.category, i.data AS idata FROM inv_lots l JOIN inv_items i "
+    for r in c.execute(f"SELECT l.id, l.data AS ld, i.category, i.name, i.data AS idata FROM inv_lots l JOIN inv_items i "
                        f"ON i.id=l.item_id WHERE l.id IN ({','.join('?' * len(ids))})", ids) if ids else []:
         idata = json.loads(r["idata"] or "{}")
-        out[r["id"]] = {"category": r["category"], "kind": idata.get("kind"),
+        out[r["id"]] = {"category": r["category"], "kind": idata.get("kind"), "item": r["name"],
                         "values": {**idata, **json.loads(r["ld"] or "{}")}}
     return out
 
@@ -141,7 +145,8 @@ def _entry(c, row, common) -> dict:
         return hit[1]
     batch, a, evs, snap = _analyze(c, row)
     ctx = {**common(), "inv": _inv_lots(c, a), "koji": _koji_runs(batch, evs, snap)}
-    e = {"batch": batch, "a": a, "figs": M.figures(batch, a, ctx), "dyn": M.dynamic(batch, a, ctx)}
+    e = {"batch": batch, "a": a, "figs": M.figures(batch, a, ctx), "dyn": M.dynamic(batch, a, ctx),
+         "cats": M.categories(a, ctx)}
     _CACHE[row["id"]] = (sig, e)
     return e
 
@@ -173,14 +178,17 @@ def analysis_batches():
 
 
 def _table(c, ids, extra=()):
-    """(batches [{id, name, started, origin}], {quantity: {id: value}}, families from the data [Q]):
-    every quantity of the catalogue, the families from the data of these batches, and the families with
-    a number asked for (extra keys)."""
+    """(batches [{id, name, started, origin}], {quantity: {id: value}}, families from the data [Q],
+    categories {key: {label, values: {id: text}}}): every quantity of the catalogue, the families from the data
+    of these batches, and the families with a number asked for (extra keys)."""
     batches, ent, common = [], {}, _commons(c)
-    for row in _started_rows(c, ids):
+    rows = _started_rows(c, ids)
+    tpl = {r["id"]: r["name"] for r in c.execute("SELECT id, name FROM templates")}
+    for row in rows:
         settings = BR.B.clean_settings(json.loads(row["settings"] or "{}"))
         batches.append({"id": row["id"], "name": row["name"], "started": row["started"], "status": row["status"],
-                        "origin": settings.get("origin"), "experiment": settings.get("experiment")})
+                        "origin": settings.get("origin"), "experiment": settings.get("experiment"),
+                        "template": tpl.get(row["template_id"])})
         ent[row["id"]] = _entry(c, row, common)
     table = {k: {b["id"]: ent[b["id"]]["figs"].get(k) for b in batches} for k, *_ in M.VARIABLES}
     dyn = {}
@@ -192,7 +200,13 @@ def _table(c, ids, extra=()):
     for k in extra:
         if CAT.param_of(k):
             table[k] = {b["id"]: M.param_value(k, ent[b["id"]]["a"]) for b in batches}
-    return batches, table, list(dyn.values())
+    cats = {"template": {"label": CAT.CATS["template"], "values": {b["id"]: b["template"] for b in batches}},
+            "origin": {"label": CAT.CATS["origin"], "values": {b["id"]: "imported" if b["origin"] else "own" for b in batches}},
+            "status": {"label": CAT.CATS["status"], "values": {b["id"]: b["status"] for b in batches}}}
+    for b in batches:
+        for k, (label, v) in ent[b["id"]]["cats"].items():
+            cats.setdefault(k, {"label": label, "values": {x["id"]: None for x in batches}})["values"][b["id"]] = v
+    return batches, table, list(dyn.values()), cats
 
 
 def _load(c, ids):
@@ -275,8 +289,11 @@ def _keys(v) -> list[str]:
 def analysis_variables():
     """?ids=…&keys=…: keys: families with a number to compute too (e.g. at_day:baume:10)."""
     with BR._conn() as c:
-        batches, table, dyn = _table(c, _ids(request.args.get("ids")), _keys(request.args.get("keys")))
+        batches, table, dyn, cats = _table(c, _ids(request.args.get("ids")), _keys(request.args.get("keys")))
+    cats = [{"key": k, **x} for k, x in cats.items()            # those that tell the batches apart
+            if len({v for v in x["values"].values() if v is not None}) >= 2]
     return jsonify(BR.B._finite({"variables": _catalogue(dyn), "groups": CAT.GROUPS, "batches": batches, "values": table,
+                                 "categories": cats,
                                  "min_n": CR.MIN_N, "few_n": CR.FEW_N, "max_vars": MAX_VARS,
                                  "day_variables": [q.row() for q in CAT.DAY], "max_lag": M.MAX_LAG}))
 
@@ -288,7 +305,7 @@ def analysis_variables_csv():
     a = request.args
     point, long_ = a.get("point") in ("1", "true"), a.get("long") in ("1", "true")
     with BR._conn() as c:
-        batches, table, dyn = _table(c, _ids(a.get("ids")))
+        batches, table, dyn, _ = _table(c, _ids(a.get("ids")))
     rnd = lambda v, d: round(v, d) if isinstance(v, (int, float)) else v
     origin = lambda b: "imported" if b["origin"] else "own"
     if long_:
@@ -319,7 +336,7 @@ def analysis_correlation():
     if x == y:
         return BR._err("pick two different quantities")
     with BR._conn() as c:
-        batches, table, _ = _table(c, _ids(a.get("ids")), [k for k in (x, y, z) if k])
+        batches, table, _, _ = _table(c, _ids(a.get("ids")), [k for k in (x, y, z) if k])
     if x not in table or y not in table or (z and z not in table):
         return BR._err("no such quantity")
     z = z if z not in (x, y) else None
@@ -328,6 +345,27 @@ def analysis_correlation():
             "y": table[y][b["id"]], **({"z": table[z][b["id"]]} if z else {})} for b in batches]
     return jsonify(BR.B._finite({**res, "x": x, "y": y, "control": z, "points": pts,
                                  "min_n": CR.MIN_N, "few_n": CR.FEW_N}))
+
+
+@bp.route("/api/analysis/ranking")
+def analysis_ranking():
+    """?ids=…&y=…&method=…&scope=core|all&keys=…: y against every other quantity (sake/correlation.py rank);
+    core: the core quantities and the keys given, all: every quantity."""
+    a = request.args
+    y, extra = a.get("y"), _keys(a.get("keys"))
+    if not y:
+        return BR._err("pick the quantity (y)")
+    scope = "all" if a.get("scope") == "all" else "core"
+    with BR._conn() as c:
+        batches, table, _, _ = _table(c, _ids(a.get("ids")), [*extra, y])
+    if y not in table:
+        return BR._err("no such quantity")
+    core = {q.key for q in CAT.BATCH if q.core} | set(extra)
+    keys = [k for k in table if scope == "all" or k in core]
+    src = CAT.source(y)
+    res = CR.rank(table, y, keys, a.get("method") or "spearman", lambda k: src if src and CAT.source(k) == src else None)
+    return jsonify(BR.B._finite({**res, "scope": scope, "batches": len(batches),
+                                 "sources": {k: CAT.SOURCES[k] for k in {r["linked"] for r in res["rows"]} if k in CAT.SOURCES}}))
 
 
 def _day_rows(c, ids) -> list[dict]:
@@ -372,7 +410,7 @@ def analysis_matrix():
     if len(keys) > MAX_VARS:
         return BR._err(f"at most {MAX_VARS} quantities in one matrix")
     with BR._conn() as c:
-        _, table, _ = _table(c, _ids(request.args.get("ids")), keys)
+        _, table, _, _ = _table(c, _ids(request.args.get("ids")), keys)
     keys = [k for k in keys if k in table]
     if len(keys) < 2:
         return BR._err("pick at least two quantities")

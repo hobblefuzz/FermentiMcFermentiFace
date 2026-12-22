@@ -15,6 +15,9 @@ for the Analysis view. Exploratory: a correlation says nothing about cause.
   partial     correlation of x and y with z taken out: the residuals of x and
               y after a straight line on z (ranks first for Spearman)
   bh          Benjamini-Hochberg q-values for several tests
+  rank        one quantity against every other one: r, interval, p (t), q over
+              the tests; pairs linked by construction (same source, or one a
+              straight line of the other) apart and without q
   strength    words after Cohen (1988): below .1 none, .3 weak, .5 moderate,
               else strong
   within      days within batches: each batch centred on its own means
@@ -264,6 +267,41 @@ def within(groups: dict, method="spearman") -> dict:
     r = pearson(allx, ally)
     out.update(r=r, ci=ci(r, n_eff, method, k - 1), p=p_t(r, n_eff, k - 1), words=strength(r))
     return out
+
+
+SAME_R = 0.9999      # |Pearson r| from this on: one is a straight line of the other (computed from it)
+
+
+def rank(table: dict[str, dict], y: str, keys: list[str], method="spearman", linked=lambda k: None) -> dict:
+    """Every key against y over the batches: rows {key, n, r, ci, p, q, words, linked} by p, those linked to y
+    (linked(key) -> a reason, or "same": a straight line of y) last and without q. Counts of the keys left out:
+    too_few (1 to MIN_N - 1 batches with both values), flat (one value in all of them); none with both: not counted."""
+    method = method if method in METHODS else "spearman"
+    rows, too_few, flat = [], 0, 0
+    for k in keys:
+        if k == y or k not in table:
+            continue
+        ids = _both(table[k], table[y])
+        x, v = [table[k][i] for i in ids], [table[y][i] for i in ids]
+        if len(ids) < MIN_N:
+            too_few += 1 if ids else 0
+            continue
+        r = coef(x, v, method)
+        if r is None:
+            flat += 1
+            continue
+        link = linked(k)
+        if not link and abs(pearson(x, v) or 0.0) >= SAME_R:
+            link = "same"
+        n = len(ids)
+        rows.append({"key": k, "n": n, "r": r, "ci": ci(r, n, method), "p": p_t(r, n), "q": None,
+                     "words": strength(r), "linked": link})
+    free = [r for r in rows if not r["linked"]]
+    for row, q in zip(free, bh([r["p"] for r in free])):
+        row["q"] = q
+    rows.sort(key=lambda r: (bool(r["linked"]), r["p"] if r["p"] is not None else 2.0, -abs(r["r"])))
+    return {"y": y, "method": method, "rows": rows, "tests": len(free), "too_few": too_few, "flat": flat,
+            "min_n": MIN_N, "few_n": FEW_N}
 
 
 def matrix(table: dict[str, dict], keys: list[str], method="spearman") -> dict:
