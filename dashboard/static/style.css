@@ -234,6 +234,7 @@ button.x { background:var(--btn); color:var(--dim); border:1px solid var(--line)
 button.x:hover { color:var(--bad-fg); }
 .ptable input:disabled, .ptable select:disabled, .mgroup input:disabled, .mgroup select:disabled,
 textarea:disabled { opacity:.75; cursor:default; }
+.wfrow input.txt:disabled { opacity:.4; }
 .mgroup input[type=text], .mgroup input:not([type]) { background:var(--input); border:1px solid var(--line);
   color:var(--fg); border-radius:6px; padding:.32rem; }
 .mgroup .sub { font-size:.8rem; color:var(--dim); margin-top:.2rem; }

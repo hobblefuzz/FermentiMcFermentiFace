@@ -337,6 +337,27 @@ class Api(unittest.TestCase):
         d = [e["data"] for e in c.get(f"/api/batches/{nid}/events").get_json() if e["kind"] == "rice"]
         self.assertEqual(d[1]["lots"][1], {"lot_ref": "Yamada 60 · R2", "qty": 400.0})
 
+    def test_water_of_an_addition_opened_again(self):
+        """The analysis gives an addition's water rows: the form shows them again, and saving the
+        addition again (e.g. for another change) keeps the water booked."""
+        c = self.c
+        w = c.post("/api/inventory/items", json={"category": "water", "name": "Spring water", "unit": "L"}).get_json()
+        wl = c.post(f"/api/inventory/items/{w['id']}/lots", json={"code": "W1", "qty": 4}).get_json()["lots"][0]
+        bid = c.post("/api/batches", json={"name": "261222"}).get_json()["id"]
+        self.assertEqual(c.post(f"/api/batches/{bid}/start").status_code, 200)
+        rows = [{"inv_lot": wl["id"], "ml": 364.0}, {"lot_ref": "bottle 2", "ml": 50.0}]
+        e = c.post(f"/api/batches/{bid}/events", json={"kind": "addition", "ts": 2000, "data": {
+            "stage": "Moto", "water_ml": 414, "extras": [], "water_from": rows}}).get_json()
+        stock = lambda: next(l["stock"] for l in c.get(f"/api/inventory/items/{w['id']}").get_json()["lots"])
+        self.assertAlmostEqual(stock(), 3.636)
+        a = next(x for x in c.get(f"/api/batches/{bid}/analysis").get_json()["additions"] if x["id"] == e["id"])
+        self.assertEqual(a["water_from"], rows)
+        again = {k: a[k] for k in ("stage", "water_ml", "extras", "water_from")}
+        again["extras"] = [{"name": "Lactic acid", "amount": 2, "unit": "g"}]           # the other change
+        self.assertEqual(c.put(f"/api/batches/{bid}/events/{e['id']}", json={"kind": "addition", "ts": 2000,
+                                                                          "data": again}).status_code, 200)
+        self.assertAlmostEqual(stock(), 3.636)                                         # still booked
+
     def test_plan_links(self):
         c = self.c
         rice = c.post("/api/inventory/items", json={"category": "rice", "name": "Yamada 60", "unit": "kg"}).get_json()

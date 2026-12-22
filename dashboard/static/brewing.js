@@ -1764,13 +1764,21 @@
                            return +((it && it.data) || {}).dose_g_kg || 0; };
   const ADD_CATS = it => !["rice", "water", "pack", "cons", "product"].includes(it.category) ? 1 : 0;   // extras: chemicals, cultures, own
   const WATER = it => it.category === "water" ? 1 : 0;
+  // a row of water or packaging: an external lot number only for what is not from an inventory lot
+  const REF_TIP = "The lot number of what is not kept in the inventory (books nothing); several lots: one row each";
+  const lockRef = row => {
+    const sel = row.querySelector("select"), ref = row.querySelector("input.txt");
+    if (!sel || !ref) return;
+    ref.disabled = !!sel.value;
+    if (sel.value) ref.value = "";
+  };
   // water taken from inventory lots (not tap water): rows [{inv_lot | lot_ref, ml}]
   function waterRows(rows) {
     const groups = invChoices(WATER, null);
     if (!groups.length && !rows.length) return "";
     const row = r => `<div class="wfrow">${lotSelect(null, invChoices(WATER, r.inv_lot), r.inv_lot, "data-wlot")}
       <input type="number" step="1" min="0" data-wml value="${r.ml ?? ""}" placeholder="ml">
-      <input class="txt" data-wref maxlength="60" value="${esc(r.lot_ref || "")}" placeholder="or lot no.">
+      <input class="txt" data-wref maxlength="60" value="${esc(r.lot_ref || "")}" placeholder="or lot no." title="${esc(REF_TIP)}">
       <button class="x" type="button" data-wdel title="Remove">✕</button></div>`;
     return `<div class="wfrows" data-wrows>${rows.map(row).join("")}</div>
       <button class="x" type="button" data-wadd>+ water from the inventory</button>
@@ -1781,7 +1789,15 @@
     const add = box.querySelector("[data-wadd]");
     if (!add) return;
     const del = () => box.querySelectorAll("[data-wdel]").forEach(b => b.onclick = () => { b.closest(".wfrow").remove(); setDirty(true); });
-    add.onclick = () => { box.querySelector("[data-wrows]").insertAdjacentHTML("beforeend", box.querySelector("[data-wtpl]").innerHTML); del(); };
+    add.onclick = () => {
+      box.querySelector("[data-wrows]").insertAdjacentHTML("beforeend", box.querySelector("[data-wtpl]").innerHTML);
+      box.querySelectorAll(".wfrow").forEach(lockRef); del();
+    };
+    box.addEventListener("input", e => {             // the rows added later too
+      const row = e.target.closest(".wfrow");
+      if (row) { lockRef(row); setDirty(true); }
+    });
+    box.querySelectorAll(".wfrow").forEach(lockRef);
     del();
   }
   const readWater = box => [...box.querySelectorAll(".wfrow")].map(r => ({
@@ -1805,7 +1821,7 @@
   function packRows(rows) {
     const row = r => `<div class="wfrow">${lotSelect(null, invChoices(PACK, r.inv_lot), r.inv_lot, "data-plot")}
       <input type="number" step="1" min="0" data-pqty value="${r.qty ?? ""}" placeholder="qty">
-      <input class="txt" data-pref maxlength="60" value="${esc(r.lot_ref || "")}" placeholder="or lot no.">
+      <input class="txt" data-pref maxlength="60" value="${esc(r.lot_ref || "")}" placeholder="or lot no." title="${esc(REF_TIP)}">
       <button class="x" type="button" data-pdel title="Remove">✕</button></div>`;
     return `<div class="wfrows" data-prows>${rows.map(row).join("")}</div>
       <button class="x" type="button" data-padd>+ packaging</button>
@@ -3063,6 +3079,7 @@
           const touched = () => { packAuto = false; setDirty(true); };
           box.querySelectorAll("[data-pdel]").forEach(bt => bt.onclick = () => { bt.closest(".wfrow").remove(); touched(); });
           box.querySelectorAll("input, select").forEach(el => el.addEventListener("input", touched));
+          box.querySelectorAll(".wfrow").forEach(row => { lockRef(row); row.querySelector("select").addEventListener("input", () => lockRef(row)); });
           box.querySelector("[data-padd]").onclick = () => {
             box.querySelector("[data-prows]").insertAdjacentHTML("beforeend", box.querySelector("[data-ptpl]").innerHTML); touched(); wirePack();
           };

@@ -340,7 +340,7 @@ def additions(events: list[dict], lots_: list[dict], start_ts: float | None, pla
         a = {"id": e.get("id"), "ts": e["ts"], "note": e.get("note") or "",
              "day": None if start_ts is None else (e["ts"] - start_ts) / DAY,
              "stage": d.get("stage") or "", "water_ml": d.get("water_ml"),
-             "extras": d.get("extras") or []}
+             "extras": d.get("extras") or [], "water_from": d.get("water_from") or []}
         for k in ("kakemai", "koji"):
             g, lt = d.get(k + "_g"), by_id.get(d.get(k + "_lot"))
             a[k + "_g"], a[k + "_lot"] = g, d.get(k + "_lot")
