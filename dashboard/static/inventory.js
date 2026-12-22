@@ -179,7 +179,7 @@
           <td class="nm">${pname(it.manufacturer_id)}</td><td>${qty(st.stock, it.unit)}</td>
           <td>${it.min_stock ? qty(it.min_stock, it.unit) : "–"}</td><td>${st.lots_open ? money(st.value) : "–"}</td>
           <td>${dstr(st.next_best_before)}</td><td class="nm">${flags(st.flags)}</td></tr>`; }).join("")
-        || `<tr class="qrow"><td colspan="9" class="hint">${items.length ? "Nothing matches." : "No items yet: + Item, e.g. your rice, koji-kin, yeast, lactic acid, bottles."}</td></tr>`;
+        || `<tr class="qrow"><td colspan="9" class="hint">${items.length ? "Nothing matches." : "No items yet."}</td></tr>`;
       vi.querySelectorAll("#ivRows tr[data-id]").forEach(tr => tr.onclick = () => { location.hash = "#inventory/" + tr.dataset.id; });
     };
     rows();
@@ -215,10 +215,8 @@
           <div class="mgroup"><h3>Partners</h3>
             <label>Manufacturer${partnerSelect("iMfr", it.manufacturer_id, "manufacturer")}</label>
             <label>Usual supplier${partnerSelect("iSup", it.supplier_id, "supplier")}</label>
-            <div class="sub">The supplier of each delivery is set on its lot.</div>
           </div>
           <div class="mgroup" id="iFields"><h3>${esc(c.label)}</h3>${fieldsHtml(c, "item", it.data)}
-            ${c.fields.some(f => f.level === "lot") ? `<div class="sub">Per lot: ${c.fields.filter(f => f.level === "lot").map(f => esc(f.label)).join(", ")}${c.perishable ? ", best-before" : ""}, lot code, supplier, price.</div>` : ""}
           </div>
         </div>
         <label class="notes">Note<textarea id="iNote" rows="2">${esc(v(it.note))}</textarea></label>
@@ -374,7 +372,6 @@
             <label>Quantity ${made ? "made" : "received"} [${u}]<input type="number" step="any" min="0" id="lQty" value="${isNew ? "" : v(l.received_qty)}"${made ? " disabled" : ""}></label>
             <label>${made ? "Cost" : "Price"} [${esc(D.currency)} per ${puC(c.key, u)}]<input type="number" step="any" min="0" id="lPrice" value="${v(pShow(c.key, u, l.price))}"></label>
             <label>or total ${made ? "cost" : "price"} [${esc(D.currency)}]<input type="number" step="any" min="0" id="lTotal"></label>
-            ${made ? '<div class="sub">Bottled sake: the batch\'s costs per bottle at the bottling.</div>' : ""}
           </div>
           ${lotFields.length ? `<div class="mgroup" id="lFields"><h3>${esc(c.label)}</h3>${fieldsHtml(c, "lot", l.data)}</div>` : ""}
           ${isNew ? "" : `<div class="mgroup"><h3>Out to a buyer</h3>
@@ -383,7 +380,6 @@
             <label>Date<input type="date" id="lOutDay" value="${dayOf(Date.now() / 1000)}"></label>
             <label>Delivery note / invoice (optional)<input class="txt" id="lOutNote" maxlength="200"></label>
             <button id="lOutGo">Book delivery</button>
-            <div class="sub">Sold or given away; the buyer's page lists what went to them (for a recall).</div>
           </div>
           <div class="mgroup"><h3>Stock: ${qty(l.stock, u)}</h3>
             <label>Counted [${u}]<span class="ivrow"><input type="number" step="any" min="0" id="lCount"><button id="lCountGo">Book</button></span></label>
@@ -526,7 +522,7 @@
     vi.innerHTML = `<section class="card">
         <div class="card-head"><div class="htitle">${back}<h2>Trace</h2><span class="help" data-tip="${esc(TRACE_HELP)}">?</span></div></div>
         <label class="trq">Lot code, lot number, item or batch<input class="txt" id="trQ" placeholder="e.g. R1, KIN-7, Yamada, 261107" autocomplete="off"></label>
-        <div id="trRes"><p class="hint">Search a lot (bought or made), an external lot number named in a batch, or a batch.</p></div>
+        <div id="trRes"></div>
       </section>`;
     let t = null;
     $("trQ").oninput = () => { clearTimeout(t); t = setTimeout(go, 250); };
@@ -595,7 +591,7 @@
         <tbody>${t.products.map(p => `<tr><td class="nm">${p.batch_id ? `<a href="#batches/${p.batch_id}/trace">${esc(p.batch || "")}</a>` : "–"}</td>
           <td class="nm"><a href="#inventory/trace/${p.lot_id}">${lotTxt(p.item, p.code)}</a></td><td>${qty(p.balance.in, p.unit)}</td>
           <td>${qty(p.balance.out, p.unit)}</td><td>${qty(p.balance.stock, p.unit)}</td><td>${p.blocked ? '<span class="bad">blocked</span>' : ""}</td></tr>`).join("")}</tbody></table></div>`
-          : '<p class="hint">No product lots (bottlings or pressings booked into the inventory) from it yet.</p>'}
+          : '<p class="hint">No product lots from it yet.</p>'}
       </section>
       <section class="card"><div class="card-head"><div class="htitle"><h2>One step forward: buyers</h2></div></div>
         ${t.buyers.length ? `<div class="tablewrap"><table class="list"><thead><tr><th>Buyer</th><th>Contact</th><th>Date</th><th>Product lot</th><th>Quantity</th><th>Note</th></tr></thead>
@@ -646,8 +642,7 @@
           <div class="mgroups"><div class="mgroup"><h3>Warnings</h3>
             <label>Best-before soon: days before<input type="number" min="0" max="365" step="1" id="sWarn" value="${S.warn_days}"></label></div>
             <div class="mgroup"><h3>Shopping list</h3>
-            <label class="chk"><input type="checkbox" id="sPlanNeed"${S.plan_need ? " checked" : ""}> Count what planned batches need</label>
-            <div class="sub">On top of the minimum stock: the amounts of all planned batches (nothing is reserved).</div></div></div>
+            <label class="chk"><input type="checkbox" id="sPlanNeed"${S.plan_need ? " checked" : ""}> Count what planned batches need</label></div></div>
           ${D.categories.filter(c => c.builtin).map(c => `<h3 class="subhead">${esc(c.label)} <span class="dim">· stock in ${c.unit}</span></h3>
             <p class="hint">Built in: ${c.fields.filter(f => !f.extra).map(f => `${esc(f.label)}${f.level === "lot" ? " (lot)" : ""}`).join(", ")}${c.perishable ? ", best-before (lot)" : ""}</p>
             ${table(S.extra[c.key] || [], "extra:" + c.key)}`).join("")}
@@ -723,7 +718,6 @@
             <input type="number" step="any" min="0" id="cuF"> ${esc(to)}</label>
           <label class="cuopt"><input type="radio" name="cuMode" value="clear"> Clear all prices (no price, to enter anew)</label>
           <label class="cuopt"><input type="radio" name="cuMode" value="keep"> Keep the numbers, only the symbol changes</label>
-          <div class="sub">For the inventory (default and lot prices) and the waters of the plans.</div>
           <div class="btns"><button id="cuGo" class="go">Change to ${esc(to)}</button><button id="cuNo">Cancel</button></div></div>`;
         $("cuF").focus();
         $("cuNo").onclick = () => { $("cuSel").value = from; $("cuBox").innerHTML = ""; };

@@ -81,8 +81,7 @@
           <td class="nm wide">${r.aromas.filter(([k]) => !bad.has(k)).slice(0, 4).map(([k]) => esc(N[k] || k)).join(", ")}</td>
           <td class="wide ${r.faults.length ? "warnc" : ""}">${r.faults.length || ""}</td></tr>`; }).join("")}</tbody>
       </table></div>`
-        : `<p class="hint">${D.rows.length ? "Nothing matches the filter." : "No sakes yet. Add a sake you bought or were given (+ Sake), "
-          + "or taste one of your batches (the batch → Product analysis → + Tasting)."}</p>`;
+        : `<p class="hint">${D.rows.length ? "Nothing matches the filter." : "No sakes yet."}</p>`;
       $("snRows").querySelectorAll("tr[data-go]").forEach(tr => tr.onclick = e => {
         if (!e.target.closest("td.pick")) location.hash = tr.dataset.go;
       });
@@ -158,7 +157,6 @@
   async function newView() {
     const D = await api("GET", "/api/sensory");
     vs.innerHTML = `<section class="card"><div class="card-head"><div class="htitle">${back}<h2>New sake</h2></div></div>
-      <p class="hint">A sake not brewed here: bought, given, tasted out. What the label says; everything but the name may stay empty.</p>
       <div id="snForm"></div></section>`;
     sakeForm($("snForm"), D.vocab, D.currency, { data: {} }, async body => {
       const r = await api("POST", "/api/sensory/sakes", body);
@@ -237,7 +235,6 @@
           </div>
           <div class="mgroup"><h3>Drink by</h3>
             <label>Drink by<input type="date" id="ckBb"></label>
-            <div class="sub">Nama and other fresh sakes: a few months; the cellar warns when the date comes near.</div>
           </div></div>
           <label class="notes">Note<textarea id="ckNote" rows="1"></textarea></label>
           <div class="btns"><button id="ckSave" class="go">Save</button><button id="ckCancel">Cancel</button></div></div>` : ""}

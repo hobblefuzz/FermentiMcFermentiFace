@@ -98,7 +98,6 @@
         <div class="mgroups">
           <div class="mgroup"><h3>Amount</h3>
             <label>Water [L]<input type="number" step="0.05" min="0" id="wVol" value="${volume}"></label>
-            <div class="sub">The water of all stages, without soaking water.</div>
           </div>
           <div class="mgroup"><h3>Target profile</h3>
             <label>Profile<select id="wProf">${D.profiles.map(p => `<option value="${esc(ref(p))}"${String(ref(p)) === String(profRef) ? " selected" : ""}>${esc(p.name)}${p.builtin ? " (built-in)" : ""}</option>`).join("")}</select></label>
@@ -294,7 +293,7 @@
         <tbody>${D.sources.map(s => `<tr data-href="#inventory/${s.id}" title="Edit in the inventory"><td class="nm">📦 ${esc(s.name)}</td>
           ${SRC_COLS.map(k => `<td>${val(k, k === "hardness" ? hard(s) : s.values[k])}</td>`).join("")}
           <td>${perL(s.price_l)}</td><td>${esc(s.date || "–")}</td></tr>`).join("")}</tbody>
-      </table></div>` : '<p class="hint">No waters yet: + Water creates one in the inventory (category Water) with its analysis.</p>'}
+      </table></div>` : '<p class="hint">No waters yet.</p>'}
     </section>`;
   }
 

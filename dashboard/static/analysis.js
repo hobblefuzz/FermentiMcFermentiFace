@@ -38,7 +38,7 @@
     va.innerHTML = `<section class="card">
         <div class="card-head"><div class="htitle"><h2>Analysis</h2><span class="help" data-tip="${esc(HELP)}">?</span></div>
           <div class="headbtns"><button id="anGo" class="go">Analyse</button></div></div>
-        ${list.length < 2 ? '<p class="hint">At least two started batches are needed (own ones, or imported under Batches → Import).</p>' : ""}
+        ${list.length < 2 ? '<p class="hint">At least two started batches are needed.</p>' : ""}
         <details class="bset" id="anPick"${picked.size < 2 ? " open" : ""}><summary id="anSum"></summary>
           <div class="ivfilter">
             ${[["", "All"], ["running", "Running"], ["finished", "Finished"]].map(([k, l]) =>
@@ -148,8 +148,7 @@
           ${B.length > st.hi.length ? `<span class="lgi"><i style="--c:${GREY}"></i>other batches</span>` : ""}
           ${st.hi.map(id => `<span class="lgi">${no(id)} ${esc(B.find(b => b.id === id).name)}</span>`).join("")}
           ${refOk && st.ref ? `<span class="lgi dash"><i style="--c:${REF}"></i>reference</span>` : ""}</div>
-        <p class="hint">${n2 ? `${n2} day${n2 === 1 ? "" : "s"} with values of ${D.min_n} or more batches.` : `No day with values of ${D.min_n} batches yet.`}
-          Between two measurements a straight line; nothing beyond a batch's first and last measurement. Hover the chart for the values of a day.</p>
+        <p class="hint">${n2 ? `${n2} day${n2 === 1 ? "" : "s"} with values of ${D.min_n} or more batches.` : `No day with values of ${D.min_n} batches yet.`}</p>
         ${waysHint(B, st.key)}`
         : '<p class="hint">None of these batches has values for this yet.</p>'}
       </section>
@@ -356,7 +355,7 @@
         <div class="trow"><span>q <small class="dim">(over ${sks.length} pair${sks.length === 1 ? "" : "s"} looked at <a href="#" id="anSeenReset" title="Start counting anew">reset</a>)</small></span><b>${pfmt(q)}</b></div>
         <div class="trow"><span>Batches with both values</span><b>${R.n} of ${R.points.length}</b></div>
       </div>
-      <p class="hint">${R.few ? `With ${V.min_n}–${V.few_n - 1} batches the interval is wide: one batch more or less can change a lot. ` : ""}${cs.z ? `With ${esc(lab(cs.z))} taken out of both. ` : ""}Exploratory: a relation over batches can come from anything that changed along with it — it says nothing about cause.</p>`;
+      ${R.few || cs.z ? `<p class="hint">${R.few ? `With ${V.min_n}–${V.few_n - 1} batches the interval is wide: one batch more or less can change a lot. ` : ""}${cs.z ? `With ${esc(lab(cs.z))} taken out of both.` : ""}</p>` : ""}`;
     // the matrix: a group or picked quantities
     const mKeys = cs.mat === "_pick" ? cs.pick.filter(k => qOf(k)) : vars.filter(v => v.group === cs.mat && ok(v.key)).map(v => v.key).slice(0, V.max_vars);
     const left = cs.mat === "_pick" ? [] : vars.filter(v => v.group === cs.mat && !ok(v.key)).map(v => v.label);
@@ -522,7 +521,7 @@
           <div class="trow"><span>Day to next day <small class="dim">(x · y)</small></span><b>${R.r1x == null ? "–" : sign(R.r1x)} · ${R.r1y == null ? "–" : sign(R.r1y)}</b></div>
           <div class="trow"><span>Batches</span><b>${R.batches} of ${on.length}</b></div>
         </div>
-        <p class="hint">${R.few ? "Few independent points: the interval is wide. " : ""}${R.batches > 1 ? "Each batch around its own mean: differences between the batches do not count. " : ""}Exploratory: what goes along over the days can come from anything that changed with the time — it says nothing about cause.</p>`;
+        ${R.few || R.batches > 1 ? `<p class="hint">${R.few ? "Few independent points: the interval is wide. " : ""}${R.batches > 1 ? "Each batch around its own mean: differences between the batches do not count." : ""}</p>` : ""}`;
     }
     box.innerHTML = `<div class="card-head"><div class="htitle"><h2>Correlation</h2><span class="help" data-tip="${esc(DAY_HELP)}">?</span></div></div>
       ${modeBar()}

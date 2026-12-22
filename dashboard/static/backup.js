@@ -79,7 +79,6 @@
         <div class="mgroup"><h3>Settings</h3>
           <label class="chk"><input type="checkbox" id="buRemind"${s.remind ? " checked" : ""}> Remind me when the last backup is older than</label>
           <label>Hours<input type="number" min="1" step="1" id="buHours" value="${s.remind_hours}"></label>
-          <div class="sub">Off where the whole server is backed up elsewhere (e.g. Proxmox).</div>
           ${S.usb.configured ? `<label>USB copy daily from [hour]<input type="number" min="0" max="23" id="buHour" value="${s.usb_hour}"></label>
           <label>Backups kept on the stick<input type="number" min="1" max="365" id="buKeep" value="${s.usb_keep}"></label>` : ""}
           <div class="btns"><button id="buSave">Save</button></div>

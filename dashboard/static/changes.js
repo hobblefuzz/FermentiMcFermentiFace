@@ -37,8 +37,7 @@
             <div class="hhead"><span class="hwhen">${when(r.ts)}</span> <span class="hwho">${who(r.who)}</span>
               <b>${esc(head(r))}</b>${r.table !== "batches" && r.table !== "batch_events" && r.label ? ` <span class="dim">${esc(r.label)}</span>` : ""}</div>
             ${r.changes.length ? `<div class="hchg">${chgList(r.changes, 5)}</div>` : ""}</li>`).join("")}</ul>
-          ${more ? '<button class="mini" data-hmore>Older …</button>' : ""}
-          ${ME.role === "admin" ? `<p class="hint">All of it, with filters and export: System → Change log.</p>` : ""}`;
+          ${more ? '<button class="mini" data-hmore>Older …</button>' : ""}`;
       const b = box.querySelector("[data-hmore]");
       if (b) b.onclick = () => load(rows[rows.length - 1].id);
     };

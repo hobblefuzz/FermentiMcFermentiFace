@@ -145,9 +145,7 @@
             ${["t_start", "t_end", "rate", "hold"].map(k => `<td><input type="number" step="${k === "rate" ? 0.05 : 0.1}" data-f="${k}" value="${p[k] ?? ""}"></td>`).join("")}
             <td class="pzm" data-o="min">–</td><td class="pzm" data-o="pu">–</td>
             <td><button class="x" data-del="${i}" title="Remove this phase">×</button></td></tr>`).join("")}</tbody></table></div>
-        <div class="btns"><button data-add="heat">+ Heat</button><button data-add="hold">+ Hold</button><button data-add="cool">+ Cool</button></div>
-        <p class="hint">A ramp: start, end and its rate. A hold: start and the minutes (end = start). Each phase starts where you say, so a
-          drop between two phases (bottle out of the bath) is fine.</p>`;
+        <div class="btns"><button data-add="heat">+ Heat</button><button data-add="hold">+ Hold</button><button data-add="cool">+ Cool</button></div>`;
       box.querySelectorAll("tr[data-i] input").forEach(el => el.oninput = () => {
         const p = S.phases[+el.closest("tr").dataset.i], k = el.dataset.f;
         p[k] = k === "name" ? el.value : num(el.value);
@@ -171,13 +169,12 @@
           <td><input class="txt" inputmode="decimal" data-f="0" value="${r[0] ?? ""}"></td>
           <td><input type="number" step="0.1" data-f="1" value="${r[1] ?? ""}"></td>
           <td class="pzm" data-o="pu">–</td><td><button class="x" data-del="${i}" title="Remove this reading">×</button></td></tr>`).join("")}</tbody></table></div>
-      ${S.readings.length ? "" : '<p class="hint">No readings yet: add them one by one, paste a list, or take them from a tracker.</p>'}
+      ${S.readings.length ? "" : '<p class="hint">No readings yet.</p>'}
       <div class="btns"><button id="pzAddR">+ Reading</button><button id="pzPaste">Paste …</button>
         ${window.PREFS && window.PREFS.devices === false ? "" : '<button id="pzTrk">From a tracker …</button>'}
         ${S.readings.length ? '<button id="pzClr">Clear</button>' : ""}</div>
       <div id="pzMore"></div>
-      <p class="hint">Minutes as 2.5 or 2:30 (min:s). Start the stopwatch when the core passes ${f1(M.lower_c)} °C, then read the
-        thermometer every minute or two, more often near the peak.</p>`;
+      <p class="hint">Minutes as 2.5 or 2:30 (min:s).</p>`;
     box.querySelectorAll("tr[data-i] input").forEach(el => el.oninput = () => {
       const r = S.readings[+el.closest("tr").dataset.i];
       r[+el.dataset.f] = el.dataset.f === "0" ? minutes(el.value) : num(el.value);
@@ -436,8 +433,7 @@
     runs = await api("GET", "/api/lab/records?kind=pasteurisation");
     const box = $("pzRuns");
     if (!runs.length) {
-      box.innerHTML = `<p class="hint">Runs without a batch are kept here (Save run …). A batch's run goes into its pasteurisation step:
-        Batches → the batch → Stages → after pressing → Pasteurisation → Calculate PU …</p>`;
+      box.innerHTML = `<p class="hint">No saved runs yet.</p>`;
       return;
     }
     box.innerHTML = `<div class="tablewrap"><table class="list mtable">

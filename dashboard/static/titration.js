@@ -74,9 +74,7 @@
           ${tile("Titrations", D.titrations.length, D.titrations[0] ? `last ${day(D.titrations[0].ts)}` : "none yet")}
           ${warnLots.length ? tile("Reagents", `${warnLots.length} to check`, warnLots.map(l => esc(`${l.item}${l.code ? " · " + l.code : ""}: ${l.status === "expired" ? "expired" : l.status === "soon" ? "best before " + l.best_before : "below the minimum"}`)).join("<br>"), "warn") : ""}
         </div>
-        ${D.lots.length ? "" : `<p class="hint">No chemicals in the inventory: the titration works without, but books nothing. Add NaOH 0.1 mol/L (ml or L),
-          KHP (g, with its purity), ethanol (ml or L, its % as pure substance) and, for the formol method, formaldehyde solution (ml)
-          as Chemicals &amp; additives, type lab reagent.</p>`}
+        ${D.lots.length ? "" : `<p class="hint">No chemicals in the inventory: the titration works without, but books nothing.</p>`}
         <div id="tiForm"></div>
       </section>
       <section class="card"><div class="card-head"><h2>Titrations</h2></div><div id="tiList"></div></section>
@@ -116,7 +114,7 @@
         <td class="wide">${s.f == null ? "–" : fx(s.f, 4)}${s.f_source === "nominal" ? "*" : ""}</td><td class="wide">${s.amino == null ? "–" : f2(s.blank)}</td>
         <td>${chk(s.checks)}</td></tr>`; }).join("")}</tbody></table></div>
       ${T.some(r => r.summary.f_source === "nominal") ? '<p class="hint">* F = 1: no standardisation of the NaOH at that time.</p>' : ""}`
-      : '<p class="hint">No titration yet. + Titration, or "Titrate …" in a measurement or a sake analysis of a batch.</p>';
+      : '<p class="hint">No titration yet.</p>';
     const F = D.factors;
     $("tiFList").innerHTML = F.length ? `<div class="tablewrap"><table class="list mtable">
       <thead><tr><th>Date</th><th>NaOH</th><th>F</th><th>Weighings</th><th>Spread</th><th>Checks</th><th class="wide">Note</th></tr></thead>

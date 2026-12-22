@@ -153,6 +153,8 @@
   const endCritOpts = sel => END_CRIT.map(([v, l]) => `<option value="${v}"${v === sel ? " selected" : ""}>${l}</option>`).join("");
   const courseText = (c, p) => `${c.end_criterion === "done" ? `fermentation done (drop below ${fx(c.done_below, 2)} °Bé/day)` : "target Baumé"}`
     + ` · ${esc(endName(p).toLowerCase())} ${c.end_follows_forecast ? "follows the forecast" : "as planned"}`;
+  const DBE_TIP = "0 = off. Hiroshima guide (sake): 0.4–0.6 early, 0.5–0.7 at the peak, 0.2–0.5 at the end.";
+  const MOL_TIP = "0 = off. Sake yeast stops at about 5.0 mol/kg (Hakutsuru, JP2021136898A); aim to end at 0.9–1.0 × that.";
   const COURSE_SUB = "Target: Baumé reaches the target SMV. Done: the forecast drop falls below the limit (brews without a target sweetness). "
     + "Follows the forecast: the stage of the end step, its tasks and the stages after it move with it (also calendar, MQTT) until logged or moved by hand.";
   const ADDITIONS_HELP = "Acids, salts, nutrients, yeast … Target: the amount per unit of Per — per L of all water or of a stage's water, "
@@ -289,12 +291,11 @@
             <div class="mgroup"><h3>Koji-kin</h3>
               <label>Koji-kin [g per kg koji rice]${numIn("rice.kin_g_per_kg", p.rice.kin_g_per_kg, "0.01")}</label>
               ${hasItems(KIN, L.koji_kin) ? `<label>From the inventory${itemSel("links.koji_kin", KIN, L.koji_kin)}</label>` : ""}
-              <div class="sub">Koji-kin: <b data-out="kin"></b> · suggested for each koji rice lot by its dry input.</div>
+              <div class="sub">Koji-kin: <b data-out="kin"></b></div>
             </div>
             ${hasItems(RICE, L.koji_rice, L.kakemai) ? `<div class="mgroup"><h3>Rice from the inventory</h3>
               <label>Koji rice${itemSel("links.koji_rice", RICE, L.koji_rice)}</label>
               <label>Kakemai${itemSel("links.kakemai", RICE, L.kakemai)}</label>
-              <div class="sub">Its lots are offered first for the rice lots of a batch.</div>
             </div>` : ""}
           </div>
         </section>
@@ -309,7 +310,7 @@
               <td class="out" data-out="w.${i}"></td><td class="out">${w.price_l == null ? "–" : fx(w.price_l, 2)}</td></tr>`).join("")}</tbody>
           </table></div>
           <p class="hint">Target profile: ${esc(p.water.profile.name || "–")} · blend ${p.water.price_l == null ? "without a complete price" : `${fx(p.water.price_l, 3)} per L`}.</p>`
-          : '<p class="hint">No blend planned: the water has no price in the costs until water lots are booked. The water calculator suggests a blend and its salts and writes them into this plan.</p>'}
+          : '<p class="hint">No blend planned: the water has no price in the costs until water lots are booked.</p>'}
         </section>` : ""}
 
         <section class="card"${tab("moromi")}>
@@ -321,7 +322,6 @@
               <label>Target ABV [%]${numIn("targets.abv", p.targets.abv, "0.5")}</label>
               <div class="sub">Target Baumé: <b data-out="target_be"></b></div>
               <label>Reference course<select data-path="reference" data-refsel${dis}>${refOptions(refsCache || [], p.reference)}</select></label>
-              <div class="sub">${ro && opts.batch ? "Change it in the Course card of the batch." : "Baumé and ABV per moromi day ± SD the batch is compared with (📈 References)."}</div>
             </div>
             <div class="mgroup"><h3 data-endname>${esc(endName(p))}</h3>
               <div class="sub" data-out="press_when"></div>
@@ -349,26 +349,21 @@
           <div class="mgroups">
             <div class="mgroup"><h3>Course</h3>
               <label>Forecast from moromi day${numIn("process.forecast_from_mday", p.process.forecast_from_mday, "1")}</label>
-              <div class="sub">Moromi day 1 = the stage marked "Day 1"; the forecast uses the measurements from this day on.</div>
             </div>
             ${opts.batch ? `<div class="mgroup"><h3>End &amp; warning limits</h3>
               <div class="sub">This plan's end of the fermentation: ${courseText(p.process, p)}.</div>
-              <div class="sub">This plan's warning limits: ${LIMIT_FIELDS.map(([k, l]) => `${esc(l.replace(/ \[.*$/, ""))} ${p.process[k] ? fx(p.process[k], 2) : "off"}`).join(" · ")}.</div>
-              <div class="sub">The batch's own: Moromi → Measurements → Settings.</div></div>`
+              <div class="sub">This plan's warning limits: ${LIMIT_FIELDS.map(([k, l]) => `${esc(l.replace(/ \[.*$/, ""))} ${p.process[k] ? fx(p.process[k], 2) : "off"}`).join(" · ")}.</div></div>`
             : `<div class="mgroup"><h3>End of the fermentation</h3>
               <label>Ends when<select data-path="process.end_criterion"${dis}>${endCritOpts(p.process.end_criterion)}</select></label>
               <label>Done below [°Bé/day]${numIn("process.done_below", p.process.done_below, "0.01")}</label>
               <label class="chk"><input type="checkbox" data-path="process.end_follows_forecast"${p.process.end_follows_forecast ? " checked" : ""}${dis}>
                 <span><span data-endname>${esc(endName(p))}</span> follows the forecast</span></label>
-              <div class="sub">${esc(COURSE_SUB)}</div>
             </div>
-            <div class="mgroup"><h3>ΔBé warnings</h3>
+            <div class="mgroup"><h3>ΔBé warnings <span class="help" data-tip="${esc(DBE_TIP)}">?</span></h3>
               ${LIMIT_FIELDS.slice(0, 3).map(([k, l, st]) => `<label>${l}${numIn("process." + k, p.process[k], st)}</label>`).join("")}
-              <div class="sub">0 = off. Hiroshima guide (sake): 0.4–0.6 early, 0.5–0.7 at the peak, 0.2–0.5 at the end.</div>
             </div>
-            <div class="mgroup"><h3>Molality</h3>
+            <div class="mgroup"><h3>Molality <span class="help" data-tip="${esc(MOL_TIP)}">?</span></h3>
               ${LIMIT_FIELDS.slice(3).map(([k, l, st]) => `<label>${l}${numIn("process." + k, p.process[k], st)}</label>`).join("")}
-              <div class="sub">0 = off. Sake yeast stops at about 5.0 mol/kg (Hakutsuru, JP2021136898A); aim to end at 0.9–1.0 × that.</div>
             </div>`}
           </div>
         </section>
@@ -541,8 +536,7 @@
       out("target_be", fx(am.target_baume, 2) + " Bé");
       const pw = root.querySelector('[data-out="press_when"]');           // from the stage of the pressing task
       if (pw) pw.innerHTML = am.press_day == null ? esc(NO_PRESS)
-        : `${esc(endName(p))}: day <b>${fx(am.press_day, 0)}</b> after the start = moromi day <b>${am.press_mday == null ? "–" : fx(am.press_mday, 0)}</b> `
-          + `(the day of its stage; change it under Stages). In a batch the forecast's date is shown next to it.`;
+        : `${esc(endName(p))}: day <b>${fx(am.press_day, 0)}</b> after the start = moromi day <b>${am.press_mday == null ? "–" : fx(am.press_mday, 0)}</b>`;
       const base = (am.water_ml + am.koji_g * 1.2 + am.kakemai_g * 1.4) / 1000;   // sake/pressing.py
       out("genshu", `${fx(base * p.yield.pct / 100, 2)} L`);
       (p.water ? p.water.sources : []).forEach((w, i) => out(`w.${i}`, fx(w.share * am.water_ml / 1000, 2)));
@@ -980,7 +974,6 @@
             ${planned ? `<div class="mgroup"><h3>Calibration</h3>
               <label>Brix offset [°Bx] (added to each reading)<input type="number" step="0.1" id="bBrixOff" value="${st.brix_offset}"></label>
               <label>ABV offset [%] (added to the result)<input type="number" step="0.1" id="bAbvOff" value="${st.abv_offset}"></label>
-              <div class="sub">After the start you find these with the measurements.</div>
             </div>` : ""}
             <div class="mgroup"><h3>Experiment</h3>
               <label>Varied<input class="txt" id="bXWhat" maxlength="120" value="${esc(X.what || "")}" placeholder="e.g. koji share 25 % instead of 20 %"></label>
@@ -989,7 +982,6 @@
                 <div class="xvslist">${others.filter(o => o.id !== b.id).map(o =>
                   `<label class="chk"><input type="checkbox" data-xvs="${o.id}"${(X.vs || []).includes(o.id) ? " checked" : ""}> ${esc(o.name)}</label>`).join("")
                   || '<span class="sub">no other batch</span>'}</div></details>
-              <div class="sub">Marks the batch in the lists and the analysis; there "+ compared" picks it with these batches.</div>
             </div>
           </div>
         </details>
@@ -1351,19 +1343,17 @@
               ${A.abv_check.offset !== A.abv_check.current ? `<button type="button" class="linkbtn" id="cAbvSug" title="Puts it into the field; Save settings keeps it">Use ABV offset ${fx(A.abv_check.offset, 1)}</button>` : "The offset matches."}</div>` : ""}
             <div class="sub">The offsets act on Brix + SG only, not on an ABV measured directly.</div>
           </div>
-          <div class="mgroup"><h3>ΔBé warnings</h3>
+          <div class="mgroup"><h3>ΔBé warnings <span class="help" data-tip="${esc(DBE_TIP)}">?</span></h3>
             ${LIMITS.slice(0, 3).map(([k, l, step]) => `<label>${l}${inp("cL_" + k, L[k], step)}</label>`).join("")}
-            <div class="sub">0 = off. Hiroshima guide (sake): 0.4–0.6 early, 0.5–0.7 at the peak, 0.2–0.5 at the end.${A.reference ? " <b>Very fast</b> is off while a reference course is chosen." : ""}</div>
+            ${A.reference ? '<div class="sub"><b>Very fast</b> is off while a reference course is chosen.</div>' : ""}
           </div>
-          <div class="mgroup"><h3>Molality</h3>
+          <div class="mgroup"><h3>Molality <span class="help" data-tip="${esc(MOL_TIP)}">?</span></h3>
             ${LIMITS.slice(3).map(([k, l, step]) => `<label>${l}${inp("cL_" + k, L[k], step)}</label>`).join("")}
-            <div class="sub">0 = off. Sake yeast stops at about 5.0 mol/kg (Hakutsuru, JP2021136898A); aim to end at 0.9–1.0 × that.</div>
           </div>
-          <div class="mgroup"><h3>End of the fermentation</h3>
+          <div class="mgroup"><h3>End of the fermentation <span class="help" data-tip="${esc(COURSE_SUB)}">?</span></h3>
             <label>Ends when<select id="cEndCrit">${endCritOpts(E.criterion)}</select></label>
             <label>Done below [°Bé/day]${inp("cDoneBelow", E.done_below, "0.01")}</label>
             <label class="chk"><input type="checkbox" id="cFollows"${E.follows ? " checked" : ""}> ${esc(endName(b.plan))} follows the forecast</label>
-            <div class="sub">${esc(COURSE_SUB)}</div>
           </div>
         </div>
         <div class="btns need-write"><button id="cSave" class="go">Save settings</button><button id="cDefaults" title="Warning limits and end of the fermentation as this batch's plan brought them from its template">Template values</button></div>
@@ -1393,7 +1383,7 @@
             <div class="headbtns"><label class="refpick">Reference <select id="refSel">${refOptions(refsCache || [], b.plan.reference)}</select></label>
               ${A.reference ? `<a class="btnlink" href="#references/${A.reference.id}" title="Open the reference course">↗</a>` : ""}</div></div>
           ${has || A.temps.length ? `<div class="chart-wrap"><canvas id="cTime"></canvas><div class="tip" id="tTime" hidden></div></div>
-          <div class="legend">${legend()}</div>` : '<p class="hint">The chart starts with the first measurement.</p>'}
+          <div class="legend">${legend()}</div>` : ""}
         </section>
         <section class="card" data-tab="moromi">
           <div class="card-head"><div class="htitle"><h2>Forecast</h2>
@@ -1404,8 +1394,7 @@
           <div class="chartgrid">${[["cAB", "A/B line · Baumé over ABV"], ["cBMD", "BMD · Baumé × moromi day"],
             ["cDis", `Dissolution · per kg ${A.settings.grain_kg > 0 ? "rice + grain" : "rice"}`], ["cMol", "Molality (estimate)"]].map(([id, t]) =>
             `<div><div class="ctitle">${t}</div><div class="chart-wrap"><canvas id="${id}"></canvas><div class="tip" id="${id}T" hidden></div></div></div>`).join("")}
-          </div>${A.reference ? `<p class="hint">Dotted: the reference course "${esc(A.reference.name)}"; BMD with ±1 / ±2 SD.
-            Dissolution and molality of the reference are computed from its Baumé and ABV, with this batch's rice and water.</p>` : ""}</section>` : ""}
+          </div>${A.reference ? `<p class="hint">Dotted: the reference course "${esc(A.reference.name)}"; BMD with ±1 / ±2 SD.</p>` : ""}</section>` : ""}
         <div id="yieldBox" data-tab="product"></div>
         <div id="anaBox" data-tab="product"></div>
         <div id="tasteBox" data-tab="product"></div>
@@ -2051,7 +2040,7 @@
   }
   function waterLots(box, opt) {                       // opt: {rows, total() in ml, plan, fresh, onChange}
     if (!(INV ? INV.items : []).some(WATER) && !(opt.rows || []).length) { box.innerHTML = ""; return { read: () => [], refresh() {} }; }
-    box.innerHTML = `<div data-wl></div><div class="sub">Water from the inventory: bottled water from its lots, tap water as itself (books nothing).</div>`;
+    box.innerHTML = `<div data-wl></div>`;
     const lr = lotRows(box.querySelector("[data-wl]"), {
       want: it => WATER(it) && !TAP(it) ? 1 : 0, items: TAP, itemsLabel: "Tap water (no stock)", unit: () => "ml",
       total: opt.total, rows: (opt.rows || []).map(({ ml, ...r }) => ({ ...r, qty: ml })),
@@ -2193,7 +2182,6 @@
           <details class="bset calib"><summary>Targets</summary>
             <div class="mgroups"><div class="mgroup">
               ${TARGETS.map(([k, l, step]) => `<label>${l}<input type="number" step="${step}" id="rt_${k}" value="${r[k]}"></label>`).join("")}
-              <div class="sub">Gains: weight over the dry input.</div>
             </div></div>
             <div class="btns need-write"><button id="rtSave" class="go">Save targets</button></div>
           </details>
@@ -2363,14 +2351,12 @@
               <label>Name<input id="lName" class="txt" value="${esc(x.name)}" placeholder="e.g. Tome kakemai, Koji 1"></label>
               <label>Date<input type="datetime-local" id="lTs" value="${localInput(x.ts)}"></label>
               <label>Dry input [${U.g}]<input type="number" step="${U.step(1)}" id="lInput" value="${U.inp(x.input_g)}"></label>
-              <div class="sub">Only the dry input is needed now; add the weights later with a click in the table.</div>
             </div>
             <div class="mgroup mlots"><h3>From the inventory</h3>
               <div class="lrlbl">Rice lots · dry input</div><div id="lRiceRows"></div>
               ${x.kind === "koji" ? `
                 <label>Koji-kin [g]<input type="number" step="0.01" min="0" id="lKinG" value="${v(x.kin_g)}"></label>
                 <div class="lrlbl">Koji-kin lots</div><div id="lKinRows"></div>` : ""}
-              <div class="sub">Lots from the inventory are booked with the dry input${x.kind === "koji" ? " and the koji-kin" : ""}: the first-expired lot first, the next one for what it does not hold. An external lot number is only noted.</div>
               ${LOTS_HINT}
             </div>
           </div>
@@ -2516,7 +2502,6 @@
             <label>Start<select class="kPick" data-end="0"></select><input type="datetime-local" class="kT0"></label>
             <label>End<select class="kPick" data-end="1"></select><input type="datetime-local" class="kT1"></label>
           </div>
-          <div class="sub">Normally the whole stretch of the log. If the run really started or ended elsewhere (e.g. after preheating), pick a profile step from the log or enter a time.</div>
         </details>
       </div>`;
     }
@@ -2903,7 +2888,8 @@
     + "amounts as logged, else the plan. Its ABV: the A/B line at the target Baumé, else the target ABV of the plan. "
     + "Log the pressed sake with its volume and ABV; several entries add up (e.g. free run and pressed), the ABV is averaged by volume. "
     + "The yield then shows against the plan, so you can adjust the template. "
-    + "Dilution: water that brings the genshu to the bottling ABV; log it when added. Fermentation warnings end with pressing.";
+    + "Dilution: water that brings the genshu to the bottling ABV; log it when added. Fermentation warnings end with pressing. "
+    + "Pressing and dilution are logged under Stages → after pressing.";
 
   function yieldCard(box, b, A) {
     const Y = A.yield, P = Y.pressed, D = Y.dilution, E = Y.expected;
@@ -2935,7 +2921,6 @@
     box.innerHTML = `<section class="card">
       <div class="card-head"><div class="htitle"><h2>Yield</h2><span class="help" data-tip="${esc(YIELD_HELP)}">?</span></div></div>
       ${tiles()}
-      <p class="hint">${esc(endName(b.plan))} and dilution are logged under <a href="#batches/${b.id}/stages">Stages</a> → ${esc(endName(b.plan))} &amp; after.</p>
     </section>`;
   }
 
@@ -2952,11 +2937,10 @@
           <h3>${press ? esc(endName(b.plan)) : "Dilution"}</h3>
           <label>Date &amp; time<input type="datetime-local" id="yTs" value="${localInput(ev.ts || Date.now() / 1000)}"></label>
           ${press ? `<label>Pressed sake [L]<input type="number" step="0.01" id="yVol" value="${v(x.volume_l)}"></label>
-            <label>ABV [%]<input type="number" step="0.1" id="yAbv" value="${v(x.abv)}"></label>
+            <label>ABV [%]<input type="number" step="0.1" id="yAbv" value="${v(x.abv)}"${lastAbv != null ? ` placeholder="last measured ${fx(lastAbv, 1)}"` : ""}></label>
             <label>Sake kasu [${U.g}]<input type="number" step="${U.step(1)}" id="yKasu" value="${U.inp(x.kasu_g)}"></label>
             ${products("kasu").length || x.kasu_item || INV.items.length ? `<label>Kasu into the inventory${productSelect('id="yKasuItem"', "kasu",
-              isNew ? ((products("kasu")[0] || {}).id || "") : x.kasu_item, "Sake kasu")}</label>` : ""}
-            <div class="sub">${lastAbv != null ? `Last measured ABV ${fx(lastAbv, 1)} %. ` : ""}Several pressings add up.</div>`
+              isNew ? ((products("kasu")[0] || {}).id || "") : x.kasu_item, "Sake kasu")}</label>` : ""}`
           : `<label>Water added [${U.ml}]<input type="number" step="${U.step(1)}" id="yWater" value="${U.inp(x.water_ml)}"></label>
             <label>Bottling ABV [%]<input type="number" step="0.1" id="yTgt" value="${v(x.target_abv)}"></label>
             <label>ABV measured afterwards [%]<input type="number" step="0.1" id="yAbv" value="${v(x.abv)}"></label>
@@ -3003,8 +2987,6 @@
   }
 
   // ───────────────────────────────────────── after pressing (sake/finishing.py)
-  const STEP_HINT = { oribiki: "ori-biki: the clear sake off the sediment (ori)", filtration: "e.g. charcoal (sumi) or paper",
-                      hiire: "hiire: heating against spoilage and enzymes", storage: "maturing until bottling", bottling: "into bottles", other: "" };
   const METHODS = { filtration: ["charcoal (sumi)", "paper", "cloth", "membrane"],
                     hiire: ["in the bottle", "heat exchanger", "pot / water bath"],
                     oribiki: ["siphon", "tap above the sediment"], storage: [], bottling: [], other: [] };
@@ -3054,8 +3036,7 @@
     }
 
     function table() {
-      if (!F.steps.length) return `<p class="hint">The ${esc(endN.toLowerCase())}, then racking, filtration, pasteurisation, maturation, dilution and bottling, each with the volume left.
-        Tasks of the schedule that log a step open their form here (Log).</p>`;
+      if (!F.steps.length) return "";
       return `<div class="tablewrap"><table class="list mtable ytable">
         <thead><tr><th>Time</th><th>Step</th><th>Details</th><th>In the tank [L]</th><th>Change [L]</th><th>Note</th></tr></thead>
         <tbody>${F.steps.map(x => {
@@ -3111,7 +3092,7 @@
               <datalist id="fsSizes"><option value="180"><option value="300"><option value="500"><option value="720"><option value="1800"></datalist>
               <button id="fsMore" type="button">+ Bottle size</button></div>
             <label>Lot code<input class="txt" id="fsLot" maxlength="60" value="${esc(v(d0.lot))}" placeholder="${LOTS_REQ ? "needed without product items" : "optional"}"></label>
-            ${withInv || pack.length ? `<div class="fspack"><div class="sub"><b>Packaging from the inventory</b> (bottles, closures, labels; booked from the lots)</div>
+            ${withInv || pack.length ? `<div class="fspack"><div class="sub"><b>Packaging from the inventory</b></div>
               <div id="fsPack">${packRows(pack)}</div></div>` : ""}
             <label>Or the volume bottled [L]<input type="number" step="0.01" id="fsVol" value="${v(d0.bottles ? null : d0.volume_l)}"></label>`
           : `<label>In the tank afterwards [L]<input type="number" step="0.01" id="fsVol" value="${v(d0.volume_l)}" placeholder="optional"></label>`}
@@ -3128,7 +3109,6 @@
         fb.innerHTML = `<div class="mform"><div class="mgroups"><div class="mgroup">
             <h3>${isNew ? "New step" : "Step"}</h3>
             <label>Step<select id="fsStep">${Object.entries(STEP_LBL).filter(([k]) => k !== "other" || d0.step === "other").map(([k, l]) => `<option value="${k}"${k === st ? " selected" : ""}>${l}</option>`).join("")}</select></label>
-            <div class="sub">${esc(STEP_HINT[st] || "")}</div>
             <label>Date &amp; time<input type="datetime-local" id="fsTs" value="${localInput(ev.ts || Date.now() / 1000)}"></label>
           </div><div class="mgroup"><h3>${STEP_LBL[st]}</h3>${fields(st)}</div></div>
           <label class="notes">Note<textarea id="fsNote" rows="2">${esc(ev.note || "")}</textarea></label>
@@ -3272,7 +3252,7 @@
             <td>${fx(r.baume, 2)}</td><td>${fx(r.acidity, 2)}</td><td>${fx(r.amino, 2)}</td><td>${fx(r.ph, 2)}</td>
             <td class="nm">${esc(r.note)}</td></tr>`).join("")}</tbody></table></div>${smvMap(R)}</div>
           ${R.some(r => r.abv_source === "calculated" || r.smv_source === "calculated") ? '<p class="hint">* computed: ABV from Brix + SG, SMV from the density reading (the tooltip names the way)</p>' : ""}`
-        : '<p class="hint">ABV, SMV, acidity, amino acidity and pH of the pressed, diluted or bottled sake: apart from the moromi measurements.</p>'}
+        : ""}
       </section>`;
       $("saAdd").onclick = () => open({ kind: "analysis", data: { sample: F.steps.some(x => x.kind === "dilution") ? "diluted" : "genshu" } });
       box.querySelectorAll("tr[data-an]").forEach(tr => tr.onclick = () => {
@@ -3663,8 +3643,7 @@
             <div class="tbox"><h3 class="subhead">SSI type</h3>${ssiQuad(V, pts)}
               ${cur.ssi ? "" : '<p class="hint">Needs the nose intensity and the body.</p>'}</div>
             <div class="tbox"><h3 class="subhead">Protocol</h3>${protocol(V, cur)}</div>
-            ${R.length > 1 ? `<div class="tbox tsdev"><h3 class="subhead">Over time</h3>${devCharts(V, R, cur)}
-              <p class="hint">One point per tasting, the highlighted one is shown above; the value on the right is the latest. Hover a point for its date and value.</p></div>` : ""}
+            ${R.length > 1 ? `<div class="tbox tsdev"><h3 class="subhead">Over time</h3>${devCharts(V, R, cur)}</div>` : ""}
           </div>
           <div class="tablewrap"><table class="list mtable">
             <thead><tr><th>Time</th><th>Taster</th><th>Sample</th><th>Serving</th><th>Quality</th><th>Overall</th><th>SSI</th><th>Aromas</th><th>Faults</th><th>Note</th></tr></thead>
@@ -3675,7 +3654,7 @@
               <td class="nm">${(d.aromas || []).filter(k => !(d.faults || []).includes(k)).map(k => esc(N[k])).join(", ")}</td>
               <td class="nm warnc">${(d.faults || []).map(k => esc(N[k])).join(", ")}</td><td class="nm">${esc(r.note)}</td></tr>`; }).join("")}</tbody>
           </table></div>`
-        : '<p class="hint">Appearance, nose, palate and a conclusion, as often as you taste the sake.</p>'}
+        : ""}
       </section>`;
       $("tsAdd").onclick = () => open({ kind: "tasting", data: last ? { taster: last.data.taster, sample: last.data.sample, serve_c: last.data.serve_c } : {} });
       box.querySelectorAll("tr[data-ts]").forEach(tr => tr.onclick = () => { sel = +tr.dataset.ts; render(); });
@@ -3855,14 +3834,14 @@
           <tbody>${t.products.map(p => `<tr><td class="nm"><a href="#inventory/trace/${p.lot_id}">🔎 ${lotTxt(p.item, p.code)}</a>${p.blocked ? ' <span class="bad">blocked</span>' : ""}</td>
             <td>${q(p.balance.in, p.unit)}</td><td>${q(p.balance.out, p.unit)}</td><td>${q(p.balance.stock, p.unit)}</td>
             <td class="nm">${p.out.map(o => `${o.partner_id ? `<a href="#inventory/partners/${o.partner_id}">${esc(o.partner)}</a>` : "–"} ${q(o.qty, p.unit)}`).join(", ") || "–"}</td></tr>`).join("")}</tbody></table></div>`
-          : '<p class="hint">No product lots yet: a bottling (each bottle size into a product item) or a pressing (kasu) makes them.</p>'}
+          : '<p class="hint">No product lots yet.</p>'}
         <h3 class="subhead">Balance</h3>
         ${B.pressed_l ? `<div class="stats">
           ${[["Pressed", L(B.pressed_l), B.kasu_g ? `kasu ${fx(B.kasu_g / 1000, 2)} kg` : ""], ["Dilution water", L(B.dilution_l), ""],
              ["Bottled", L(B.bottled_l), B.bottles.map(x => `${x.count} × ${x.size_ml >= 1000 ? fx(x.size_ml / 1000, 2) + " L" : fx(x.size_ml, 0) + " ml"}`).join(", ")],
              ["In the tank", L(B.tank_l), ""], ["Rest", L(B.rest_l), "losses (ori, filtration …) or not logged"]]
             .map(([l, v, s]) => `<div class="stat"><div class="lbl">${l}</div><div class="val">${v}</div><div class="sub">${s}</div></div>`).join("")}</div>`
-          : '<p class="hint">After the pressing: pressed + dilution water = bottled + in the tank + losses.</p>'}
+          : ""}
       </section>`;
   }
 
@@ -3911,7 +3890,6 @@
       const money = v => v == null ? "–" : `${fx(v, 2)} ${cur}`;
       const bott = y.dilution ? y.dilution.target_abv : y.bottling_abv, basis = c.volume_basis;
       const tile = (lbl, val, sub) => `<div class="stat"><div class="lbl">${lbl}</div><div class="val">${val}</div><div class="sub">${sub}</div></div>`;
-      const src = c.amounts_source === "plan" ? "from the plan" : c.amounts_source === "logged" ? "as logged" : "as logged, else the plan";
       const est = c.lines.filter(l => l.estimate).length, booked = c.lines.filter(l => l.source === "lot").length;
       const price = l => l.price == null ? '<span class="warnc">no price</span>'
         : `${fx(l.price, l.price < 0.1 ? 4 : 2)} ${cur}/${esc(l.price_unit)}`;
@@ -3935,15 +3913,13 @@
               <td>${amountText(l.amount, l.unit)}</td><td>${price(l)}${priceSrc(l)}</td><td>${l.cost == null ? "–" : (l.estimate ? "≈ " : "") + fx(l.cost, 2)}</td><td></td></tr>`).join("")}</tbody>
           <tfoot><tr><th class="nm">Total</th><th></th><th></th><th>${fx(c.total, 2)}</th><th></th></tr></tfoot>
         </table></div>
-        <p class="hint">Amounts ${src}. 📦 booked from a lot · ≈ estimated (not booked yet). The water for the dilution only counts
-          for the price per litre at ${fx(bott, 1)} %.</p>
         <h3 class="subhead">Consumables</h3>
         ${consRows.length ? `<div class="tablewrap"><table class="list ccons"><thead><tr><th>Date</th><th>Used</th><th>Cost [${cur}]</th><th></th></tr></thead>
           <tbody>${consRows.map(e => `<tr><td>${fmtDate(e.ts)}</td>
             <td class="nm">${e.rows.map(r => `${r.item_id ? `<a href="#inventory/${r.item_id}">${esc(r.name)}</a>` : esc(r.lot_ref || "–")}${r.code ? ` <span class="dim">lot ${esc(r.code)}</span>` : ""} · ${fx(r.qty, r.qty < 10 ? 2 : 0)} ${esc(r.unit || "")}`).join("<br>")}${e.note ? `<div class="sub">${esc(e.note)}</div>` : ""}</td>
             <td>${fx(e.rows.reduce((s, r) => s + (r.cost || 0), 0), 2)}</td>
             <td>${MINE(byOf(e.id)) ? `<button class="x" data-cedit="${e.id}" title="Edit">✎</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`
-          : '<p class="hint">Disinfectant, filter paper, gloves …: items of the inventory (category Consumables), booked here from their lots.</p>'}
+          : ""}
         <div id="cnForm"></div>
         <div class="btns need-doc"><button id="cnAdd">+ Consumables</button></div>
       </section>`;
@@ -3962,7 +3938,6 @@
           <label>Date<input type="datetime-local" id="cnTs" value="${localInput(e.ts)}"></label>
           <div class="wfrows" id="cnRows">${(e.rows.length ? e.rows : [{}]).map(row).join("")}</div>
           <button class="x" type="button" id="cnRow">+ row</button>
-          <div class="sub">Amounts in the unit the item is kept in. Not in the list: + Item in 📦 Inventory (category Consumables) with a lot.</div>
           <label class="notes">Note<input class="txt" id="cnNote" value="${esc(e.note || "")}"></label>
           <div class="btns"><button id="cnSave" class="go">Save</button><button id="cnCancel">Cancel</button>
             ${isNew ? "" : '<button id="cnDel" class="stop">Delete</button>'}</div></div>`;
@@ -4020,12 +3995,10 @@
                 `<option value="${k}"${k === ins.ways.abv_by ? " selected" : ""}>${l}</option>`).join("")}</select></label>
               <label>ABV measured with<select data-w="abv_method">${ins.way_labels.abv.map(([k, l]) =>
                 `<option value="${k}"${k === ins.ways.abv_method ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
-              <div class="sub">For the first measurement of a batch; each measurement can pick its own.</div>
             </div>
             <div class="mgroup"><h3>Titration (acidity, amino acidity)</h3>
               <label>Sample [ml]<input type="number" step="1" min="0" data-tt="sample_ml" value="${ins.titration.sample_ml}"></label>
               <label>NaOH [N]<input type="number" step="0.01" min="0" data-tt="naoh_n" value="${ins.titration.naoh_n}"></label>
-              <div class="sub">san-do = ml NaOH × (N / 0.1) × (10 / sample ml); standard: 10 ml and 0.1 N, then ml = san-do</div>
             </div>
           </div>
           <h3 class="subhead">Pycnometer flasks</h3>
@@ -4047,7 +4020,7 @@
               <td><input class="nm wide" data-t="${i}.name" value="${esc(t.name)}"></td>
               <td><input type="number" step="${TU.step(1)}" data-t="${i}.g" value="${TU.inp(t.g)}" style="width:90px"></td>
               <td><button class="x" data-tdel="${i}" title="Remove">✕</button></td></tr>`).join("")
-              || '<tr><td colspan="3" class="hint">No tares yet: cloth, bowl, baskets, steamer insert, …</td></tr>'}</tbody>
+              || '<tr><td colspan="3" class="hint">No tares yet.</td></tr>'}</tbody>
           </table></div>
           <div class="btns"><button id="iTAdd">+ Tare</button><button id="iSave" class="go">Save</button></div>
         </section>`;
@@ -4189,7 +4162,7 @@
             <td class="nm">${esc(r.name)}</td><td>${r.n}</td>
             <td>${r.span ? `${fx(r.span[0], 1)} – ${fx(r.span[1], 1)}` : "–"}</td>
             <td>${usedText(r.used_by)}</td><td>${fmtDate(r.updated)}</td></tr>`).join("")}</tbody>
-        </table></div>` : '<p class="hint">No reference courses yet. Enter one by hand, or take the measurements of a batch and adjust them.</p>'}
+        </table></div>` : '<p class="hint">No reference courses yet.</p>'}
       </section>`;
     vr.querySelectorAll("tr[data-href]").forEach(tr => tr.onclick = e => {
       if (!e.target.closest("a")) location.hash = tr.dataset.href; });
@@ -4237,7 +4210,6 @@
           <div class="mgroup"><h3>Spread (default)</h3>
             <label>Baumé ± SD [°Bé]<input type="number" step="0.05" min="0" id="rBsd" value="${R.baume_sd}"${CAN("write") ? "" : " disabled"}></label>
             <label>ABV ± SD [%]<input type="number" step="0.1" min="0" id="rAsd" value="${R.abv_sd}"${CAN("write") ? "" : " disabled"}></label>
-            <div class="sub">For every point without its own SD. Within 1 SD a value counts as on course, up to 2 SD yellow, beyond red.</div>
           </div>
         </div>
         <label class="notes">Note<textarea id="rNote" rows="2" placeholder="Source, rice, yeast, temperature …"${CAN("write") ? "" : " disabled"}>${esc(R.note)}</textarea></label>
