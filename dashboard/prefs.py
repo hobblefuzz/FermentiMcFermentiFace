@@ -16,9 +16,11 @@ backups).
   theme          "dark" | "light" | "auto" (follows the system): the colours
                  for every browser that has not picked its own (◐ in the header,
                  kept in that browser)
+  units          "auto" | "small" | "large": the amounts that grow with the
+                 batch in g/ml, kg/L, or kg/L from 10 kg of rice (sake/units.py)
 
 Endpoints:
-  GET/PUT /api/prefs   {devices, brewing, sensory, mode, lots_required, theme}; the page reloads
+  GET/PUT /api/prefs   {devices, brewing, sensory, mode, lots_required, theme, units}; the page reloads
                        to apply a change; 400 if devices, brewing and sensory would all be off
 """
 
@@ -31,10 +33,12 @@ from flask import Blueprint, jsonify, request
 
 bp = Blueprint("prefs", __name__)
 FILE = "prefs.json"
-DEFAULTS = {"devices": True, "brewing": True, "sensory": True, "mode": "normal", "lots_required": False, "theme": "dark"}
+DEFAULTS = {"devices": True, "brewing": True, "sensory": True, "mode": "normal", "lots_required": False, "theme": "dark",
+            "units": "auto"}
 PARTS = ("devices", "brewing", "sensory")
 MODES = ("normal", "pro")
 THEMES = ("dark", "light", "auto")
+UNITS = ("auto", "small", "large")           # sake/units.py PREFS
 DATA = None
 
 
@@ -62,6 +66,8 @@ def _clean(d: dict) -> dict:
         out["mode"] = d["mode"]
     if d.get("theme") in THEMES:
         out["theme"] = d["theme"]
+    if d.get("units") in UNITS:
+        out["units"] = d["units"]
     return out
 
 

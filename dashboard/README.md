@@ -72,6 +72,9 @@ the setpoints.
   - `audit` table: append-only log of every insert, change and deletion with the old and new row
   - schema updates run as numbered steps at start-up, after a backup copy
     `brewing.db.schema<N>-<time>.bak`; a database from a newer version is opened read-only
+  - rice, koji, water, rice weights and kasu are stored in g and ml (also in exchange files,
+    CSV and the API); System → Settings → Amounts sets how they are entered and shown:
+    g/ml, kg/L, or by the batch (kg/L from 10 kg of rice)
 
 ## Backup
 

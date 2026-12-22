@@ -35,6 +35,8 @@ from __future__ import annotations
 
 import re
 
+from . import units as UN
+
 DAY = 86400.0
 ANCHOR_START = "start"
 AMOUNTS = ("", "stage")               # what the task lists: nothing, the stage's amounts, or "add:<id>"
@@ -323,10 +325,11 @@ def amount_text(v: float) -> str:
     return f"{v:.2f}" if abs(v) < 1 else f"{v:.1f}" if abs(v) < 100 else f"{v:.0f}"
 
 
-def amounts_text(plan: dict, amounts: dict, task: dict) -> str:
+def amounts_text(plan: dict, amounts: dict, task: dict, big: bool = False) -> str:
     """The planned amounts a task needs, as short text: an addition's, or the
     stage's rice, koji and water with the additions that have no task of
-    their own and count at this stage."""
+    their own and count at this stage. big: koji, kakemai and water in kg
+    and L (sake/units.py)."""
     adds = (amounts or {}).get("additions", [])
     aid = add_of(task)
     if aid:
@@ -337,7 +340,8 @@ def amounts_text(plan: dict, amounts: dict, task: dict) -> str:
     st = next((s for s in (amounts or {}).get("stages", []) if s.get("name") == task["anchor"]), None)
     if not st:
         return ""
-    parts = [f"Koji {st['koji_g']:.0f} g", f"Kakemai {st['kakemai_g']:.0f} g", f"Water {st['water_ml']:.0f} ml"]
+    parts = [f"Koji {UN.mass(st['koji_g'], big)}", f"Kakemai {UN.mass(st['kakemai_g'], big)}",
+             f"Water {UN.volume(st['water_ml'], big)}"]
     at = added_at(plan)
     for x in adds:
         w = at.get(addition_id(plan, x)) or {}
@@ -404,7 +408,8 @@ def link_events(tasks: list[dict], plan_days: dict, events: list[dict] | None,
 
 
 def build(plan: dict, amounts: dict, start_ts: float | None, moves: dict | None = None,
-          done: dict | None = None, forecast: dict | None = None, events: list[dict] | None = None) -> dict:
+          done: dict | None = None, forecast: dict | None = None, events: list[dict] | None = None,
+          big: bool = False) -> dict:
     """The schedule of a batch.
 
     start_ts: day 0 (None for a batch not started: days only, nothing done).
@@ -412,7 +417,7 @@ def build(plan: dict, amounts: dict, start_ts: float | None, moves: dict | None 
     hand; events: the entries that do tasks (addition, press, dilution,
     step). A stage is logged by the entry of one of its tasks or the first
     addition at it (the earliest counts) — not by the entry of an addition's
-    task some days after it.
+    task some days after it. big: the amounts texts in kg and L (sake/units.py).
     """
     to_day = (lambda ts: (ts - start_ts) / DAY) if start_ts is not None else None
     mv, fc = ({k: to_day(v) for k, v in (d or {}).items()} if to_day else {} for d in (moves, forecast))
@@ -452,7 +457,7 @@ def build(plan: dict, amounts: dict, start_ts: float | None, moves: dict | None 
         day = a["day"] + t["offset"]
         e, ev = links.get(t["id"]), (done or {}).get(t["id"]) if to_day else None
         tasks.append({**t, "day": day, "plan_day": pday[t["id"]], "ts": ts(day), "source": a["source"],
-                      "amounts_text": amounts_text(plan, amounts, t),
+                      "amounts_text": amounts_text(plan, amounts, t, big),
                       "done_ts": e["ts"] if e else ev[1] if ev else None,
                       "done_event": e.get("id") if e else ev[0] if ev else None,
                       "done_by": "entry" if e else "tick" if ev else None,

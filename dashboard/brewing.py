@@ -1606,13 +1606,18 @@ def calc_sources():
 
 
 # ------------------------------------------------------------------ schedule + export
+def _units() -> str:
+    """g/ml or kg/L for the texts and the workbook (System → Settings → Amounts)."""
+    return prefs.load().get("units", "auto")
+
+
 @bp.route("/api/batches/<int:bid>/schedule")
 def batch_schedule(bid):
     with _conn() as c:
         row = _get_batch(c, bid)
         if not row:
             return _err("no such batch", 404)
-        return jsonify(B.schedule(_batch(row), _events(c, bid)))
+        return jsonify(B.schedule(_batch(row), _events(c, bid), _units()))
 
 
 @bp.route("/api/batches/<int:bid>/tasks", methods=["PUT"])
@@ -1638,7 +1643,7 @@ def _export_parts(bid):
     an = (B.analyze(batch, evs, _tracker_temps(batch, snap), now=time.time(), currency=cur, reference=ref, inv=inv)
           if batch["started"] else None)
     prod = an if an else B._finite(B.production(batch, evs, cur, inv=inv))
-    return batch, an, B.lots(batch, evs), B.schedule(batch, evs), koji, prod
+    return batch, an, B.lots(batch, evs), B.schedule(batch, evs, _units()), koji, prod
 
 
 def _fname(batch, ext, what="batch"):
@@ -1662,7 +1667,7 @@ def batch_export(bid, fmt):
     if fmt == "csv":
         return Response(X.measurements_csv(an), mimetype="text/csv; charset=utf-8",
                         headers={"Content-Disposition": f"attachment; filename={_fname(batch, '_measurements.csv')}"})
-    return Response(X.workbook(batch, an, lots, sched, koji, prod),
+    return Response(X.workbook(batch, an, lots, sched, koji, prod, _units()),
                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f"attachment; filename={_fname(batch, '.xlsx')}"})
 
@@ -1676,7 +1681,7 @@ def batch_ics(bid):
         batch, evs = _batch(row), _events(c, bid)
     if not batch["started"]:
         return _err("start the batch first: the calendar needs day 0", 409)
-    return Response(X.ics(batch, B.schedule(batch, evs), time.time()), mimetype="text/calendar; charset=utf-8",
+    return Response(X.ics(batch, B.schedule(batch, evs, _units()), time.time()), mimetype="text/calendar; charset=utf-8",
                     headers={"Content-Disposition": f"attachment; filename={_fname(batch, '_schedule.ics')}"})
 
 
@@ -1686,7 +1691,7 @@ def all_ics():
     "Remote calendar", calendar apps; ?token= when the dashboard is protected)."""
     with _conn() as c:
         rows = c.execute(f"SELECT * FROM batches WHERE status='running' AND {LIVE} ORDER BY started").fetchall()
-        items = [(b, B.schedule(b, _events(c, b["id"]))) for b in (_batch(r) for r in rows) if b["started"]]
+        items = [(b, B.schedule(b, _events(c, b["id"]), _units())) for b in (_batch(r) for r in rows) if b["started"]]
     return Response(X.ics_calendar("Sake tasks", items, time.time()), mimetype="text/calendar; charset=utf-8",
                     headers={"Content-Disposition": "attachment; filename=sake_tasks.ics"})
 

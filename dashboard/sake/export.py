@@ -15,6 +15,7 @@ from . import plan as P
 from . import schedule as S
 from . import rice as RICE
 from . import tasting as TS
+from . import units as UN
 from . import xlsx
 
 STAGE_LBL = {"soaked": "Soaked", "steamed": "Steamed", "dekoji": "Dekoji", "dried": "Dried"}
@@ -71,9 +72,10 @@ def schedule_rows(sched: dict) -> list[list]:
     return rows
 
 
-def yield_rows(prod: dict | None, end_name: str = "Pressing") -> list[list]:
+def yield_rows(prod: dict | None, end_name: str = "Pressing", big: bool = False) -> list[list]:
     """Sheet "Yield & costs": expected and pressed yield, dilution, cost lines.
-    end_name: the plan's name of the end step (pressing, filtering, …)."""
+    end_name: the plan's name of the end step (pressing, filtering, …); big:
+    the kasu in kg."""
     if not prod:
         return []
     y, c = prod["yield"], prod["costs"]
@@ -85,7 +87,7 @@ def yield_rows(prod: dict | None, end_name: str = "Pressing") -> list[list]:
             ["Genshu [L]", _r(e["volume_l"], 2), _r(p and p["volume_l"], 2)],
             ["Genshu ABV [%]", _r(e["abv"], 1), _r(p and p["abv"], 1)],
             [f"{end_name} date", None, _dt(p and p["ts"])],
-            ["Sake kasu [g]", None, _r(p and p["kasu_g"], 0)],
+            [f"Sake kasu [{UN.label('g', big)}]", None, UN.scale(p and p["kasu_g"], big)],
             ["Litres per kg rice", None, _r(p and p["l_per_kg_rice"], 2)],
             ["Bottling ABV [%]", y["bottling_abv"], d and d["target_abv"]],
             ["Water to the bottling ABV [L]", _r(e["water_l"], 2), _r(d and d["water_l"], 2)],
@@ -104,8 +106,12 @@ def yield_rows(prod: dict | None, end_name: str = "Pressing") -> list[list]:
 
 
 def sheets(batch: dict, an: dict | None, lots: list[dict], sched: dict, koji: list[dict],
-           prod: dict | None = None) -> list:
+           prod: dict | None = None, units: str = "auto") -> list:
+    """units: the amounts in g/ml or kg/L (sake/units.py)."""
     plan, am, st = batch["plan"], batch["amounts"], batch["settings"]
+    big = UN.big(units, am.get("rice_g"))
+    g, ml = f"[{UN.label('g', big)}]", f"[{UN.label('ml', big)}]"
+    sc = lambda v, d=0: UN.scale(v, big, d)
     info = [["Batch", batch["name"]], ["Status", batch["status"]], ["Start (day 0)", _dt(batch["started"])],
             ["Finished", _dt(batch["finished"])], ["Target SMV", plan["targets"]["smv"]],
             ["Target ABV [%]", plan["targets"]["abv"]],
@@ -127,11 +133,11 @@ def sheets(batch: dict, an: dict | None, lots: list[dict], sched: dict, koji: li
                  ["Warnings", "\n".join(an.get("warnings") or [])]]
     out = [("Batch", [["Field", "Value"]] + info)]
 
-    pl = [["Stage", "Day [d]", "Rice [%]", "Koji [%]", "Water [%]", "Rice [g]", "Koji [g]", "Kakemai [g]", "Water [ml]"]]
+    pl = [["Stage", "Day [d]", "Rice [%]", "Koji [%]", "Water [%]", f"Rice {g}", f"Koji {g}", f"Kakemai {g}", f"Water {ml}"]]
     for s in plan["stages"]:
         a = P.stage_amounts(am, s["name"])
         pl.append([s["name"], s["day"], s["rice_pct"], s["koji_pct"], s["water_pct"],
-                   _r(a["rice_g"], 0), _r(a["koji_g"], 0), _r(a["kakemai_g"], 0), _r(a["water_ml"], 0)])
+                   sc(a["rice_g"]), sc(a["koji_g"]), sc(a["kakemai_g"]), sc(a["water_ml"])])
     pl += [[], ["Addition", "Amount", "Unit", "Added at", "Days after the stage", "Counts as grain"]]
     at = S.added_at(plan)
     for a in am.get("additions", []):
@@ -149,21 +155,21 @@ def sheets(batch: dict, an: dict | None, lots: list[dict], sched: dict, koji: li
     out.append(("Plan", pl))
     out.append(("Schedule", schedule_rows(sched)))
 
-    lr = [["Lot", "Kind", "Date", "Dry [g]", "Soak [h]", "Steam [min]"]
-          + [f"{STAGE_LBL[s]} {x}" for s in RICE.STAGES for x in ("[g]", "gain [%]", "vs. target")] + ["Added to the moromi [g]", "Note"]]
+    lr = [["Lot", "Kind", "Date", f"Dry {g}", "Soak [h]", "Steam [min]"]
+          + [f"{STAGE_LBL[s]} {x}" for s in RICE.STAGES for x in (g, "gain [%]", "vs. target")] + [f"Added to the moromi {g}", "Note"]]
     for x in lots:
-        row = [x["name"], x["kind"], _dt(x["ts"]), x["input_g"], x.get("soak_h"), x.get("steam_min")]
+        row = [x["name"], x["kind"], _dt(x["ts"]), sc(x["input_g"], 1), x.get("soak_h"), x.get("steam_min")]
         for s in RICE.STAGES:
             w, rep = x["weights"].get(s), x["report"].get(s) or {}
-            row += [_r(w["net_g"], 1) if w else None, rep.get("gain_pct"), rep.get("diff_pct")]
-        lr.append(row + [_r(x.get("used_g"), 0), x.get("note") or ""])
+            row += [sc(w["net_g"], 1) if w else None, rep.get("gain_pct"), rep.get("diff_pct")]
+        lr.append(row + [sc(x.get("used_g")), x.get("note") or ""])
     out.append(("Rice lots", lr))
 
     if an:
-        ad = [["Time", "Day [d]", "Stage", "Water [ml]", "Kakemai [g]", "Koji [g]", "Kakemai dry [g]", "Koji dry [g]", "Extras", "Note"]]
+        ad = [["Time", "Day [d]", "Stage", f"Water {ml}", f"Kakemai {g}", f"Koji {g}", f"Kakemai dry {g}", f"Koji dry {g}", "Extras", "Note"]]
         for a in an.get("additions", []):
-            ad.append([_dt(a["ts"]), _r(a["day"], 2), a["stage"], a["water_ml"], a["kakemai_g"], a["koji_g"],
-                       _r(a["kakemai_dry_g"], 0), _r(a["koji_dry_g"], 0),
+            ad.append([_dt(a["ts"]), _r(a["day"], 2), a["stage"], sc(a["water_ml"], 1), sc(a["kakemai_g"], 1), sc(a["koji_g"], 1),
+                       sc(a["kakemai_dry_g"]), sc(a["koji_dry_g"]),
                        ", ".join(f"{e['name']} {e['amount']:g} {e.get('unit') or ''}".strip()
                                  for e in a["extras"] if e.get("amount") is not None), a["note"]])
         out.append(("Additions", ad))
@@ -187,7 +193,7 @@ def sheets(batch: dict, an: dict | None, lots: list[dict], sched: dict, koji: li
     if an and an["tastings"]["rows"]:
         out.append(("Tastings", tasting_rows(an["tastings"])))
     if prod:
-        out.append(("Yield & costs", yield_rows(prod, P.end_name(plan))))
+        out.append(("Yield & costs", yield_rows(prod, P.end_name(plan), big)))
     return out
 
 
@@ -244,8 +250,8 @@ def finishing_rows(f: dict, end_name: str = "Pressing") -> list[list]:
     return rows
 
 
-def workbook(batch, an, lots, sched, koji, prod=None) -> bytes:
-    return xlsx.write(sheets(batch, an, lots, sched, koji, prod))
+def workbook(batch, an, lots, sched, koji, prod=None, units: str = "auto") -> bytes:
+    return xlsx.write(sheets(batch, an, lots, sched, koji, prod, units))
 
 
 def measurements_csv(an: dict | None) -> str:

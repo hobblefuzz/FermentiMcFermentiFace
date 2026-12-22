@@ -678,6 +678,7 @@ table.ivtable td:nth-child(3) { white-space:normal; min-width:160px; }
 body.nodevices .navgroup[data-group="devices"] { display:none; }
 body.nobrewing .navgroup[data-group="brewing"], body.nosensory .navgroup[data-group="sensory"] { display:none; }
 body:not(.nobrewing) .navbtn.nobrewonly { display:none; }        /* sensory only: the Inventory (sake cellar) there */
+body.nobrewing .mgroup.brewonly { display:none; }                /* settings of the Brewing part */
 table.costs .psrc { display:block; font-size:11px; color:var(--dim); }
 table.costs .psrc a { color:inherit; }
 

@@ -54,6 +54,7 @@ from . import schedule as S
 from . import tasting as TS
 from . import recipe as R
 from . import rice as RICE
+from . import units as UN
 from .analysis import DAY
 
 EVENT_KINDS = ("measurement", "note", "rice", "addition", "task", "press", "dilution", "step", "analysis",
@@ -950,14 +951,15 @@ def preview(batch: dict, events: list[dict], draft: dict, reference: dict | None
 # Schedule
 # --------------------------------------------------------------------------
 
-def schedule(batch: dict, events: list[dict]) -> dict:
+def schedule(batch: dict, events: list[dict], units: str = "auto") -> dict:
     """The tasks of the plan on the batch's calendar (sake/schedule.py): stages
     logged (their tasks' entries, additions) or moved by hand shift what
     follows; the pressing stage can follow the forecast. Before the start:
-    days only, nothing done."""
+    days only, nothing done. units: the setting of the amounts (sake/units.py)."""
     plan, start = batch["plan"], batch.get("started")
+    big = UN.big(units, (batch.get("amounts") or {}).get("rice_g"))
     if not start:
-        return S.build(plan, batch["amounts"], None)
+        return S.build(plan, batch["amounts"], None, big=big)
     done = {}
     for e in sorted((e for e in events if e.get("kind") == "task"), key=lambda e: e["ts"]):
         done.setdefault((e.get("data") or {}).get("task"), (e.get("id"), e["ts"]))
@@ -968,4 +970,4 @@ def schedule(batch: dict, events: list[dict]) -> dict:
             and course(batch)["end_follows_forecast"]:
         d = end_forecast(batch, events)
         fc = {press: start + d * DAY} if d is not None else None
-    return S.build(plan, batch["amounts"], start, moves, done, fc, events)
+    return S.build(plan, batch["amounts"], start, moves, done, fc, events, big)

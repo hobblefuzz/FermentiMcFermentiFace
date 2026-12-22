@@ -1108,6 +1108,10 @@ document.querySelectorAll('input[name="prefTheme"]').forEach(el => {
   el.checked = el.value === (PREF.theme || "dark");
   el.onchange = () => savePrefs({ theme: el.value });
 });
+document.querySelectorAll('input[name="prefUnits"]').forEach(el => {
+  el.checked = el.value === (PREF.units || "auto");
+  el.onchange = () => savePrefs({ units: el.value });
+});
 
 // light / dark: ◐ in the header picks this browser's colours (index.html applies them before the first paint);
 // a change redraws the current view, whose charts read the theme's colours as they draw

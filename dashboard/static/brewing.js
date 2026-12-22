@@ -15,6 +15,26 @@
   const fx = (v, d = 0) => (v === null || v === undefined || isNaN(v)) ? "–" : Number(v).toFixed(d);
   const grams = v => (v === null || v === undefined || isNaN(v)) ? "–"
     : Math.abs(v) >= 100 ? Number(v).toFixed(0) : Math.abs(v) >= 10 ? Number(v).toFixed(1) : Number(v).toFixed(2);
+  // Amounts that grow with the batch (rice, koji, kakemai, water, rice weights and tares, dilution water, kasu) are
+  // stored in g and ml and entered and shown in g/ml or kg/L (System → Settings → Amounts; sake/units.py): "auto" =
+  // kg/L for a batch with at least AUTO_KG of rice in its plan. U: the units of the batch (or template) shown.
+  const UNITS_PREF = (window.PREFS || {}).units || "auto", AUTO_KG = 10;
+  function unitsOf(rice_g) {
+    const big = UNITS_PREF === "large" || (UNITS_PREF === "auto" && +rice_g >= AUTO_KG * 1000);
+    const ok = v => !(v === null || v === undefined || v === "" || isNaN(v));
+    const n = v => !ok(v) ? "–" : big ? Number(v / 1000).toFixed(Math.abs(v) >= 100000 ? 1 : 2) : grams(v);
+    return {
+      big, g: big ? "kg" : "g", ml: big ? "L" : "ml", f: big ? 1000 : 1,
+      n,                                               // a mass or volume in the unit, without it
+      m: v => ok(v) ? `${n(v)} ${big ? "kg" : "g"}` : "–",
+      v: v => ok(v) ? `${n(v)} ${big ? "L" : "ml"}` : "–",
+      inp: v => !ok(v) ? "" : big ? +(v / 1000).toFixed(4) : v,                // g / ml -> the value of an input
+      read: s => s === "" || s == null || isNaN(s) ? null : big ? Math.round(+s * 1e6) / 1e3 : +s,   // and back
+      step: (small = 1) => big ? String(small / 1000) : String(small),        // an input's step for "small" g / ml
+      show: base => big ? { unit: base === "ml" ? "L" : "kg", f: 1000 } : null,   // for lotRows
+    };
+  }
+  let U = unitsOf(null);
   const pad = n => ("0" + n).slice(-2);
   const g3 = v => v == null || v === "" || isNaN(v) ? "" : Number(v).toFixed(3);   // pycnometer weights
   const fmtDate = ts => { if (!ts) return "–"; const d = new Date(ts * 1000);
@@ -154,6 +174,7 @@
   function planEditor(root, plan, amounts, opts) {
     let p = structuredClone(plan), a = amounts, timer = null, te = null;
     const ro = !!opts.readonly, dis = ro ? " disabled" : "";
+    const PU = unitsOf(amounts ? amounts.rice_g : null);    // fixed while the editor is open (no switch while typing)
     const tab = t => opts.tabs ? ` data-tab="${t}"` : "";        // batch page: which tab shows the card
     const uid = Math.random().toString(36).slice(2, 8);
 
@@ -199,7 +220,7 @@
               <label>Vessel volume [L]${numIn("size.vessel_l", p.size.vessel_l, "0.1")}</label>
               <label>Dry rice [% of the vessel volume]${numIn("size.rice_pct_of_vessel", +(+p.size.rice_pct_of_vessel || 0).toFixed(2), "0.1")}</label>
               <label class="chk"><input type="radio" name="sm-${uid}" value="rice" data-path="size.mode"${sizeVessel ? "" : " checked"}${dis}> Fixed rice amount</label>
-              <label>Dry rice [g]${numIn("size.rice_g", p.size.rice_g, "10")}</label>
+              <label>Dry rice [${PU.g}]${inp("size.rice_g", PU.inp(p.size.rice_g), ` type="number" step="${PU.step(10)}"${PU.big ? ' data-f="1000"' : ""}`)}</label>
             </div>
             <div class="mgroup"><h3>Ratios</h3>
               <label>Koji rice [% of the rice]${numIn("koji_pct", p.koji_pct, "0.5")}</label>
@@ -214,7 +235,7 @@
             <span class="help" data-tip="The fixed points of the process: additions of rice, koji and water (Moto … Tomezoe, Yodan) and steps without them (Joso, Hiire, Bottling, any name). Shares of the total rice, koji rice and water per stage; each column has to add up to 100 %; a step leaves them at 0. Day = planned day after the start (day 0). The marked stage starts moromi day 1 (usually Tomezoe). In the schedule, Take over stages &amp; additions gives each stage and each addition a row, where Logs says what it logs (an addition, the pressing, a step); the stage whose task logs the pressing is the end step.">?</span></div></div>
           <div class="tablewrap"><table class="ptable">
             <thead><tr><th>Stage</th><th>Day [d]</th><th>Rice [%]</th><th>Koji [%]</th><th>Water [%]</th>
-              <th>Rice [g]</th><th>Koji [g]</th><th>Kakemai [g]</th><th>Water [ml]</th>
+              <th>Rice [${PU.g}]</th><th>Koji [${PU.g}]</th><th>Kakemai [${PU.g}]</th><th>Water [${PU.ml}]</th>
               <th title="Koji rice in % of the stage's rice">Koji-buai [%]</th><th title="Water in % of the stage's rice">Kumimizu [%]</th>
               <th title="Moromi day 1">Day 1</th>${ro ? "" : '<th class="xcol"></th>'}</tr></thead>
             <tbody>${p.stages.map((s, i) => `<tr${isStep(s) ? ' class="steprow"' : ""}>
@@ -386,6 +407,7 @@
           if (el.type === "radio" && !el.checked) return;
           let v = el.value;
           if (el.type === "number") v = v === "" ? 0 : +v;      // an empty field counts as 0
+          if (el.dataset.f) v = Math.round(v * +el.dataset.f * 1000) / 1000;   // kg / L typed: kept in g / ml
           if (el.type === "checkbox") v = el.checked;
           if (el.dataset.num !== undefined) v = parseNum(v);    // also 1.2e10
           if (path === "reference") v = v === "" ? null : +v;
@@ -492,13 +514,13 @@
       pr.hidden = !am.problems.length && !warn.length;
       pr.innerHTML = am.problems.concat(warn).map(x => `⚠ ${esc(x)}`).join("<br>");
       root.querySelector('[data-out="totals"]').innerHTML =
-        [["Dry rice", grams(am.rice_g) + " g"], ["Koji rice", grams(am.koji_g) + " g"],
-         ["Kakemai", grams(am.kakemai_g) + " g"], ["Water", grams(am.water_ml) + " ml"],
+        [["Dry rice", PU.m(am.rice_g)], ["Koji rice", PU.m(am.koji_g)],
+         ["Kakemai", PU.m(am.kakemai_g)], ["Water", PU.v(am.water_ml)],
          ...(am.koji_kin_g > 0 ? [["Koji-kin", fx(am.koji_kin_g, 2) + " g"]] : []),
-         ...(am.grain_g > 0 ? [["Other grain", grams(am.grain_g) + " g"]] : [])]
+         ...(am.grain_g > 0 ? [["Other grain", PU.m(am.grain_g)]] : [])]
           .map(([l, v]) => `<div class="stat"><div class="lbl">${l}</div><div class="val">${v}</div></div>`).join("");
       am.stages.forEach((s, i) => {
-        const step = p.stages[i] && isStep(p.stages[i]), g = v => step ? "–" : grams(v);
+        const step = p.stages[i] && isStep(p.stages[i]), g = v => step ? "–" : PU.n(v);
         out(`st.${i}.rice_g`, g(s.rice_g)); out(`st.${i}.koji_g`, g(s.koji_g));
         out(`st.${i}.kakemai_g`, g(s.kakemai_g), s.kakemai_g < -1e-6);
         out(`st.${i}.water_ml`, g(s.water_ml));
@@ -509,11 +531,12 @@
       out("sum.rice_pct", fx(am.sums.rice_pct, 1) + " %", off(am.sums.rice_pct));
       out("sum.koji_pct", fx(am.sums.koji_pct, 1) + " %", off(am.sums.koji_pct));
       out("sum.water_pct", fx(am.sums.water_pct, 1) + " %", off(am.sums.water_pct));
-      out("tot.rice_g", grams(am.rice_g)); out("tot.koji_g", grams(am.koji_g));
-      out("tot.kakemai_g", grams(am.kakemai_g)); out("tot.water_ml", grams(am.water_ml));
+      out("tot.rice_g", PU.n(am.rice_g)); out("tot.koji_g", PU.n(am.koji_g));
+      out("tot.kakemai_g", PU.n(am.kakemai_g)); out("tot.water_ml", PU.n(am.water_ml));
       out("tot.koji_buai", am.rice_g ? fx(100 * am.koji_g / am.rice_g, 1) + " %" : "–");
       out("tot.kumimizu", am.rice_g ? fx(100 * am.water_ml / am.rice_g, 1) + " %" : "–");
-      am.additions.forEach((x, i) => out(`add.${i}`, x.amount == null ? "–" : `${grams(x.amount)} ${x.unit}`));
+      am.additions.forEach((x, i) => out(`add.${i}`, x.amount == null ? "–"
+        : PU.big && x.amount >= 1000 && (x.unit === "g" || x.unit === "ml") ? amountText(x.amount, x.unit) : `${grams(x.amount)} ${x.unit}`));
       out("kin", am.koji_kin_g ? `${fx(am.koji_kin_g, 2)} g` : "–");
       out("target_be", fx(am.target_baume, 2) + " Bé");
       const pw = root.querySelector('[data-out="press_when"]');           // from the stage of the pressing task
@@ -893,6 +916,7 @@
     let b;
     try { b = await api("GET", "/api/batches/" + id); }
     catch (e) { vb.innerHTML = `<section class="card"><p>${esc(e.message)}</p><a href="#batches">← Batches</a></section>`; return; }
+    U = unitsOf(b.amounts && b.amounts.rice_g);         // g/ml or kg/L for this batch
     const [tpls, devices, others, cat] = await Promise.all([
       templatesCache.length ? templatesCache : loadTemplates(),
       fetch("/api/track/devices").then(r => r.json()).catch(() => []),
@@ -1834,7 +1858,8 @@
   // opt: {want(item) -> rank, prefer: [item ids], first: name, unit(), total(), rows, onChange,
   //       items(item): items chosen as a whole, without a lot and stock (tap water),
   //       sources(): [{share, item, tap}] a blend (each its share of the total, from its item's lots),
-  //       fresh: automatic from the start without rows (default true), max rows, add / none / itemsLabel: texts}
+  //       fresh: automatic from the start without rows (default true), max rows, add / none / itemsLabel: texts,
+  //       show: {unit, f} the amounts shown and typed in another unit (kg for g: f 1000; U.show)}
   // Automatic: the amounts follow the total and are greyed out; ✎ by hand frees them, ↺ automatically goes back.
   function lotRows(box, opt) {
     const own = {};                                    // what the saved entry booked: back in the lot while editing
@@ -1931,7 +1956,8 @@
           `<option value="i${it.id}"${it.id === r.inv_item ? " selected" : ""}>${esc(it.name)}</option>`).join("")}</optgroup>` : ""}
         <option value="ext"${r.ext ? " selected" : ""}>✎ external lot number</option>`;
     };
-    const fmt = q => `${+r3(q)} ${esc(opt.unit() || "")}`;
+    const SH = opt.show || null, shU = () => SH ? SH.unit : opt.unit() || "", shQ = q => SH ? r3(q / SH.f) : r3(q);
+    const fmt = q => `${+shQ(q)} ${esc(shU())}`;
     const avText = r => {                              // what the row's lot holds, a warning when it holds less
       const av = r.inv_lot ? avail(r.inv_lot) : null;
       if (av == null) return "";
@@ -1948,7 +1974,7 @@
       if (auto) rows = autoRows();
       box.innerHTML = `<div class="lrows">${rows.map((r, i) => `<div class="lrow" data-i="${i}"><select data-lrsel>${opts(r)}</select>
             ${r.ext ? `<input class="txt" data-lrref maxlength="60" value="${esc(r.lot_ref)}" placeholder="lot no.">` : ""}
-            <input type="number" step="any" min="0" data-lrq value="${r.qty ?? ""}"${auto ? ' disabled title="Follows the amount; ✎ by hand to change it"' : ""}><span class="dim">${esc(opt.unit() || "")}</span>
+            <input type="number" step="any" min="0" data-lrq value="${r.qty == null ? "" : +shQ(r.qty)}"${auto ? ' disabled title="Follows the amount; ✎ by hand to change it"' : ""}><span class="dim">${esc(shU())}</span>
             <span data-lrav>${avText(r)}</span>
             <button class="x" type="button" data-lrdel title="Remove">✕</button></div>`).join("")}</div>
         <div class="lrfoot"><button class="x" type="button" data-lradd>${esc(opt.add || "+ lot")}</button>
@@ -1968,7 +1994,7 @@
         const ref = el.querySelector("[data-lrref]");
         if (ref) ref.oninput = () => { r.lot_ref = ref.value; if (opt.onChange) opt.onChange(); };
         el.querySelector("[data-lrq]").oninput = e => {
-          r.qty = e.target.value === "" ? null : +e.target.value;
+          r.qty = e.target.value === "" ? null : SH ? Math.round(+e.target.value * SH.f * 1000) / 1000 : +e.target.value;
           auto = false;
           foot();
           if (opt.onChange) opt.onChange();
@@ -2023,13 +2049,13 @@
       return { share: +s.share || 0, item: it ? it.id : null, tap: !!it && TAP(it) };
     });
   }
-  function waterLots(box, opt) {                       // opt: {rows, total(), plan, fresh, onChange}
+  function waterLots(box, opt) {                       // opt: {rows, total() in ml, plan, fresh, onChange}
     if (!(INV ? INV.items : []).some(WATER) && !(opt.rows || []).length) { box.innerHTML = ""; return { read: () => [], refresh() {} }; }
     box.innerHTML = `<div data-wl></div><div class="sub">Water from the inventory: bottled water from its lots, tap water as itself (books nothing).</div>`;
     const lr = lotRows(box.querySelector("[data-wl]"), {
       want: it => WATER(it) && !TAP(it) ? 1 : 0, items: TAP, itemsLabel: "Tap water (no stock)", unit: () => "ml",
       total: opt.total, rows: (opt.rows || []).map(({ ml, ...r }) => ({ ...r, qty: ml })),
-      sources: opt.plan ? () => waterSources(opt.plan) : null, fresh: opt.fresh, max: 6,
+      sources: opt.plan ? () => waterSources(opt.plan) : null, fresh: opt.fresh, max: 6, show: U.show("ml"),
       add: "+ water", none: "— not from the inventory —", onChange: opt.onChange });
     return { read: () => lr.read().map(({ qty, ...r }) => ({ ...r, ml: qty })), refresh: lr.refresh };
   }
@@ -2088,12 +2114,12 @@
     function cell(x, st) {
       if (!LOT_STAGES[x.kind].includes(st)) return '<td class="na"></td>';
       const w = x.weights[st], r = x.report[st];
-      const tip = w ? `${grams(w.gross_g)} g − ${w.tares.map(t => `${t.name} ${grams(t.g)} g`).join(" − ") || "no tare"}${w.ts ? " · " + fmtDate(w.ts) : ""}`
+      const tip = w ? `${U.m(w.gross_g)} − ${w.tares.map(t => `${t.name} ${U.m(t.g)}`).join(" − ") || "no tare"}${w.ts ? " · " + fmtDate(w.ts) : ""}`
         : `Enter the ${STAGE_LBL[st].toLowerCase()} weight`;
       const off = r && r.diff_pct != null && Math.abs(r.diff_pct) > 5;
       const on = quick && quick.id === x.id && quick.st === st;
       return `<td class="wcell${on ? " on" : ""}" data-q="${x.id}:${st}" title="${esc(tip)}">${!w ? "–"
-        : `${grams(w.net_g)} <span class="dim${off ? " warnc" : ""}">${r ? signed(r.gain_pct, 1) + " %" : ""}</span>`}</td>`;
+        : `${U.n(w.net_g)} <span class="dim${off ? " warnc" : ""}">${r ? signed(r.gain_pct, 1) + " %" : ""}</span>`}</td>`;
     }
 
     function timeCell(x, st) {
@@ -2133,10 +2159,10 @@
     }
     const taresHtml = (x, st) => tareList(x, st).map((t, i) => `
       <label class="tare"><input type="checkbox" data-tare="${st}" data-i="${i}" data-name="${esc(t.name)}"${t.on ? " checked" : ""}>
-        ${esc(t.name)} <input type="number" step="1" data-tg="${st}" data-i="${i}" value="${v(t.g)}"></label>`).join("")
+        ${esc(t.name)} <input type="number" step="${U.step(1)}" data-tg="${st}" data-i="${i}" value="${U.inp(t.g)}"></label>`).join("")
       || '<span class="dim">no tares — add them under Instruments</span>';
     const readTares = (el, st) => [...el.querySelectorAll(`[data-tare="${st}"]:checked`)].map(cb => ({
-      name: cb.dataset.name, g: +el.querySelector(`[data-tg="${st}"][data-i="${cb.dataset.i}"]`).value || 0 }));
+      name: cb.dataset.name, g: U.read(el.querySelector(`[data-tg="${st}"][data-i="${cb.dataset.i}"]`).value) || 0 }));
     // soaking / steaming time, entered with the weighing after that step; a step
     // weighed for the first time starts with the template's guide value
     const TIME = { soaked: ["soak_h", "Soak [h]", "0.5"], steamed: ["steam_min", "Steam [min]", "5"] };
@@ -2150,12 +2176,12 @@
       if (i.value === "") delete d[i.dataset.time]; else d[i.dataset.time] = +i.value; });
     // "Gross − tare = net": one weighing line, used by the quick entry and the full form
     const weighLine = (x, st) => `${timeIn(x, st)}
-      <label class="gross">Gross [g]<input type="number" step="1" data-gross="${st}" value="${v(((x.weights || {})[st] || {}).gross_g)}"></label>
+      <label class="gross">Gross [${U.g}]<input type="number" step="${U.step(1)}" data-gross="${st}" value="${U.inp(((x.weights || {})[st] || {}).gross_g)}"></label>
       <span class="op">−</span><span class="oplbl">Tare</span>
       <div class="tares">${taresHtml(x, st)}</div>
       <span class="op">=</span><div class="wout" data-wout="${st}"><span class="dim">net</span></div>`;
     const outHtml = (w, rep) => !w ? '<span class="dim">net</span>'
-      : `net <b>${grams(w.net_g)} g</b>` + (rep ? ` · <b class="${Math.abs(rep.diff_pct) > 5 ? "warnc" : ""}">${signed(rep.gain_pct, 1)} %</b> <span class="dim">(${signed(rep.diff_pct, 1)} vs. target)</span>` : "");
+      : `net <b>${U.m(w.net_g)}</b>` + (rep ? ` · <b class="${Math.abs(rep.diff_pct) > 5 ? "warnc" : ""}">${signed(rep.gain_pct, 1)} %</b> <span class="dim">(${signed(rep.diff_pct, 1)} vs. target)</span>` : "");
 
     function render() {
       const lots = getLots(), r = rt();
@@ -2173,14 +2199,14 @@
           </details>
           <div id="lForm"></div>
           ${lots.length ? `<div class="tablewrap"><table class="list mtable lots">
-            <thead><tr><th>Lot</th><th>Kind</th><th>Date</th><th>Dry [g]</th>
+            <thead><tr><th>Lot</th><th>Kind</th><th>Date</th><th>Dry [${U.g}]</th>
               ${STAGES.map(st => (st === "soaked" ? `<th title="guide ${fx(r.soak_h, 1)} h">Soak [h]</th>` : st === "steamed" ? `<th title="guide ${fx(r.steam_min, 0)} min">Steam [min]</th>` : "")
-                + `<th title="net weight and gain (target ${signed(r[st], 0)} %)">${STAGE_LBL[st]} [g]</th>`).join("")}
-              <th title="Weighed into the moromi from this lot (Stages &amp; additions → From lot), out of the lot's last weight">Added [g]</th></tr></thead>
+                + `<th title="net weight and gain (target ${signed(r[st], 0)} %)">${STAGE_LBL[st]} [${U.g}]</th>`).join("")}
+              <th title="Weighed into the moromi from this lot (Stages &amp; additions → From lot), out of the lot's last weight">Added [${U.g}]</th></tr></thead>
             <tbody>${lots.map(x => `<tr data-lot="${x.id}">
-              <td class="nm lname">${esc(x.name)}${lotMark([...(x.lots || []), ...(x.kin_lots || [])])}</td><td>${x.kind}</td><td>${fmtDate(x.ts)}</td><td>${grams(x.input_g)}</td>
+              <td class="nm lname">${esc(x.name)}${lotMark([...(x.lots || []), ...(x.kin_lots || [])])}</td><td>${x.kind}</td><td>${fmtDate(x.ts)}</td><td>${U.n(x.input_g)}</td>
               ${STAGES.map(st => (TIME[st] ? timeCell(x, st) : "") + cell(x, st)).join("")}
-              <td${x.used_g ? ` title="${grams(x.used_g)} g of ${grams(x.latest_g)} g (${x.latest_stage || "dry"}) added · ${grams(Math.max(0, x.latest_g - x.used_g))} g left"` : ""}>${x.used_g ? grams(x.used_g) + ` <span class="dim">/ ${grams(x.latest_g)}</span>` : "–"}</td></tr>
+              <td${x.used_g ? ` title="${U.m(x.used_g)} of ${U.m(x.latest_g)} (${x.latest_stage || "dry"}) added · ${U.m(Math.max(0, x.latest_g - x.used_g))} left"` : ""}>${x.used_g ? U.n(x.used_g) + ` <span class="dim">/ ${U.n(x.latest_g)}</span>` : "–"}</td></tr>
               ${qtimer && qtimer.id === x.id ? timerRow(x) : ""}
               ${quick && quick.id === x.id ? `<tr class="qrow"><td colspan="11"><div class="wrow qform" id="qForm">
                 <div class="wlbl">${esc(x.name)} · ${STAGE_LBL[quick.st]} <span class="dim">target ${signed(r[quick.st], 0)} %</span></div>
@@ -2261,7 +2287,7 @@
       const draft = () => {
         const d = raw(x), g = el.querySelector(`[data-gross="${st}"]`).value;
         if (g === "") delete d.weights[st];
-        else d.weights[st] = { gross_g: +g, tares: readTares(el, st), ts: Date.now() / 1000 };
+        else d.weights[st] = { gross_g: U.read(g), tares: readTares(el, st), ts: Date.now() / 1000 };
         readTime(el, d);
         return d;
       };
@@ -2336,7 +2362,7 @@
               <label class="chk"><input type="radio" name="lKind" value="koji"${x.kind === "koji" ? " checked" : ""}> Koji</label>
               <label>Name<input id="lName" class="txt" value="${esc(x.name)}" placeholder="e.g. Tome kakemai, Koji 1"></label>
               <label>Date<input type="datetime-local" id="lTs" value="${localInput(x.ts)}"></label>
-              <label>Dry input [g]<input type="number" step="1" id="lInput" value="${v(x.input_g)}"></label>
+              <label>Dry input [${U.g}]<input type="number" step="${U.step(1)}" id="lInput" value="${U.inp(x.input_g)}"></label>
               <div class="sub">Only the dry input is needed now; add the weights later with a click in the table.</div>
             </div>
             <div class="mgroup mlots"><h3>From the inventory</h3>
@@ -2360,8 +2386,8 @@
         </div>`;
       const kind = () => fb.querySelector('input[name="lKind"]:checked').value;
       const riceRows = lotRows($("lRiceRows"), { want: it => it.category === "rice" ? 1 : 0,
-        prefer: prefer(x.kind === "koji" ? L.koji_rice : L.kakemai, x.lots), unit: () => "g",
-        total: () => +$("lInput").value || 0, rows: x.lots, onChange: () => setDirty(true) });
+        prefer: prefer(x.kind === "koji" ? L.koji_rice : L.kakemai, x.lots), unit: () => "g", show: U.show("g"),
+        total: () => U.read($("lInput").value) || 0, rows: x.lots, onChange: () => setDirty(true) });
       $("lInput").addEventListener("input", () => riceRows.refresh());
       const kinRows = $("lKinRows") ? lotRows($("lKinRows"), {
         want: it => it.category === "micro" ? ((it.data || {}).kind === "koji_kin" ? 2 : 1) : 0,
@@ -2373,10 +2399,10 @@
           const g = fb.querySelector(`[data-gross="${st}"]`);
           if (!g || g.value === "") return;
           const old = (x.weights || {})[st];
-          weights[st] = { gross_g: +g.value, tares: readTares(fb, st),
-                          ts: old && old.gross_g === +g.value && old.ts ? old.ts : Date.now() / 1000 };
+          weights[st] = { gross_g: U.read(g.value), tares: readTares(fb, st),
+                          ts: old && old.gross_g === U.read(g.value) && old.ts ? old.ts : Date.now() / 1000 };
         });
-        const d = { kind: kind(), name: $("lName").value, input_g: $("lInput").value === "" ? null : +$("lInput").value, weights, run: x.run };
+        const d = { kind: kind(), name: $("lName").value, input_g: U.read($("lInput").value), weights, run: x.run };
         d.lots = riceRows.read();
         if ($("lKinG")) Object.assign(d, { kin_g: $("lKinG").value === "" ? null : +$("lKinG").value, kin_lots: kinRows.read() });
         else if ((x.kin_lots || []).length || x.kin_g != null) Object.assign(d, { kin_lots: x.kin_lots, kin_g: x.kin_g });
@@ -2406,7 +2432,7 @@
       const dose = () => { const r = kinRows ? kinRows.read()[0] : null; return +b.plan.rice.kin_g_per_kg || kinDose(r && r.inv_lot); };
       let follow = () => {};
       if ($("lKinG")) {
-        const calc = () => +(dose() * (+$("lInput").value || 0) / 1000).toFixed(2) || "";
+        const calc = () => +(dose() * (U.read($("lInput").value) || 0) / 1000).toFixed(2) || "";
         let auto = !$("lKinG").value || Math.abs(+$("lKinG").value - (+calc() || 0)) < 0.006;
         $("lKinG").addEventListener("input", () => { auto = false; kinRows.refresh(); });
         follow = () => { if (auto && dose()) { $("lKinG").value = calc(); kinRows.refresh(); } };
@@ -2628,9 +2654,11 @@
   function additionsCard(box, b, A, reload) {
     let form = null;
     const pva = A.plan_vs_actual, names = A.stages.map(s => s.name);
-    const pv = (act, plan, d = 0) => act == null
+    const pv0 = (act, plan, d = 0) => act == null
       ? `<span class="dim">${plan == null ? "–" : fx(plan, d)}</span>`
-      : `${fx(act, d)} <span class="dim">/ ${fx(plan, d)}${plan != null && Math.abs(act - plan) >= 0.5 ? ` (${signed(act - plan, d)})` : ""}</span>`;
+      : `${fx(act, d)} <span class="dim">/ ${fx(plan, d)}${plan != null && Math.abs(act - plan) >= 0.5 * 10 ** -d ? ` (${signed(act - plan, d)})` : ""}</span>`;
+    const sc = v => v == null ? null : v / U.f;            // g / ml in the batch's unit
+    const pv = (act, plan) => pv0(sc(act), sc(plan), U.big ? 2 : 0);
 
     // extras (acid, salts, yeast, …): one column each, logged / plan like the rice
     const exKey = e => e.name + "\u0000" + (e.unit || "");
@@ -2664,8 +2692,8 @@
             <div class="headbtns"><button id="aAdd" class="need-doc">+ Addition</button></div></div>
           <div id="aForm"></div>
           <div class="tablewrap"><table class="list mtable">
-            <thead><tr><th>Stage</th><th>Plan day [d]</th><th>Logged</th><th title="dry rice, logged / plan">Kakemai [g]</th>
-              <th title="dry rice, logged / plan">Koji [g]</th><th title="logged / plan">Water [ml]</th>
+            <thead><tr><th>Stage</th><th>Plan day [d]</th><th>Logged</th><th title="dry rice, logged / plan">Kakemai [${U.g}]</th>
+              <th title="dry rice, logged / plan">Koji [${U.g}]</th><th title="logged / plan">Water [${U.ml}]</th>
               ${exCols.map(c => `<th class="exh" title="logged / plan">${esc(c.name)}${c.unit ? ` [${esc(c.unit)}]` : ""}</th>`).join("")}</tr></thead>
             <tbody>${pva.stages.map(r => {
               const a = r.actual;
@@ -2681,7 +2709,7 @@
             }).join("")}
             ${pva.other.map(a => `<tr data-add="${a.id}"><td class="nm">${esc(a.stage || "Other")}</td><td>–</td>
               <td>${fmtDate(a.ts)} <span class="dim">day ${fx(a.day, 1)}</span></td>
-              <td>${fx(a.kakemai_dry_g, 0)}</td><td>${fx(a.koji_dry_g, 0)}</td><td>${fx(a.water_ml, 0)}</td>
+              <td>${U.n(a.kakemai_dry_g)}</td><td>${U.n(a.koji_dry_g)}</td><td>${U.n(a.water_ml)}</td>
               ${exCols.map(c => `<td>${pvx(true, exSum(a.extras, c.k), null)}</td>`).join("")}</tr>`).join("")}</tbody>
             <tfoot><tr><th class="nm">Total</th><th></th><th></th>
               <th>${pv(pva.actual.kakemai_g, pva.planned.kakemai_g)}</th><th>${pv(pva.actual.koji_g, pva.planned.koji_g)}</th>
@@ -2742,19 +2770,19 @@
                 <option value=""${names.includes(d.stage) ? "" : " selected"}>other …</option></select></label>
               <label id="aOtherL"${names.includes(d.stage) ? " hidden" : ""}>Name<input id="aOther" class="txt" value="${esc(names.includes(d.stage) ? "" : d.stage)}" placeholder="e.g. Yodan"></label>
               <label>Date &amp; time<input type="datetime-local" id="aTs" value="${localInput(a.ts || Date.now() / 1000)}"></label>
-              <label>Water [ml]<input type="number" step="1" id="aWater" value="${v(d.water_ml)}"></label>
-              <div class="sub">${planned ? `plan ${fx(planned.water_ml, 0)} ml` : ""}</div>
+              <label>Water [${U.ml}]<input type="number" step="${U.step(1)}" id="aWater" value="${U.inp(d.water_ml)}"></label>
+              <div class="sub">${planned ? `plan ${U.v(planned.water_ml)}` : ""}</div>
               <div class="sub" id="aWOut"></div>
               <div id="aWF"></div>
             </div>
             <div class="mgroup"><h3>Kakemai</h3>
               <label>From lot${lotSel("aKLot", kLots, d.kakemai_lot)}</label>
-              <label>Amount [g]<input type="number" step="1" id="aKG" value="${v(d.kakemai_g)}"></label>
+              <label>Amount [${U.g}]<input type="number" step="${U.step(1)}" id="aKG" value="${U.inp(d.kakemai_g)}"></label>
               <div class="sub" id="aKOut"></div>
             </div>
             <div class="mgroup"><h3>Koji</h3>
               <label>From lot${lotSel("aJLot", jLots, d.koji_lot)}</label>
-              <label>Amount [g]<input type="number" step="1" id="aJG" value="${v(d.koji_g)}"></label>
+              <label>Amount [${U.g}]<input type="number" step="${U.step(1)}" id="aJG" value="${U.inp(d.koji_g)}"></label>
               <div class="sub" id="aJOut"></div>
             </div>
             <div class="mgroup"><h3>Extras</h3>${LOTS_HINT}
@@ -2769,7 +2797,7 @@
       const lotOf = id => A.lots.find(l => l.id === +$(id).value);
       const hint = () => {
         // water alone: what it does right away (dilution), from the last measurement (sake/analysis.py now_basis)
-        const N = A.now, w = +$("aWater").value || 0, rice = (+$("aKG").value || 0) + (+$("aJG").value || 0);
+        const N = A.now, w = U.read($("aWater").value) || 0, rice = (U.read($("aKG").value) || 0) + (U.read($("aJG").value) || 0);
         const at = new Date($("aTs").value).getTime() / 1000;
         let wt = "";
         if (isNew && N && N.water_l > 0 && w > 0 && !rice && !(at < N.ts)) {
@@ -2781,16 +2809,16 @@
         $("aWOut").innerHTML = wt;
         const p = (pva.stages.find(r => r.name === $("aStage").value) || {}).planned || null;
         [["aKLot", "aKG", "aKOut", "kakemai_g"], ["aJLot", "aJG", "aJOut", "koji_g"]].forEach(([ls, gs, os, key]) => {
-          const l = lotOf(ls), g = $(gs).value === "" ? null : +$(gs).value;
+          const l = lotOf(ls), g = U.read($(gs).value);
           const dry = g == null ? null : g * (l ? l.dry_per_g : 1);
-          let t = dry == null ? "" : `≙ <b>${fx(dry, 0)} g</b> dry rice`;
-          if (p) t += `${t ? " · " : ""}plan ${fx(p[key], 0)} g` + (l ? ` → weigh <b>${fx(p[key] / l.dry_per_g, 0)} g</b> of this lot` : "");
-          if (l) t += ` · lot left ${fx(l.latest_g - l.used_g + (isNew ? 0 : (d[key.replace("_g", "_lot")] === l.id ? d[key] || 0 : 0)), 0)} g`;
+          let t = dry == null ? "" : `≙ <b>${U.m(dry)}</b> dry rice`;
+          if (p) t += `${t ? " · " : ""}plan ${U.m(p[key])}` + (l ? ` → weigh <b>${U.m(p[key] / l.dry_per_g)}</b> of this lot` : "");
+          if (l) t += ` · lot left ${U.m(l.latest_g - l.used_g + (isNew ? 0 : (d[key.replace("_g", "_lot")] === l.id ? d[key] || 0 : 0)))}`;
           $(os).innerHTML = t;
         });
       };
       fb.querySelectorAll("input, select, textarea").forEach(el => el.addEventListener("input", () => { setDirty(true); hint(); }));
-      const water = waterLots($("aWF"), { rows: d.water_from || [], total: () => +$("aWater").value || 0, plan: b.plan, fresh: isNew,
+      const water = waterLots($("aWF"), { rows: d.water_from || [], total: () => U.read($("aWater").value) || 0, plan: b.plan, fresh: isNew,
                                           onChange: () => setDirty(true) });
       $("aWater").addEventListener("input", () => water.refresh());
       $("aStage").onchange = () => {
@@ -2821,8 +2849,8 @@
         ts: new Date($("aTs").value).getTime() / 1000, kind: "addition", note: $("aNote").value,
         data: {
           stage: $("aStage").value || $("aOther").value.trim(),
-          water_ml: $("aWater").value, kakemai_lot: $("aKLot").value, kakemai_g: $("aKG").value,
-          koji_lot: $("aJLot").value, koji_g: $("aJG").value,
+          water_ml: U.read($("aWater").value), kakemai_lot: $("aKLot").value, kakemai_g: U.read($("aKG").value),
+          koji_lot: $("aJLot").value, koji_g: U.read($("aJG").value),
           extras: [...$("aEx").querySelectorAll(".exrow")].filter(r => r.querySelector("[data-on]").checked).map(r => ({
             name: r.querySelector("[data-nm]").value, amount: r.querySelector("[data-am]").value, unit: r.querySelector("[data-un]").value,
             lots: exLots.has(r) ? exLots.get(r).read() : [], item: r.querySelector("[data-item]").value || null })),
@@ -2925,11 +2953,11 @@
           <label>Date &amp; time<input type="datetime-local" id="yTs" value="${localInput(ev.ts || Date.now() / 1000)}"></label>
           ${press ? `<label>Pressed sake [L]<input type="number" step="0.01" id="yVol" value="${v(x.volume_l)}"></label>
             <label>ABV [%]<input type="number" step="0.1" id="yAbv" value="${v(x.abv)}"></label>
-            <label>Sake kasu [g]<input type="number" step="1" id="yKasu" value="${v(x.kasu_g)}"></label>
+            <label>Sake kasu [${U.g}]<input type="number" step="${U.step(1)}" id="yKasu" value="${U.inp(x.kasu_g)}"></label>
             ${products("kasu").length || x.kasu_item || INV.items.length ? `<label>Kasu into the inventory${productSelect('id="yKasuItem"', "kasu",
               isNew ? ((products("kasu")[0] || {}).id || "") : x.kasu_item, "Sake kasu")}</label>` : ""}
             <div class="sub">${lastAbv != null ? `Last measured ABV ${fx(lastAbv, 1)} %. ` : ""}Several pressings add up.</div>`
-          : `<label>Water added [ml]<input type="number" step="1" id="yWater" value="${v(x.water_ml)}"></label>
+          : `<label>Water added [${U.ml}]<input type="number" step="${U.step(1)}" id="yWater" value="${U.inp(x.water_ml)}"></label>
             <label>Bottling ABV [%]<input type="number" step="0.1" id="yTgt" value="${v(x.target_abv)}"></label>
             <label>ABV measured afterwards [%]<input type="number" step="0.1" id="yAbv" value="${v(x.abv)}"></label>
             <div class="sub" id="yCalc"></div>
@@ -2942,10 +2970,10 @@
         if (press || !$("yCalc")) return;
         const t = +$("yTgt").value;
         $("yCalc").innerHTML = P && P.abv != null && t > 0
-          ? `${fx(P.volume_l, 2)} L at ${fx(P.abv, 1)} % → ${fx(t, 1)} %: <b>${fx(Math.max(0, P.volume_l * (P.abv / t - 1)) * 1000, 0)} ml</b> water in total` : "";
+          ? `${fx(P.volume_l, 2)} L at ${fx(P.abv, 1)} % → ${fx(t, 1)} %: <b>${U.v(Math.max(0, P.volume_l * (P.abv / t - 1)) * 1000)}</b> water in total` : "";
       };
       fb.querySelectorAll("input, textarea").forEach(el => el.addEventListener("input", () => { setDirty(true); calc(); }));
-      const water = $("yWF") ? waterLots($("yWF"), { rows: x.water_from || [], total: () => +$("yWater").value || 0, fresh: isNew,
+      const water = $("yWF") ? waterLots($("yWF"), { rows: x.water_from || [], total: () => U.read($("yWater").value) || 0, fresh: isNew,
                                                      onChange: () => setDirty(true) }) : null;
       if (water) $("yWater").addEventListener("input", () => water.refresh());
       calc();
@@ -2955,8 +2983,8 @@
         const ts = new Date($("yTs").value).getTime() / 1000;
         if (isNaN(ts)) { alert("Pick a date and time."); return; }
         const kasuItem = $("yKasuItem") ? ($("yKasuItem").value === "new" ? "new" : +$("yKasuItem").value || null) : (x.kasu_item || null);
-        const data = press ? { volume_l: $("yVol").value, abv: $("yAbv").value, kasu_g: $("yKasu").value, kasu_item: kasuItem }
-          : { water_ml: $("yWater").value, target_abv: $("yTgt").value, abv: $("yAbv").value, water_from: water ? water.read() : [] };
+        const data = press ? { volume_l: $("yVol").value, abv: $("yAbv").value, kasu_g: U.read($("yKasu").value), kasu_item: kasuItem }
+          : { water_ml: U.read($("yWater").value), target_abv: $("yTgt").value, abv: $("yAbv").value, water_from: water ? water.read() : [] };
         const task = ev.task || x.task;                  // the schedule task it does
         const body = { ts, kind: ev.kind, data: { ...data, ...(task ? { task } : {}) }, note: $("yNote").value };
         try {
@@ -3032,7 +3060,7 @@
         <thead><tr><th>Time</th><th>Step</th><th>Details</th><th>In the tank [L]</th><th>Change [L]</th><th>Note</th></tr></thead>
         <tbody>${F.steps.map(x => {
           const d = x.data, lbl = x.kind === "press" ? esc(endN) : x.kind === "dilution" ? "Dilution" : esc(x.label);
-          const det = x.kind === "press" ? `${LTR(d.volume_l)} pressed` : x.kind === "dilution" ? `${fx(d.water_ml, 0)} ml water` : stepDetails(d);
+          const det = x.kind === "press" ? `${LTR(d.volume_l)} pressed` : x.kind === "dilution" ? `${U.v(d.water_ml)} water` : stepDetails(d);
           const ch = x.change_l == null || Math.abs(x.change_l) < 0.005 ? "" : signed(x.change_l, 2);
           return `<tr data-st="${x.id}">
             <td>${fmtDate(x.ts)}</td><td class="nm">${lbl}</td><td class="nm">${det}</td>
@@ -3973,6 +4001,7 @@
   async function instrumentsView() {
     const vi = $("view-instruments");
     const ins = await api("GET", "/api/brewing/instruments");
+    const TU = unitsOf(null);                           // the tares: kg only with "kg / L" for every batch
     const render = () => {
       vi.innerHTML = `
         <section class="card">
@@ -4013,10 +4042,10 @@
           <div class="btns"><button id="iAdd">+ Flask</button></div>
           <h3 class="subhead">Tares for weighing rice</h3>
           <div class="tablewrap"><table class="ptable">
-            <thead><tr><th>Name</th><th>Weight [g]</th><th></th></tr></thead>
+            <thead><tr><th>Name</th><th>Weight [${TU.g}]</th><th></th></tr></thead>
             <tbody>${ins.tares.map((t, i) => `<tr>
               <td><input class="nm wide" data-t="${i}.name" value="${esc(t.name)}"></td>
-              <td><input type="number" step="1" data-t="${i}.g" value="${t.g ?? ""}" style="width:90px"></td>
+              <td><input type="number" step="${TU.step(1)}" data-t="${i}.g" value="${TU.inp(t.g)}" style="width:90px"></td>
               <td><button class="x" data-tdel="${i}" title="Remove">✕</button></td></tr>`).join("")
               || '<tr><td colspan="3" class="hint">No tares yet: cloth, bowl, baskets, steamer insert, …</td></tr>'}</tbody>
           </table></div>
@@ -4034,7 +4063,7 @@
       vi.querySelectorAll("[data-del]").forEach(bt => bt.onclick = () => { ins.flasks.splice(+bt.dataset.del, 1); setDirty(true); render(); });
       vi.querySelectorAll("[data-t]").forEach(el => el.oninput = () => {
         const [i, k] = el.dataset.t.split(".");
-        ins.tares[+i][k] = k === "name" ? el.value : (el.value === "" ? null : +el.value);
+        ins.tares[+i][k] = k === "name" ? el.value : TU.read(el.value);       // kept in g
         setDirty(true);
       });
       vi.querySelectorAll("[data-tdel]").forEach(bt => bt.onclick = () => { ins.tares.splice(+bt.dataset.tdel, 1); setDirty(true); render(); });
