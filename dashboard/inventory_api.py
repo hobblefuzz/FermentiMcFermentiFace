@@ -148,6 +148,10 @@ def sync_event(c, bid: int, eid: int, ts: float, kind: str, data: dict | None) -
     """Book what the event takes from inventory lots and the lots it makes
     (data None: deleted, its bookings go). Unchanged bookings stay; returns
     lots now below zero."""
+    for r in (data or {}).get("water_from") or [] if kind in ("addition", "dilution") else []:
+        if r.get("inv_item") and not r.get("inv_lot") and not c.execute(
+                f"SELECT 1 FROM inv_items WHERE id=? AND category='water' AND {LIVE}", (r["inv_item"],)).fetchone():
+            raise BookingError("water: no such item", 404)
     want = {}
     for b in I.bookings(kind, data) if data is not None else []:
         row = _lot_item(c, b["lot_id"])

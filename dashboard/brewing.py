@@ -1732,6 +1732,11 @@ def _x_lots(c, data: dict) -> dict:
             label = inventory_api.lot_label(c, lid)
             if label:
                 d[ref_key] = label
+        iid = d.pop("inv_item", None) if lot_key == "inv_lot" else None       # tap water: its name
+        if iid and not d.get(ref_key):
+            it = c.execute("SELECT name FROM inv_items WHERE id=?", (iid,)).fetchone()
+            if it:
+                d[ref_key] = f"{it['name']} (tap water)"[:60]
         return d
 
     def rows(d, key):

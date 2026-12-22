@@ -725,6 +725,7 @@ body:not(.pro) .proonly { display:none !important; }
 .exrow .exlots { margin-left:0; min-width:0; }
 .exrow .lrow select { flex:1 1 100%; width:100%; max-width:100%; }
 .lrow [data-lrav] { font-size:.75rem; }
+.lrow input[data-lrq]:disabled { opacity:.55; cursor:default; }
 .costs tr.estrow td { color:var(--dim); }
 .costs tr.estrow td.nm { color:inherit; }
 

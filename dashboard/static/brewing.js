@@ -1772,37 +1772,6 @@
     ref.disabled = !!sel.value;
     if (sel.value) ref.value = "";
   };
-  // water taken from inventory lots (not tap water): rows [{inv_lot | lot_ref, ml}]
-  function waterRows(rows) {
-    const groups = invChoices(WATER, null);
-    if (!groups.length && !rows.length) return "";
-    const row = r => `<div class="wfrow">${lotSelect(null, invChoices(WATER, r.inv_lot), r.inv_lot, "data-wlot")}
-      <input type="number" step="1" min="0" data-wml value="${r.ml ?? ""}" placeholder="ml">
-      <input class="txt" data-wref maxlength="60" value="${esc(r.lot_ref || "")}" placeholder="or lot no." title="${esc(REF_TIP)}">
-      <button class="x" type="button" data-wdel title="Remove">✕</button></div>`;
-    return `<div class="wfrows" data-wrows>${rows.map(row).join("")}</div>
-      <button class="x" type="button" data-wadd>+ water from the inventory</button>
-      <template data-wtpl>${row({})}</template>
-      <div class="sub">Only water kept in the inventory (bottled, own source); tap water books nothing.</div>`;
-  }
-  function wireWater(box) {
-    const add = box.querySelector("[data-wadd]");
-    if (!add) return;
-    const del = () => box.querySelectorAll("[data-wdel]").forEach(b => b.onclick = () => { b.closest(".wfrow").remove(); setDirty(true); });
-    add.onclick = () => {
-      box.querySelector("[data-wrows]").insertAdjacentHTML("beforeend", box.querySelector("[data-wtpl]").innerHTML);
-      box.querySelectorAll(".wfrow").forEach(lockRef); del();
-    };
-    box.addEventListener("input", e => {             // the rows added later too
-      const row = e.target.closest(".wfrow");
-      if (row) { lockRef(row); setDirty(true); }
-    });
-    box.querySelectorAll(".wfrow").forEach(lockRef);
-    del();
-  }
-  const readWater = box => [...box.querySelectorAll(".wfrow")].map(r => ({
-    inv_lot: r.querySelector("[data-wlot]").value || null, lot_ref: r.querySelector("[data-wref]").value.trim(),
-    ml: r.querySelector("[data-wml]").value })).filter(r => (r.inv_lot || r.lot_ref) && +r.ml > 0);
   // products a batch makes (inventory category "product"): bottled sake by bottle size, sake kasu
   const sizeName = ml => ml >= 1000 ? `${+(ml / 1000).toFixed(3)} L` : `${+ml} ml`;
   const products = kind => (INV ? INV.items : []).filter(it => it.category === "product" && (!kind || (it.data || {}).kind === kind || !(it.data || {}).kind));
@@ -1846,15 +1815,6 @@
     return rows;
   }
 
-  // planned water of a stage from the plan's blend: open lots of its water items (by uid, else by name)
-  function plannedWater(plan, ml) {
-    const w = plan.water;
-    if (!w || !ml || !INV) return [];
-    return w.sources.map(s => {
-      const g = invChoices(it => WATER(it) && (s.uid ? it.uid === s.uid : it.name === s.name) ? 1 : 0, null)[0];
-      return g ? { inv_lot: g.lots[0].id, ml: Math.round(s.share * ml) } : null;
-    }).filter(Boolean);
-  }
   // ── lot rows: where an amount comes from [{inv_lot | lot_ref, qty}] (sake/inventory.py lot_rows)
   // The first row takes the first-expired lot of the preferred items (the plan's link, the name), the next
   // rows what a lot does not hold, from the same item first. Typed amounts stop the automatic split.
@@ -1872,14 +1832,18 @@
     return null;
   };
   const r3 = x => Math.round(x * 1000) / 1000;
-  // opt: {want(item) -> rank, prefer: [item ids], first: name, unit(), total(), rows, onChange}
+  // opt: {want(item) -> rank, prefer: [item ids], first: name, unit(), total(), rows, onChange,
+  //       items(item): items chosen as a whole, without a lot and stock (tap water),
+  //       sources(): [{share, item, tap}] a blend (each its share of the total, from its item's lots),
+  //       fresh: automatic from the start without rows (default true), max rows, add / none / itemsLabel: texts}
+  // Automatic: the amounts follow the total and are greyed out; ✎ by hand frees them, ↺ automatically goes back.
   function lotRows(box, opt) {
     const own = {};                                    // what the saved entry booked: back in the lot while editing
     (opt.rows || []).forEach(r => { if (r.inv_lot) own[r.inv_lot] = (own[r.inv_lot] || 0) + (+r.qty || 0); });
-    let rows = (opt.rows || []).map(r => ({ inv_lot: r.inv_lot || null, lot_ref: r.lot_ref || "", ext: !!r.lot_ref && !r.inv_lot,
-                                            qty: r.qty ?? null }));
-    const T0 = opt.total();
-    let auto = !rows.length || (rows.length === 1 && (rows[0].qty == null || Math.abs((+rows[0].qty || 0) - (T0 || 0)) < 1e-6));
+    const mk = r => ({ inv_lot: r.inv_lot || null, inv_item: (!r.inv_lot && r.inv_item) || null, lot_ref: r.lot_ref || "",
+                       ext: !!r.lot_ref && !r.inv_lot && !r.inv_item, qty: r.qty ?? null });
+    let rows = (opt.rows || []).map(mk);
+    const MAX = opt.max || 8, T0 = opt.total();
     const eps = () => Math.max(1e-6, (opt.total() || 0) * 1e-6);
     const avail = lid => {                             // what a lot holds, in the entry's unit (null: unknown)
       const x = lotInfo(lid);
@@ -1888,6 +1852,8 @@
       return q == null ? null : q + (own[lid] || 0);
     };
     const groups = sel => invChoices(it => (opt.prefer || []).includes(it.id) ? 3 : opt.want(it), sel, opt.first);
+    const srcs = () => { const S = opt.sources ? opt.sources() : null; return S && S.length ? S : null; };
+    const itemOf = r => r.inv_item || (r.inv_lot && lotInfo(r.inv_lot) ? lotInfo(r.inv_lot).it.id : null);
     // the next lot for a row: the item of the row before, else a preferred item (linked, same name)
     function nextLot(taken, after) {
       const prev = after && lotInfo(after), pref = new Set(opt.prefer || []);
@@ -1897,29 +1863,73 @@
       cand.sort((a, b) => (prev ? (b.it.id === prev.it.id) - (a.it.id === prev.it.id) : 0));
       return cand.length ? cand[0].l.id : null;
     }
-    function split() {                                  // automatic: the chosen lots in order, then the next ones
-      const T = +opt.total() || 0, out = [];
+    const nextOf = (iid, taken) => {                   // the first-expired lot of an item, not taken yet
+      const g = invChoices(it => it.id === iid ? 1 : 0, null)[0];
+      const l = g ? g.lots.find(l => !taken.includes(l.id) && l.stock > 1e-9 && !l.blocked) : null;
+      return l ? l.id : null;
+    };
+    const lotRow = lid => ({ inv_lot: lid, inv_item: null, lot_ref: "", ext: false });
+    // automatic, without a blend: the chosen lots in order, then the next ones
+    function splitRows() {
+      const T = +opt.total() || 0, out = [], skipped = [];
       let rest = T, i = 0;
-      while (rest > eps() && out.length < 8) {
+      while (rest > eps() && out.length < MAX) {
         let r = rows[i++];
         if (!r) {
-          const lid = nextLot(out.map(x => x.inv_lot).filter(Boolean), out.length ? out[out.length - 1].inv_lot : null);
-          if (!lid && out.length) break;
-          r = { inv_lot: lid, lot_ref: "", ext: false };
+          const lid = nextLot(out.map(x => x.inv_lot).filter(Boolean).concat(skipped), out.length ? out[out.length - 1].inv_lot : null);
           if (!lid) break;
+          r = lotRow(lid);
         }
         const av = r.inv_lot ? avail(r.inv_lot) : null;
-        if (r.inv_lot && av != null && av <= eps()) continue;      // used up: the next one
+        if (r.inv_lot && av != null && av <= eps()) { skipped.push(r.inv_lot); continue; }   // used up: the next one
         const q = av == null ? rest : Math.min(av, rest);
         out.push({ ...r, qty: r3(q) });
         rest -= q;
       }
-      rows = out;
+      return out;
     }
+    // automatic, a blend: each source its share, a tap water item as a whole, the others from their lots
+    function splitSources(S) {
+      const T = +opt.total() || 0, out = [];
+      S.forEach(s => {
+        let rest = s.share * T;
+        if (rest <= eps() || !s.item) return;
+        if (s.tap) { out.push({ inv_lot: null, inv_item: s.item, lot_ref: "", ext: false, qty: r3(rest) }); return; }
+        const mine = rows.filter(r => r.inv_lot && itemOf(r) === s.item), taken = [];
+        let i = 0;
+        while (rest > eps() && out.length < MAX) {
+          let r = mine[i++];
+          if (!r) { const lid = nextOf(s.item, taken); if (!lid) break; r = lotRow(lid); }
+          taken.push(r.inv_lot);
+          const av = avail(r.inv_lot);
+          if (av != null && av <= eps()) continue;
+          const q = av == null ? rest : Math.min(av, rest);
+          out.push({ ...r, qty: r3(q) });
+          rest -= q;
+        }
+      });
+      return out;
+    }
+    const autoRows = () => { const S = srcs(); return S ? splitSources(S) : splitRows(); };
+    const same = (x, y) => x.length === y.length && x.every((r, i) => r.inv_lot === y[i].inv_lot && r.inv_item === y[i].inv_item
+      && r.ext === y[i].ext && Math.abs((+r.qty || 0) - (+y[i].qty || 0)) <= eps());
+    let auto = !rows.length ? opt.fresh !== false
+      : srcs() ? same(rows, autoRows())
+      : rows.length === 1 && (rows[0].qty == null || Math.abs((+rows[0].qty || 0) - (T0 || 0)) < 1e-6);
+    const asItems = r => {                             // the items chosen as a whole (and the row's own, if no longer one)
+      const its = opt.items && INV ? INV.items.filter(opt.items) : [];
+      if (r.inv_item && !its.some(it => it.id === r.inv_item)) {
+        const it = INV && INV.items.find(x => x.id === r.inv_item);
+        if (it) its.push(it);
+      }
+      return its;
+    };
     const opts = r => {
-      const g = groups(r.inv_lot);
-      return `<option value="">— no lot —</option>${g.map(x => `<optgroup label="${esc(x.it.name)}">${x.lots.map(l =>
+      const g = groups(r.inv_lot), its = asItems(r);
+      return `<option value="">${esc(opt.none || "— no lot —")}</option>${g.map(x => `<optgroup label="${esc(x.it.name)}">${x.lots.map(l =>
         `<option value="${l.id}"${l.id === r.inv_lot ? " selected" : ""}>${esc(l.code || "no lot code")} · ${invQty(l.stock + (own[l.id] ? convQty(own[l.id], opt.unit(), x.it.unit, +(x.it.data || {}).density || 0) || 0 : 0), x.it.unit)} left${l.best_before ? " · bb " + dmy(l.best_before) : ""}${l.blocked ? " · blocked" : ""}</option>`).join("")}</optgroup>`).join("")}
+        ${its.length ? `<optgroup label="${esc(opt.itemsLabel || "Without a lot")}">${its.map(it =>
+          `<option value="i${it.id}"${it.id === r.inv_item ? " selected" : ""}>${esc(it.name)}</option>`).join("")}</optgroup>` : ""}
         <option value="ext"${r.ext ? " selected" : ""}>✎ external lot number</option>`;
     };
     const fmt = q => `${+r3(q)} ${esc(opt.unit() || "")}`;
@@ -1933,24 +1943,27 @@
       const T = +opt.total() || 0, sum = rows.reduce((s, r) => s + (+r.qty || 0), 0);
       if (!rows.length) return "";                     // not from the inventory
       return T > 0 && sum < T - eps() ? `<span class="warnc">${fmt(T - sum)} without a lot</span>${auto && rows.length ? " (no further lot in stock)" : ""}`
-        : T > 0 && sum > T + eps() ? `<span class="warnc">${fmt(sum - T)} more than the amount</span>` : rows.length > 1 ? `✓ ${rows.length} lots` : "";
+        : T > 0 && sum > T + eps() ? `<span class="warnc">${fmt(sum - T)} more than the amount</span>` : rows.length > 1 ? `✓ ${rows.length} ${opt.items ? "sources" : "lots"}` : "";
     };
     function render() {
-      if (auto) split();
+      if (auto) rows = autoRows();
       box.innerHTML = `<div class="lrows">${rows.map((r, i) => `<div class="lrow" data-i="${i}"><select data-lrsel>${opts(r)}</select>
             ${r.ext ? `<input class="txt" data-lrref maxlength="60" value="${esc(r.lot_ref)}" placeholder="lot no.">` : ""}
-            <input type="number" step="any" min="0" data-lrq value="${r.qty ?? ""}"><span class="dim">${esc(opt.unit() || "")}</span>
+            <input type="number" step="any" min="0" data-lrq value="${r.qty ?? ""}"${auto ? ' disabled title="Follows the amount; ✎ by hand to change it"' : ""}><span class="dim">${esc(opt.unit() || "")}</span>
             <span data-lrav>${avText(r)}</span>
             <button class="x" type="button" data-lrdel title="Remove">✕</button></div>`).join("")}</div>
-        <div class="lrfoot"><button class="x" type="button" data-lradd>+ lot</button>
-          <button class="x" type="button" data-lrauto title="The first-expired lots, one after the other"${auto ? " hidden" : ""}>↺ split automatically</button>
+        <div class="lrfoot"><button class="x" type="button" data-lradd>${esc(opt.add || "+ lot")}</button>
+          <button class="x" type="button" data-lrhand title="Enter the amounts yourself"${auto && rows.length ? "" : " hidden"}>✎ by hand</button>
+          <button class="x" type="button" data-lrauto title="${srcs() ? "Each water of the plan's blend its share, from the first-expired lots" : "The first-expired lots, one after the other"}"${auto ? " hidden" : ""}>↺ automatically</button>
           <span class="sub" data-lrsum>${sumText()}</span></div>`;
       box.querySelectorAll(".lrow").forEach(el => {
         const r = rows[+el.dataset.i];
         el.querySelector("[data-lrsel]").onchange = e => {
           const v = e.target.value;
-          r.ext = v === "ext"; r.inv_lot = v && v !== "ext" ? +v : null;
+          r.ext = v === "ext"; r.inv_item = /^i\d+$/.test(v) ? +v.slice(1) : null; r.inv_lot = v && !r.ext && !r.inv_item ? +v : null;
           if (!r.ext) r.lot_ref = "";
+          const S = srcs();                            // another water than the blend's: by hand
+          if (auto && S && (r.ext || !S.some(s => s.item && s.item === itemOf(r)))) auto = false;
           changed();
         };
         const ref = el.querySelector("[data-lrref]");
@@ -1964,33 +1977,62 @@
         el.querySelector("[data-lrdel]").onclick = () => { rows.splice(+el.dataset.i, 1); auto = false; changed(); };
       });
       box.querySelector("[data-lradd]").onclick = () => {
-        if (!rows.length) {                            // the first row: the split follows the lot chosen
-          rows.push({ inv_lot: nextLot([], null), lot_ref: "", ext: false, qty: null }); auto = true; changed(); return;
+        if (!rows.length) {                            // the first row: the split follows the lot chosen (or the blend)
+          if (!srcs()) rows.push({ ...lotRow(nextLot([], null)), qty: null });
+          auto = true; changed(); return;
         }
         const taken = rows.map(r => r.inv_lot).filter(Boolean);
         const lid = nextLot(taken, rows.length ? rows[rows.length - 1].inv_lot : null);
         const rest = Math.max(0, (+opt.total() || 0) - rows.reduce((s, r) => s + (+r.qty || 0), 0));
-        rows.push({ inv_lot: lid, lot_ref: "", ext: false, qty: rest ? r3(lid && avail(lid) != null ? Math.min(avail(lid), rest) : rest) : null });
+        rows.push({ ...lotRow(lid), qty: rest ? r3(lid && avail(lid) != null ? Math.min(avail(lid), rest) : rest) : null });
         auto = false; changed();
       };
-      const ab = box.querySelector("[data-lrauto]");
-      if (ab) ab.onclick = () => { auto = true; rows = rows.filter(r => r.inv_lot || r.ext).slice(0, 1); changed(); };
+      box.querySelector("[data-lrhand]").onclick = () => { auto = false; changed(); };
+      box.querySelector("[data-lrauto]").onclick = () => {
+        auto = true;
+        rows = srcs() ? rows.filter(r => r.inv_lot) : rows.filter(r => r.inv_lot || r.inv_item || r.ext).slice(0, 1);
+        changed();
+      };
     }
     const foot = () => {                               // hints and the sum line, the inputs stay (focus)
       box.querySelectorAll(".lrow").forEach(el => { el.querySelector("[data-lrav]").innerHTML = avText(rows[+el.dataset.i]); });
       const s = box.querySelector("[data-lrsum]");
       if (s) s.innerHTML = sumText();
-      const ab = box.querySelector("[data-lrauto]");
+      const ab = box.querySelector("[data-lrauto]"), hb = box.querySelector("[data-lrhand]");
       if (ab) ab.hidden = auto;
+      if (hb) hb.hidden = !(auto && rows.length);
     };
     const changed = () => { render(); if (opt.onChange) opt.onChange(); };
     render();
     return {
-      read: () => rows.filter(r => (r.inv_lot || (r.ext && r.lot_ref.trim())) && +r.qty > 0)
-        .map(r => r.inv_lot ? { inv_lot: r.inv_lot, qty: +r.qty } : { lot_ref: r.lot_ref.trim(), qty: +r.qty }),
+      read: () => rows.filter(r => (r.inv_lot || r.inv_item || (r.ext && r.lot_ref.trim())) && +r.qty > 0)
+        .map(r => r.inv_lot ? { inv_lot: r.inv_lot, qty: +r.qty } : r.inv_item ? { inv_item: r.inv_item, qty: +r.qty }
+          : { lot_ref: r.lot_ref.trim(), qty: +r.qty }),
       refresh: () => { if (auto) render(); else foot(); },
-      seed: lid => { if (!rows.length && lid) { rows = [{ inv_lot: lid, lot_ref: "", ext: false, qty: null }]; auto = true; render(); } },
+      seed: lid => { if (!rows.length && lid) { rows = [{ ...lotRow(lid), qty: null }]; auto = true; render(); } },
     };
+  }
+
+  // water from the inventory: rows [{inv_lot | lot_ref | inv_item, ml}]; inv_item: a tap water item (no stock, books
+  // nothing). Automatic: by the plan's water blend (each water its share of the total), else all from the row chosen.
+  const TAP = it => it.category === "water" && (it.data || {}).kind === "tap";
+  function waterSources(plan) {
+    const w = plan && plan.water;
+    if (!w || !(w.sources || []).length || !INV) return null;
+    return w.sources.map(s => {
+      const it = INV.items.find(x => WATER(x) && (s.uid ? x.uid === s.uid : x.name === s.name));
+      return { share: +s.share || 0, item: it ? it.id : null, tap: !!it && TAP(it) };
+    });
+  }
+  function waterLots(box, opt) {                       // opt: {rows, total(), plan, fresh, onChange}
+    if (!(INV ? INV.items : []).some(WATER) && !(opt.rows || []).length) { box.innerHTML = ""; return { read: () => [], refresh() {} }; }
+    box.innerHTML = `<div data-wl></div><div class="sub">Water from the inventory: bottled water from its lots, tap water as itself (books nothing).</div>`;
+    const lr = lotRows(box.querySelector("[data-wl]"), {
+      want: it => WATER(it) && !TAP(it) ? 1 : 0, items: TAP, itemsLabel: "Tap water (no stock)", unit: () => "ml",
+      total: opt.total, rows: (opt.rows || []).map(({ ml, ...r }) => ({ ...r, qty: ml })),
+      sources: opt.plan ? () => waterSources(opt.plan) : null, fresh: opt.fresh, max: 6,
+      add: "+ water", none: "— not from the inventory —", onChange: opt.onChange });
+    return { read: () => lr.read().map(({ qty, ...r }) => ({ ...r, ml: qty })), refresh: lr.refresh };
   }
 
   // 📦 after an entry whose amount comes from lots (titles: the lots)
@@ -2686,7 +2728,6 @@
               koji_lot: jl ? jl.id : null, koji_g: planned ? Math.round(planned.koji_g / (jl ? jl.dry_per_g : 1)) : null,
               extras: planned ? planned.extras.filter(e => !+e.offset && !logged.has(e.name)).map(ex) : [],
               note: "" };
-        d.water_from = plannedWater(b.plan, d.water_ml);
       }
       const plannedNames = planned ? planned.extras.map(e => e.name) : [];
       const extras = d.extras.map(e => ({ ...e, on: true }))      // the other planned ones, not ticked
@@ -2705,7 +2746,7 @@
               <label>Water [ml]<input type="number" step="1" id="aWater" value="${v(d.water_ml)}"></label>
               <div class="sub">${planned ? `plan ${fx(planned.water_ml, 0)} ml` : ""}</div>
               <div class="sub" id="aWOut"></div>
-              <div id="aWF">${waterRows(d.water_from || [])}</div>
+              <div id="aWF"></div>
             </div>
             <div class="mgroup"><h3>Kakemai</h3>
               <label>From lot${lotSel("aKLot", kLots, d.kakemai_lot)}</label>
@@ -2750,7 +2791,9 @@
         });
       };
       fb.querySelectorAll("input, select, textarea").forEach(el => el.addEventListener("input", () => { setDirty(true); hint(); }));
-      wireWater($("aWF"));
+      const water = waterLots($("aWF"), { rows: d.water_from || [], total: () => +$("aWater").value || 0, plan: b.plan, fresh: isNew,
+                                          onChange: () => setDirty(true) });
+      $("aWater").addEventListener("input", () => water.refresh());
       $("aStage").onchange = () => {
         if (isNew) { open({ stage: $("aStage").value, ts: new Date($("aTs").value).getTime() / 1000 }, true); return; }
         $("aOtherL").hidden = names.includes($("aStage").value);
@@ -2784,7 +2827,7 @@
           extras: [...$("aEx").querySelectorAll(".exrow")].filter(r => r.querySelector("[data-on]").checked).map(r => ({
             name: r.querySelector("[data-nm]").value, amount: r.querySelector("[data-am]").value, unit: r.querySelector("[data-un]").value,
             lots: exLots.has(r) ? exLots.get(r).read() : [], item: r.querySelector("[data-item]").value || null })),
-          water_from: readWater($("aWF")),
+          water_from: water.read(),
           ...(a.task ? { task: a.task } : {}),
         },
       });
@@ -2891,7 +2934,7 @@
             <label>Bottling ABV [%]<input type="number" step="0.1" id="yTgt" value="${v(x.target_abv)}"></label>
             <label>ABV measured afterwards [%]<input type="number" step="0.1" id="yAbv" value="${v(x.abv)}"></label>
             <div class="sub" id="yCalc"></div>
-            <div id="yWF">${waterRows(x.water_from || [])}</div>`}
+            <div id="yWF"></div>`}
         </div></div>
         <label class="notes">Note<textarea id="yNote" rows="2">${esc(ev.note || "")}</textarea></label>
         <div class="btns"><button id="ySave" class="go">Save</button><button id="yCancel">Cancel</button>
@@ -2903,7 +2946,9 @@
           ? `${fx(P.volume_l, 2)} L at ${fx(P.abv, 1)} % → ${fx(t, 1)} %: <b>${fx(Math.max(0, P.volume_l * (P.abv / t - 1)) * 1000, 0)} ml</b> water in total` : "";
       };
       fb.querySelectorAll("input, textarea").forEach(el => el.addEventListener("input", () => { setDirty(true); calc(); }));
-      if ($("yWF")) wireWater($("yWF"));
+      const water = $("yWF") ? waterLots($("yWF"), { rows: x.water_from || [], total: () => +$("yWater").value || 0, fresh: isNew,
+                                                     onChange: () => setDirty(true) }) : null;
+      if (water) $("yWater").addEventListener("input", () => water.refresh());
       calc();
       const close = () => { fb.innerHTML = ""; setDirty(false); onClose(); };
       $("yCancel").onclick = close;
@@ -2912,7 +2957,7 @@
         if (isNaN(ts)) { alert("Pick a date and time."); return; }
         const kasuItem = $("yKasuItem") ? ($("yKasuItem").value === "new" ? "new" : +$("yKasuItem").value || null) : (x.kasu_item || null);
         const data = press ? { volume_l: $("yVol").value, abv: $("yAbv").value, kasu_g: $("yKasu").value, kasu_item: kasuItem }
-          : { water_ml: $("yWater").value, target_abv: $("yTgt").value, abv: $("yAbv").value, water_from: readWater($("yWF")) };
+          : { water_ml: $("yWater").value, target_abv: $("yTgt").value, abv: $("yAbv").value, water_from: water ? water.read() : [] };
         const task = ev.task || x.task;                  // the schedule task it does
         const body = { ts, kind: ev.kind, data: { ...data, ...(task ? { task } : {}) }, note: $("yNote").value };
         try {

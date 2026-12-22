@@ -134,7 +134,9 @@ Page 💧 Water (`sake/water.py`, solver `sake/lp.py`):
 
 - from the inventory only: what a batch booked from lots (rice, koji-kin, additions, water,
   packaging, consumables) at the lot prices; an amount can come from several lots (lot rows,
-  the first-expired lot first, the next one for what a lot does not hold)
+  the first-expired lot first, the next one for what a lot does not hold; the amounts follow
+  the entry's total until set by hand); water by the plan's blend, each water its share, tap
+  water as itself (kept for the trace, books nothing)
 - not booked yet (a planned batch, the rest without a lot): ≈ estimated at the price of the
   inventory item the plan links, else of the item the batch booked lots of, else of the item
   of the same name (its last lot received up to the start, else its default price); water at

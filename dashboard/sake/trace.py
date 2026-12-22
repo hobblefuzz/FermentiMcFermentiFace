@@ -26,7 +26,8 @@ KINDS = {"rice": "Rice", "koji-kin": "Koji-kin", "addition": "Addition", "water"
 
 def _row(kind, e, what, amount, unit, d, lot_key="inv_lot", ref_key="lot_ref", **extra):
     return {"kind": kind, "event_id": e.get("id"), "ts": e["ts"], "what": what, "amount": amount, "unit": unit,
-            "lot_id": d.get(lot_key), "ref": d.get(ref_key) or "", **extra}
+            "lot_id": d.get(lot_key), "ref": d.get(ref_key) or "",
+            **({"item_id": d["inv_item"]} if d.get("inv_item") and not d.get(lot_key) else {}), **extra}
 
 
 def _split(kind, e, what, total, unit, rows, **extra):
@@ -76,7 +77,7 @@ def gaps(events: list[dict], rows: list[dict]) -> list[dict]:
     not from the inventory) is no gap."""
     out = [{"event_id": r["event_id"], "ts": r["ts"], "kind": r["kind"],
             "text": f"{r['what']}: no lot" + (f" ({r['stage']})" if r.get("stage") else "")}
-           for r in rows if not r["lot_id"] and not r["ref"]]
+           for r in rows if not r["lot_id"] and not r["ref"] and not r.get("item_id")]
     kinds = {(e.get("data") or {}).get("kind") for e in events if e.get("kind") == "rice"}
     for k, label in (("kakemai", "Kakemai"), ("koji", "Koji rice")):
         g = sum((e.get("data") or {}).get(k + "_g") or 0 for e in events if e.get("kind") == "addition")

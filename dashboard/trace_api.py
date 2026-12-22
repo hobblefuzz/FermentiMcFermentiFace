@@ -104,6 +104,9 @@ def batch_trace(c, bid) -> dict | None:
         r["lot"] = info.get(r["lot_id"])
         if r["kind"] == "consumable" and r["lot"]:          # consumables: named by their item
             r.update(what=r["lot"]["item"], unit=r["lot"]["unit"])
+        if r.get("item_id"):                                # tap water: the item, no lot
+            it = c.execute("SELECT name FROM inv_items WHERE id=?", (r["item_id"],)).fetchone()
+            r["item"] = it["name"] if it else None
     return {"batch": {k: b[k] for k in ("id", "name", "status", "started", "finished")}, "inputs": rows,
             "gaps": T.gaps(evs, rows), "products": _products(c, bid, partners), "balance": T.batch_balance(evs),
             "generated": time.time()}

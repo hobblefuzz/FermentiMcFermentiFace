@@ -518,7 +518,8 @@
     + "A recall drill: pick a lot, see how fast everything is found, keep the report. A real recall blocks the lot and all product lots made from it.";
   const lotTxt = (item, code) => `${esc(item)} · ${esc(code || "no lot code")}`;
   const inputLot = x => x.lot ? `<a href="#inventory/trace/${x.lot.id}">${lotTxt(x.lot.item, x.lot.code)}</a>${x.lot.blocked ? ' <span class="bad">blocked</span>' : ""}`
-    : x.ref ? `${esc(x.ref)} <span class="dim">(external)</span>` : '<span class="bad">no lot</span>';
+    : x.ref ? `${esc(x.ref)} <span class="dim">(external)</span>` : x.item_id ? `${esc(x.item || "tap water")} <span class="dim">(tap water)</span>`
+    : '<span class="bad">no lot</span>';
   const inputQty = x => x.amount == null ? "–" : qty(x.amount, x.unit || (x.lot && x.lot.unit) || "");
 
   async function traceSearch() {

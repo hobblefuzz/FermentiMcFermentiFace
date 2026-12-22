@@ -358,6 +358,35 @@ class Api(unittest.TestCase):
                                                                           "data": again}).status_code, 200)
         self.assertAlmostEqual(stock(), 3.636)                                         # still booked
 
+    def test_tap_water_rows(self):
+        """A water row may name a tap water item: kept with the addition, no stock, no booking, not a gap
+        in the trace; an exchange file names it as text."""
+        c = self.c
+        tap = c.post("/api/inventory/items", json={"category": "water", "name": "Town water", "unit": "L",
+                                                  "data": {"kind": "tap"}}).get_json()
+        acid = c.post("/api/inventory/items", json={"category": "chem", "name": "Lactic acid", "unit": "g"}).get_json()
+        w = c.post("/api/inventory/items", json={"category": "water", "name": "Spring water", "unit": "L"}).get_json()
+        wl = c.post(f"/api/inventory/items/{w['id']}/lots", json={"code": "W1", "qty": 4}).get_json()["lots"][0]
+        bid = c.post("/api/batches", json={"name": "261223"}).get_json()["id"]
+        c.post(f"/api/batches/{bid}/start")
+        rows = [{"inv_lot": wl["id"], "ml": 218.4}, {"inv_item": tap["id"], "ml": 145.6}]
+        add = lambda rows: c.post(f"/api/batches/{bid}/events", json={"kind": "addition", "ts": 2000, "data": {
+            "stage": "Moto", "water_ml": 364, "extras": [], "water_from": rows}})
+        self.assertEqual(add([{"inv_item": acid["id"], "ml": 10}]).status_code, 404)        # not a water
+        e = add(rows).get_json()
+        self.assertEqual(e["data"]["water_from"], rows)
+        self.assertEqual(e["inventory_low"], [])
+        self.assertEqual(c.get(f"/api/inventory/items/{tap['id']}").get_json()["lots"], [])  # no stock, no booking
+        self.assertAlmostEqual(next(l["stock"] for l in c.get(f"/api/inventory/items/{w['id']}").get_json()["lots"]), 3.7816)
+        t = c.get(f"/api/batches/{bid}/trace").get_json()
+        x = next(i for i in t["inputs"] if i.get("item_id"))
+        self.assertEqual((x["item"], x["amount"], x["lot_id"]), ("Town water", 145.6, None))
+        self.assertFalse([g for g in t["gaps"] if "Water" in g["text"]])
+        d = next(ev["data"] for ev in c.get(f"/api/batches/{bid}/export.json").get_json()["batches"][0]["events"]
+                 if ev["kind"] == "addition")
+        self.assertEqual(d["water_from"], [{"lot_ref": "Spring water · W1", "ml": 218.4},
+                                           {"lot_ref": "Town water (tap water)", "ml": 145.6}])
+
     def test_plan_links(self):
         c = self.c
         rice = c.post("/api/inventory/items", json={"category": "rice", "name": "Yamada 60", "unit": "kg"}).get_json()

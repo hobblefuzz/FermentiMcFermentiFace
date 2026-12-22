@@ -38,7 +38,9 @@ Where an amount of a batch comes from: lot rows [{inv_lot | lot_ref, qty}]
 (lot_rows), several when one lot does not hold enough: a rice lot's dry
 input (data.lots), its koji-kin (data.kin_lots), each extra of an addition
 (extra.lots); water (water_from) and packaging (pack) have rows of their
-own; consumables (event kind consume: rows in the item's unit).
+own; consumables (event kind consume: rows in the item's unit). A water row
+may name a tap water item instead of a lot (inv_item): which water it was,
+without stock, booking nothing.
 """
 
 from __future__ import annotations
@@ -490,13 +492,14 @@ def without_lot(total, rows: list[dict]) -> float:
 
 
 def water_rows(rows) -> list[dict]:
-    """Water taken from the inventory: [{inv_lot | lot_ref, ml}]."""
+    """Water taken from the inventory: [{inv_lot | lot_ref | inv_item, ml}]
+    (inv_item: a tap water item, no lot, books nothing)."""
     out = []
     for r in rows if isinstance(rows, list) else []:
         if not isinstance(r, dict):
             continue
         ml = num(r.get("ml"), 0)
-        link = lot_link(r)
+        link = lot_link(r) or ({"inv_item": ref(r.get("inv_item"))} if ref(r.get("inv_item")) else {})
         if ml and link:
             out.append({**link, "ml": ml})
     return out[:MAX_WATER_ROWS]
