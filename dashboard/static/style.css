@@ -879,11 +879,36 @@ svg.scatter circle.hit { fill:transparent; cursor:pointer; }
 .corrrows a { color:var(--accent); }
 .corrstats .hint { margin-top:.6rem; }
 h3.corrh { font-size:.85rem; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); margin:1.2rem 0 .5rem; }
-.corrpick { display:flex; flex-wrap:wrap; gap:.6rem 1.2rem; }
-.corrpick fieldset { border:1px solid var(--line); border-radius:8px; padding:.3rem .6rem .5rem; display:flex; flex-direction:column; gap:.15rem; }
-.corrpick legend { color:var(--dim); font-size:.8rem; padding:0 .3rem; }
-.corrpick label { font-size:.85rem; display:flex; gap:.35rem; align-items:center; }
-.corrpick input { accent-color:var(--accent); }
+/* the quantity picker (qpick.js) */
+.qp { display:inline-flex; min-width:0; }
+.qpbtn { display:inline-flex; align-items:center; gap:.45rem; background:var(--input); border:1px solid var(--line); color:var(--fg);
+  border-radius:6px; padding:.3rem .5rem; font:inherit; font-size:.85rem; cursor:pointer; max-width:20rem; min-width:0; text-align:left; }
+.qpbtn span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.qpbtn small { white-space:nowrap; }
+.qpbtn i { font-style:normal; color:var(--dim); margin-left:auto; font-size:.7rem; }
+.qpbtn.qpadd { background:var(--chip); border-style:dashed; border-radius:999px; padding:.2rem .65rem; }
+.qpbtn:hover { border-color:var(--dim); }
+.mgroup .qp, .mgroup .qpbtn { width:100%; max-width:none; }
+.qppanel { position:fixed; z-index:1000; background:var(--pop); border:1px solid var(--line); border-radius:8px;
+  box-shadow:var(--shadow); display:flex; flex-direction:column; font-size:.85rem; color:var(--fg); }
+.qpq { margin:.45rem; background:var(--input); border:1px solid var(--line); color:var(--fg); border-radius:6px;
+  padding:.35rem .5rem; font:inherit; }
+.qplist { overflow-y:auto; padding:0 .3rem .35rem; flex:1 1 auto; min-height:0; }
+.qph { font-size:.7rem; text-transform:uppercase; letter-spacing:.04em; color:var(--dim); padding:.5rem .45rem .15rem; }
+.qpi { display:flex; justify-content:space-between; align-items:baseline; gap:.6rem; padding:.3rem .45rem; border-radius:5px; cursor:pointer; }
+.qpi.act { background:var(--hover); }
+.qpi.cur { color:var(--accent); }
+.qpi.few { color:var(--dim); }
+.qpi.off { opacity:.45; cursor:default; }
+.qpi small { white-space:nowrap; }
+.qpnone { padding:.6rem .5rem; color:var(--dim); }
+.qpfoot { display:flex; flex-wrap:wrap; gap:.3rem 1rem; padding:.4rem .6rem; border-top:1px solid var(--line); font-size:.78rem; }
+.qpfoot:empty { display:none; }
+.qpfoot label { display:inline-flex; gap:.35rem; align-items:center; cursor:pointer; }
+.corrpicked { display:flex; flex-wrap:wrap; gap:.35rem; align-items:center; margin:.4rem 0 .6rem; }
+.corrpicked .chip { display:inline-flex; align-items:center; gap:.3rem; }
+.corrpicked .chip button { background:none; border:none; color:inherit; opacity:.65; cursor:pointer; padding:0 .1rem; font-size:.8rem; }
+.corrpicked .chip button:hover { opacity:1; }
 table.cormat { width:auto; border-collapse:separate; border-spacing:2px; font-size:.78rem; }
 table.cormat th { color:var(--dim); font-weight:400; text-align:center; padding:.1rem .2rem; }
 table.cormat th.rl { text-align:left; white-space:nowrap; padding-right:.5rem; color:var(--fg); }

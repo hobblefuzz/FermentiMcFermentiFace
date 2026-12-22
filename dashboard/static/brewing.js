@@ -897,7 +897,7 @@
       templatesCache.length ? templatesCache : loadTemplates(),
       fetch("/api/track/devices").then(r => r.json()).catch(() => []),
       api("GET", "/api/batches").catch(() => []),
-      api("GET", "/api/analysis/variables").then(r => r.variables).catch(() => [])]);
+      api("GET", "/api/analysis/variables").catch(() => ({ variables: [] }))]);
     const tpl = tpls.find(t => t.id === b.template_id);
     const planned = b.status === "planned", running = b.status === "running", started = !planned;
     const st = b.settings;
@@ -960,9 +960,7 @@
             </div>` : ""}
             <div class="mgroup"><h3>Experiment</h3>
               <label>Varied<input class="txt" id="bXWhat" maxlength="120" value="${esc(X.what || "")}" placeholder="e.g. koji share 25 % instead of 20 %"></label>
-              <label>Quantity<select id="bXVar"><option value="">—</option>${[...new Set(cat.map(v => v.group))].map(g =>
-                `<optgroup label="${esc(g)}">${cat.filter(v => v.group === g).map(v =>
-                  `<option value="${v.key}"${v.key === X.var ? " selected" : ""}>${esc(v.label)}</option>`).join("")}</optgroup>`).join("")}</select></label>
+              <label>Quantity<span id="bXVarP"></span></label>
               <details class="xvs"><summary>Compared with${(X.vs || []).length ? `: ${(X.vs || []).length} batch${X.vs.length === 1 ? "" : "es"}` : " …"}</summary>
                 <div class="xvslist">${others.filter(o => o.id !== b.id).map(o =>
                   `<label class="chk"><input type="checkbox" data-xvs="${o.id}"${(X.vs || []).includes(o.id) ? " checked" : ""}> ${esc(o.name)}</label>`).join("")
@@ -1013,6 +1011,7 @@
       onChange: () => setDirty(true), water: `batch/${id}`, beforeWater: async () => { if (dirty) await save(); } });
     const av = started ? analysisView($("bAnalysis"), b) : null;
     if (PRO) traceCard($("bTrace"), b).catch(() => {});
+    if ($("bXVarP")) QPick.create($("bXVarP"), { items: cat.variables, groups: cat.groups, value: X.var, none: "—", store: "an", id: "bXVar" });
     ["bName", "bTracker", "bBrixOff", "bAbvOff", "bXWhat", "bXVar"].forEach(k => $(k) && $(k).addEventListener("input", () => setDirty(true)));
     vb.querySelectorAll("[data-xvs]").forEach(cb => cb.addEventListener("change", () => setDirty(true)));
     const save = async () => {

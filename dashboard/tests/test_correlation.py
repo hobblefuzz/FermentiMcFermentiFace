@@ -156,6 +156,11 @@ class Correlation(unittest.TestCase):
         self.assertEqual(len(v["batches"]), 6)
         self.assertEqual(v["values"]["acidity"][str(ids[2])], 1.4)
         self.assertIn("t_acid", [x["key"] for x in v["variables"]])
+        by = {x["key"]: x for x in v["variables"]}                # the catalogue (sake/catalogue.py)
+        self.assertEqual(v["groups"], ["Plan", "Course", "Finished sake", "Sensory"])
+        self.assertTrue(by["acidity"]["core"] and not by["t_acid"]["core"])
+        self.assertIn("日本酒度", by["smv"]["words"])
+        self.assertTrue(all(x["group"] in v["groups"] and x["label"] for x in v["variables"]))
         r = c.get(f"/api/analysis/correlation?ids={q}&x=acidity&y=t_acid").get_json()
         self.assertEqual((r["n"], round(r["r"], 6), r["words"]), (6, 1.0, "strong positive"))
         self.assertAlmostEqual(r["p"], 2 / 720)
@@ -193,6 +198,25 @@ class Correlation(unittest.TestCase):
         self.assertEqual(c.get(f"/api/analysis/days?ids={bid}&x=acidity&y=acidity").status_code, 400)
         self.assertEqual(c.get(f"/api/analysis/days?ids={bid}&x=nope&y=amino").status_code, 400)
         self.assertEqual(c.get(f"/api/analysis/days?ids={bid}&x=acidity&y=amino&lag=9").get_json()["lag"], 0)
+
+
+class Catalogue(unittest.TestCase):
+    def test_quantities(self):
+        """Each quantity once; the key figures are the core ones; every batch quantity is one sake/multi.py
+        figures gives (the tasting means once there are tastings); every day value one day_values knows."""
+        from sake import catalogue as CAT
+        from sake import multi as M
+        for qs in (CAT.BATCH, CAT.DAY):
+            self.assertEqual(len({q.key for q in qs}), len(qs))
+            self.assertTrue(all(q.group in CAT.GROUPS for q in qs))
+        self.assertEqual([f[0] for f in M.FIGURES], [q.key for q in CAT.BATCH if q.core])
+        self.assertEqual([v[0] for v in M.VARIABLES], [q.key for q in CAT.BATCH])
+        made = set(M.figures({"amounts": {}, "plan": {}}, {}))
+        self.assertEqual({q.key for q in CAT.BATCH} - made, {q.key for q in CAT.BATCH if q.key.startswith("t_")})
+        row = {"moromi_day": 3, "baume": 5.0, "abv": 8.0, "smv": -50, "bmd": 15.0, "dissolution": 40.0, "molality": 1.0,
+               "delta_be": 1.0, "temp_mean": 12.0, "temp_max": 13.0, "data": {"acidity": 1.5, "amino": 1.0}}
+        for q in CAT.DAY:
+            self.assertEqual(list(M.day_values([row], q.key)), [3], q.key)
 
 
 if __name__ == "__main__":

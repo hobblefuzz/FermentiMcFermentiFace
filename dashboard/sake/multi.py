@@ -25,7 +25,7 @@ from __future__ import annotations
 import math
 
 from . import analysis as A
-from . import tasting as TS
+from . import catalogue as CAT
 
 DAY = 86400.0
 COURSES = {  # key: (label, unit, row field)
@@ -40,48 +40,15 @@ AXES = ("mday", "day")
 SD_FLOOR = {"baume": 0.2, "abv": 0.3}
 MIN_N = 2                       # batches a day needs for the band and for a reference point
 
-DAY_VARS = [  # key, label, unit, decimals, level (True: by default its change per day)
-    ("baume", "Baumé", "°Bé", 2, True),
-    ("abv", "ABV", "% vol", 2, True),
-    ("smv", "SMV", "", 1, True),
-    ("bmd", "BMD", "°Bé·d", 1, True),
-    ("dissolution", "Dissolution", "%", 1, True),
-    ("molality", "Molality", "mol/kg", 2, True),
-    ("acidity", "Acidity (san-do)", "", 2, True),
-    ("amino", "Amino acidity", "", 2, True),
-    ("delta_be", "ΔBé per day", "°Bé/d", 2, False),             # by fermentation (water taken out)
-    ("temp_mean", "Moromi temp., mean", "°C", 1, False),        # since the measurement before
-    ("temp_max", "Moromi temp., highest", "°C", 1, False),
-]
+DAY_VARS = [(q.key, q.label, q.unit, q.decimals, q.level) for q in CAT.DAY]   # key, label, unit, decimals, level
 DAY_MODES = ("value", "change")
 MAX_GAP = 2                     # days: a change per day only from a value at most this far back
 MAX_LAG = 3
 
-FIGURES = [  # key, group, label, unit, decimals
-    ("rice_kg", "Plan", "Rice in all", "kg", 2),
-    ("koji_pct", "Plan", "Koji share", "%", 0),
-    ("water_ratio", "Plan", "Water ratio", "L/kg", 2),
-    ("pitch", "Plan", "Yeast pitch rate", "10⁹ cells/kg rice", 1),
-    ("kin", "Plan", "Koji-kin", "g/kg rice", 2),
-    ("moromi_days", "Course", "Moromi days to pressing", "d", 1),
-    ("temp_max", "Course", "Moromi temperature, highest", "°C", 1),
-    ("temp_mean", "Course", "Moromi temperature, mean", "°C", 1),
-    ("drop_max", "Course", "Largest ΔBé per day", "°Bé/d", 2),
-    ("baume_end", "Course", "Baumé at pressing / latest", "°Bé", 1),
-    ("abv_end", "Course", "ABV at pressing / latest", "% vol", 1),
-    ("abv", "Finished sake", "Alcohol", "% vol", 1),
-    ("smv", "Finished sake", "SMV", "", 1),
-    ("acidity", "Finished sake", "Acidity", "", 2),
-    ("amino", "Finished sake", "Amino acidity", "", 2),
-    ("ph", "Finished sake", "pH", "", 2),
-    ("l_per_kg", "Finished sake", "Yield (genshu)", "L/kg rice", 2),
-    ("kasu_pct", "Finished sake", "Sake kasu", "% of rice", 0),
-    ("cost_l", "Finished sake", "Costs per litre genshu", "", 2),
-    ("rating", "Sensory", "Overall (mean)", "/ 10", 1),
-    ("tastings", "Sensory", "Tastings", "", 0),
-]
-# for the correlation also the mean of every tasting scale
-VARIABLES = FIGURES + [("t_" + k, "Sensory", f"{label} (mean)", "0–5", 1) for k, label, *_ in TS.SCALES]
+# key, group, label, unit, decimals (sake/catalogue.py): the key figures table shows the core ones,
+# the correlation knows all
+FIGURES = [(q.key, q.group, q.label, q.unit, q.decimals) for q in CAT.BATCH if q.core]
+VARIABLES = [(q.key, q.group, q.label, q.unit, q.decimals) for q in CAT.BATCH]
 
 
 def _f(v):

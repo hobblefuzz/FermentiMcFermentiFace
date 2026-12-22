@@ -304,17 +304,14 @@
       [cs.x, cs.y] = p;
     }
     if (cs.z && (!byKey[cs.z] || cs.z === cs.x || cs.z === cs.y)) cs.z = "";
-    const groups = [...new Set(vars.map(v => v.group))];
+    const groups = [...new Set([...(V.groups || []), ...vars.map(v => v.group)])].filter(g => vars.some(v => v.group === g));
     if (!cs.pick) {                                        // across the groups: what was done, how it went, what came out
       const pre = ["koji_pct", "water_ratio", "temp_max", "temp_mean", "drop_max", "moromi_days", "acidity", "amino", "smv",
         "t_acid", "t_umami", "t_body", "rating"].filter(ok);
       cs.pick = pre.length >= 3 ? pre : [cs.x, cs.y];
     }
     if (!cs.mat) cs.mat = cs.pick.length >= 3 ? "_pick" : groups.find(g => vars.filter(v => v.group === g && ok(v.key)).length >= 3) || groups[0];
-    const opts = (sel, none) => (none ? `<option value="">${none}</option>` : "") + groups.map(g => `<optgroup label="${esc(g)}">${vars.filter(v => v.group === g).map(v => {
-      const n = nOf(v.key);
-      return `<option value="${v.key}"${v.key === sel ? " selected" : ""}${n ? "" : " disabled"}>${esc(v.label)}${unitOf(v) ? ` [${esc(unitOf(v))}]` : ""} · n ${n}</option>`;
-    }).join("")}</optgroup>`).join("");
+    const items = vars.map(v => ({ ...v, n: nOf(v.key), ok: ok(v.key) }));     // for the pickers (qpick.js)
     const pk = `${cs.x}|${cs.y}|${cs.z}|${cs.method}`;
     if (!P[pk]) P[pk] = await api("GET", `/api/analysis/correlation?ids=${key}&x=${cs.x}&y=${cs.y}&method=${cs.method}${cs.z ? `&control=${cs.z}` : ""}`);
     const R = P[pk];
@@ -344,9 +341,9 @@
           <a class="btnlink" href="/api/analysis/variables.csv?ids=${key}&point=1" title="Comma-separated, decimal point">⬇ CSV (point)</a></div></div>
       ${modeBar()}
       <div class="corrsel">
-        <label>X <select id="anX">${opts(cs.x)}</select></label>
-        <label>Y <select id="anY">${opts(cs.y)}</select></label>
-        <label>Control <select id="anZ">${opts(cs.z, "none")}</select></label>
+        <label>X <span id="anX"></span></label>
+        <label>Y <span id="anY"></span></label>
+        <label>Control <span id="anZ"></span></label>
         <span class="ivfilter">${[["spearman", "Spearman ρ"], ["pearson", "Pearson r"]].map(([k, l]) =>
           `<button class="chip${cs.method === k ? " on" : ""}" data-method="${k}">${l}</button>`).join("")}
           <button class="chip" id="anSwap" title="Swap X and Y">⇄</button></span>
@@ -364,23 +361,22 @@
       <h3 class="corrh">Matrix</h3>
       <div class="ivfilter">${groups.map(g => `<button class="chip${cs.mat === g ? " on" : ""}" data-mat="${esc(g)}">${esc(g)}</button>`).join("")}
         <button class="chip${cs.mat === "_pick" ? " on" : ""}" data-mat="_pick">Own pick …</button></div>
-      ${cs.mat === "_pick" ? `<details class="bset"><summary>${cs.pick.length} quantities (at most ${V.max_vars}) — change …</summary><div class="corrpick">${groups.map(g =>
-        `<fieldset><legend>${esc(g)}</legend>${vars.filter(v => v.group === g).map(v => `<label class="${ok(v.key) ? "" : "dim"}"><input type="checkbox" data-pk="${v.key}"${cs.pick.includes(v.key) ? " checked" : ""}${ok(v.key) ? "" : " disabled"}> ${esc(v.label)}</label>`).join("")}</fieldset>`).join("")}</div></details>` : ""}
+      ${cs.mat === "_pick" ? `<div class="corrpicked">${cs.pick.filter(k => byKey[k]).map(k => `<span class="chip on" title="${esc(byKey[k].help || "")}">${esc(lab(k))}<button type="button" data-unpick="${k}" title="Take it out">✕</button></span>`).join("")}
+        ${cs.pick.length < V.max_vars ? '<span id="anPickAdd"></span>' : ""}<span class="dim">${cs.pick.length} of at most ${V.max_vars}</span></div>` : ""}
       <div id="anMx"></div>
       ${left.length ? `<p class="hint">Left out (fewer than ${V.min_n} batches with values, or the same in all): ${left.map(esc).join(", ")}.</p>` : ""}`;
     const again = () => corr(ids, colour, no).catch(fail);
     wireMode(box, again);
-    $("anX").onchange = () => { cs.x = $("anX").value; if (cs.x === cs.y) cs.y = vars.find(v => v.key !== cs.x && ok(v.key))?.key || cs.y; again(); };
-    $("anY").onchange = () => { cs.y = $("anY").value; if (cs.x === cs.y) cs.x = vars.find(v => v.key !== cs.y && ok(v.key))?.key || cs.x; again(); };
-    $("anZ").onchange = () => { cs.z = $("anZ").value; again(); };
+    const qp = { items, groups, store: "an", unitOf };
+    QPick.create($("anX"), { ...qp, value: cs.x, onChange: k => { cs.x = k; if (cs.x === cs.y) cs.y = vars.find(v => v.key !== cs.x && ok(v.key))?.key || cs.y; again(); } });
+    QPick.create($("anY"), { ...qp, value: cs.y, onChange: k => { cs.y = k; if (cs.x === cs.y) cs.x = vars.find(v => v.key !== cs.y && ok(v.key))?.key || cs.x; again(); } });
+    QPick.create($("anZ"), { ...qp, value: cs.z, none: "none", exclude: [cs.x, cs.y], onChange: k => { cs.z = k; again(); } });
+    if ($("anPickAdd")) QPick.create($("anPickAdd"), { ...qp, button: "+ quantity", strict: true, exclude: cs.pick,
+      onChange: k => { if (k && !cs.pick.includes(k) && cs.pick.length < V.max_vars) { cs.pick = [...cs.pick, k]; again(); } } });
     $("anSwap").onclick = () => { [cs.x, cs.y] = [cs.y, cs.x]; again(); };
     box.querySelectorAll("[data-method]").forEach(b => b.onclick = () => { cs.method = b.dataset.method; again(); });
     box.querySelectorAll("[data-mat]").forEach(b => b.onclick = () => { cs.mat = b.dataset.mat; again(); });
-    box.querySelectorAll("[data-pk]").forEach(cb => cb.onchange = () => {
-      const k = cb.dataset.pk;
-      if (cb.checked && cs.pick.length >= V.max_vars) { cb.checked = false; return; }
-      cs.pick = cb.checked ? [...cs.pick, k] : cs.pick.filter(x => x !== k); again();
-    });
+    box.querySelectorAll("[data-unpick]").forEach(b => b.onclick = () => { cs.pick = cs.pick.filter(x => x !== b.dataset.unpick); again(); });
     if ($("anSeenReset")) $("anSeenReset").onclick = e => { e.preventDefault(); sessionStorage.removeItem(seenKey(key)); again(); };
     scatterHover(R, lab);
     await matrix(key, mKeys, lab, again);
@@ -399,7 +395,6 @@
     }
     const unit = (v, mode) => mode === "change" ? (v.unit ? `${v.unit}/d` : "per day") : v.unit;
     const lab = (k, mode, lag) => { const v = byK[k]; return `${v.label}${mode === "change" ? ", change per day" : ""}${unit(v, mode) ? ` [${unit(v, mode)}]` : ""}${lag ? ` · ${lag} day${lag === 1 ? "" : "s"} later` : ""}`; };
-    const sel = (id, k) => `<select id="${id}">${DV.map(v => `<option value="${v.key}"${v.key === k ? " selected" : ""}>${esc(v.label)}</option>`).join("")}</select>`;
     const msel = (id, m) => `<select id="${id}">${[["value", "value"], ["change", "change per day"]].map(([k, l]) => `<option value="${k}"${k === m ? " selected" : ""}>${l}</option>`).join("")}</select>`;
     const sym = cs.method === "spearman" ? "ρ" : "r", mname = cs.method === "spearman" ? "Spearman" : "Pearson";
     let stats = "";
@@ -425,8 +420,8 @@
     box.innerHTML = `<div class="card-head"><div class="htitle"><h2>Correlation</h2><span class="help" data-tip="${esc(DAY_HELP)}">?</span></div></div>
       ${modeBar()}
       <div class="corrsel">
-        <label>X ${sel("dyX", ds.x)}</label><label>as ${msel("dyXm", ds.xmode)}</label>
-        <label>Y ${sel("dyY", ds.y)}</label><label>as ${msel("dyYm", ds.ymode)}</label>
+        <label>X <span id="dyX"></span></label><label>as ${msel("dyXm", ds.xmode)}</label>
+        <label>Y <span id="dyY"></span></label><label>as ${msel("dyYm", ds.ymode)}</label>
         <label>Y later by <select id="dyLag">${Array.from({ length: V.max_lag + 1 }, (_, i) => `<option value="${i}"${i === ds.lag ? " selected" : ""}>${i} day${i === 1 ? "" : "s"}</option>`).join("")}</select></label>
         <span class="ivfilter">${[["spearman", "Spearman ρ"], ["pearson", "Pearson r"]].map(([k, l]) =>
           `<button class="chip${cs.method === k ? " on" : ""}" data-method="${k}">${l}</button>`).join("")}</span>
@@ -446,8 +441,8 @@
     const again = () => corr(ids, colour, no).catch(fail);
     wireMode(box, again);
     const setVar = (axis, k) => { ds[axis] = k; ds[axis + "mode"] = byK[k].level ? "change" : "value"; };
-    $("dyX").onchange = () => { setVar("x", $("dyX").value); again(); };
-    $("dyY").onchange = () => { setVar("y", $("dyY").value); again(); };
+    QPick.create($("dyX"), { items: DV, store: "anday", value: ds.x, onChange: k => { setVar("x", k); again(); } });
+    QPick.create($("dyY"), { items: DV, store: "anday", value: ds.y, onChange: k => { setVar("y", k); again(); } });
     $("dyXm").onchange = () => { ds.xmode = $("dyXm").value; again(); };
     $("dyYm").onchange = () => { ds.ymode = $("dyYm").value; again(); };
     $("dyLag").onchange = () => { ds.lag = +$("dyLag").value; again(); };

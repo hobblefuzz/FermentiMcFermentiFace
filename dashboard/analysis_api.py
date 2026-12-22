@@ -10,8 +10,8 @@ batches side by side.
                                        comma; ?point=1 for a decimal point)
   POST /api/analysis/reference         {ids, name}: a new reference course from the
                                        Baumé and ABV spread over the moromi day
-  GET  /api/analysis/variables?ids=…   one value per batch for every quantity of the
-                                       correlation (sake/multi.py VARIABLES)
+  GET  /api/analysis/variables?ids=…   the quantities (sake/catalogue.py: group, unit, core,
+                                       search words, help) and one value per batch of each
   GET  /api/analysis/variables.csv?ids=…  the same as CSV (a row per batch)
   GET  /api/analysis/correlation?ids=…&x=…&y=…&method=spearman|pearson&control=…
                                        two quantities over the batches (sake/correlation.py)
@@ -30,6 +30,7 @@ from flask import Response, jsonify, request
 
 import brewing as BR
 import trace_api
+from sake import catalogue as CAT
 from sake import correlation as CR
 from sake import multi as M
 from sake import reference as RF
@@ -180,17 +181,16 @@ def analysis_reference():
 
 
 def _catalogue():
-    return [{"key": k, "group": g, "label": lbl, "unit": u, "decimals": d} for k, g, lbl, u, d in M.VARIABLES]
+    return [q.row() for q in CAT.BATCH]
 
 
 @bp.route("/api/analysis/variables")
 def analysis_variables():
     with BR._conn() as c:
         batches, table = _table(c, _ids(request.args.get("ids")))
-    return jsonify(BR.B._finite({"variables": _catalogue(), "batches": batches, "values": table,
+    return jsonify(BR.B._finite({"variables": _catalogue(), "groups": CAT.GROUPS, "batches": batches, "values": table,
                                  "min_n": CR.MIN_N, "few_n": CR.FEW_N, "max_vars": MAX_VARS,
-                                 "day_variables": [{"key": k, "label": lbl, "unit": u, "decimals": d, "level": lv}
-                                                   for k, lbl, u, d, lv in M.DAY_VARS], "max_lag": M.MAX_LAG}))
+                                 "day_variables": [q.row() for q in CAT.DAY], "max_lag": M.MAX_LAG}))
 
 
 @bp.route("/api/analysis/variables.csv")
