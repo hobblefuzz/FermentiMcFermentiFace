@@ -266,7 +266,7 @@ def _batch(app, b: dict, now: float) -> dict:
     open_ = sorted((t for t in sched["tasks"] if not t.get("done_ts") and t.get("ts") is not None), key=lambda t: t["ts"])
     nxt = next((t for t in open_ if t["ts"] >= soon), None)
     return {"id": b["id"], "name": b["name"],
-            "day": int((now - b["started"]) // DAY),
+            "started": b["started"], "day": int((now - b["started"]) // DAY),
             "moromi_day": int((now - m["tome"]["ts"]) // DAY) + 1 if m.get("tome") and now >= m["tome"]["ts"] else None,
             "baume": _r(last.get("baume")), "abv": _r(last.get("abv"), 1), "smv": _r(last.get("smv"), 1),
             "delta_be": _r(last.get("delta_be")), "last_measurement": last.get("ts"),

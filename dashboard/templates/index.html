@@ -4,10 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FermentiMcFermentiFace</title>
-  <link rel="icon" href="/static/fmcff_logo.png">
+  <link rel="icon" href="/static/logo_tile.svg?v={{ v }}" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/icon-180.png">
   <link rel="stylesheet" href="/static/style.css?v={{ v }}">
   <script>
-    // light / dark before the first paint: this browser's choice (◐ in the header), else the dashboard's default
+    // light / dark before the first paint: this browser's choice (button in the menu), else the dashboard's default
     (() => {
       const mq = matchMedia("(prefers-color-scheme: light)");
       window.THEME = { def: {{ (prefs.theme or "dark")|tojson }}, own: localStorage.getItem("fmcff_theme") || "" };
@@ -24,57 +25,56 @@
     })();
   </script>
 </head>
-<body class="{% if not prefs.devices %}nodevices{% endif %}{% if not prefs.brewing %} nobrewing{% endif %}{% if not prefs.sensory %} nosensory{% endif %}{% if prefs.mode == 'pro' %} pro{% endif %} role-{{ me.role }}">
-  <header>
-    <h1><img class="logo" src="/static/fmcff_logo.png" alt="">FermentiMcFermentiFace</h1>
-    {% if me.login %}<span class="userchip" title="{{ me.login }} · {{ me.role_label }}">👤 {{ me.name }}
-      <span class="dim">· {{ me.role_label }}</span></span>{% endif %}
-    <button class="themebtn" id="themeBtn" type="button" aria-label="Colours of this browser">◐ <span id="themeLbl"></span></button>
-    {% if me.login %}<button class="themebtn logoutbtn" id="logoutBtn" type="button">Log out</button>{% endif %}
-  </header>
-
+<body class="app {% if not prefs.devices %}nodevices{% endif %}{% if not prefs.brewing %} nobrewing{% endif %}{% if not prefs.sensory %} nosensory{% endif %}{% if prefs.mode == 'pro' %} pro{% endif %} role-{{ me.role }}">
+  {% include "icons.svg" %}
   <div class="layout">
     <nav class="sidenav" id="sidenav">
-      <button class="navtoggle" id="navToggle" aria-expanded="false">☰ <span id="navCurrent">Menu</span></button>
+      <a class="brand" href="#home"><span data-logo></span><span>FermentiMc<br>FermentiFace</span></a>
       <div class="navgroups">
         <div class="navgroup" data-group="home">
-          <div class="navitems"><button class="navbtn" data-view="home">🏠 Home</button></div>
+          <div class="navitems"><button class="navbtn" data-view="home"><svg class="ic" aria-hidden="true"><use href="#i-home"/></svg>Home</button></div>
         </div>
         <div class="navgroup" data-group="devices">
           <button class="navhead">Devices</button>
           <div class="navitems">
-            <button class="navbtn" data-view="fermenter">🌾 Fermenter</button>
-            <button class="navbtn" data-view="tracker">🫙 Tracker</button>
+            <button class="navbtn" data-view="fermenter"><svg class="ic" aria-hidden="true"><use href="#i-fermenter"/></svg>Fermenter</button>
+            <button class="navbtn" data-view="tracker"><svg class="ic" aria-hidden="true"><use href="#i-tracker"/></svg>Tracker</button>
           </div>
         </div>
         <div class="navgroup" data-group="brewing">
           <button class="navhead">Brewing</button>
           <div class="navitems">
-            <button class="navbtn" data-view="batches">🍶 Batches</button>
-            <button class="navbtn" data-view="templates">📋 Templates</button>
-            <button class="navbtn" data-view="references">📈 References</button>
-            <button class="navbtn" data-view="analysis">📊 Analysis</button>
-            <button class="navbtn" data-view="water">💧 Water</button>
-            <button class="navbtn" data-view="instruments">⚖️ Instruments</button>
-            <button class="navbtn" data-view="inventory">📦 Inventory</button>
-            <button class="navbtn" data-view="calc">🧮 Calculators</button>
-            <button class="navbtn" data-view="pasteur">♨️ Pasteurisation</button>
-            <button class="navbtn" data-view="titration">🧪 Titration</button>
+            <button class="navbtn" data-view="batches"><svg class="ic" aria-hidden="true"><use href="#i-batches"/></svg>Batches</button>
+            <button class="navbtn" data-view="templates"><svg class="ic" aria-hidden="true"><use href="#i-templates"/></svg>Templates</button>
+            <button class="navbtn" data-view="references"><svg class="ic" aria-hidden="true"><use href="#i-references"/></svg>References</button>
+            <button class="navbtn" data-view="analysis"><svg class="ic" aria-hidden="true"><use href="#i-analysis"/></svg>Analysis</button>
+            <button class="navbtn" data-view="water"><svg class="ic" aria-hidden="true"><use href="#i-water"/></svg>Water</button>
+            <button class="navbtn" data-view="instruments"><svg class="ic" aria-hidden="true"><use href="#i-instruments"/></svg>Instruments</button>
+            <button class="navbtn" data-view="inventory"><svg class="ic" aria-hidden="true"><use href="#i-inventory"/></svg>Inventory</button>
+            <button class="navbtn" data-view="calc"><svg class="ic" aria-hidden="true"><use href="#i-calc"/></svg>Calculators</button>
+            <button class="navbtn" data-view="pasteur"><svg class="ic" aria-hidden="true"><use href="#i-pasteur"/></svg>Pasteurisation</button>
+            <button class="navbtn" data-view="titration"><svg class="ic" aria-hidden="true"><use href="#i-titration"/></svg>Titration</button>
           </div>
         </div>
         <div class="navgroup" data-group="sensory">
           <button class="navhead">Sensory</button>
           <div class="navitems">
-            <button class="navbtn" data-view="sensory">👃 Sakes &amp; tastings</button>
-            <button class="navbtn nobrewonly" data-view="inventory">📦 Inventory</button>
+            <button class="navbtn" data-view="sensory"><svg class="ic" aria-hidden="true"><use href="#i-sensory"/></svg>Sakes &amp; tastings</button>
+            <button class="navbtn nobrewonly" data-view="inventory"><svg class="ic" aria-hidden="true"><use href="#i-inventory"/></svg>Inventory</button>
           </div>
         </div>
         <div class="navgroup" data-group="system">
           <button class="navhead">System</button>
           <div class="navitems">
-            <button class="navbtn" data-view="system">⚙️ System</button>
+            <button class="navbtn" data-view="system"><svg class="ic" aria-hidden="true"><use href="#i-system"/></svg>System</button>
           </div>
         </div>
+      </div>
+      <div class="sidefoot">
+        {% if me.login %}<span class="userchip" title="{{ me.login }} · {{ me.role_label }}">{{ me.name }}
+          <span class="dim">{{ me.role_label }}</span></span>{% endif %}
+        <button class="themebtn" id="themeBtn" type="button" aria-label="Colours of this browser"><svg class="ic" aria-hidden="true"><use href="#i-theme"/></svg><span id="themeLbl"></span></button>
+        {% if me.login %}<button class="themebtn logoutbtn" id="logoutBtn" type="button" title="Log out" aria-label="Log out"><svg class="ic" aria-hidden="true"><use href="#i-logout"/></svg></button>{% endif %}
       </div>
     </nav>
 
@@ -142,7 +142,7 @@
           <button id="saveAsProf">Save as…</button>
           <button id="delProf" class="stop">Delete</button>
         </div>
-        <table id="profTable">
+        <div class="tablewrap"><table id="profTable">
           <thead>
             <tr>
               <th>Time (h)</th><th>Name</th>
@@ -152,7 +152,7 @@
             </tr>
           </thead>
           <tbody id="profBody"></tbody>
-        </table>
+        </table></div>
         <div class="btns">
           <button id="addPoint" class="need-write">+ Setpoint</button>
           <button id="saveProf" class="need-write">Save</button>
@@ -297,7 +297,7 @@
         <label class="chk"><input type="radio" name="prefTheme" value="dark"> Dark</label>
         <label class="chk"><input type="radio" name="prefTheme" value="light"> Light</label>
         <label class="chk"><input type="radio" name="prefTheme" value="auto"> Auto: as the system</label>
-        <div class="sub">The default for every browser. A browser can pick its own with ◐ in the header
+        <div class="sub">The default for every browser. A browser can pick its own with the button at the bottom of the menu
           (kept in that browser only): <span id="themeOwn"></span></div>
       </div>
       <div class="mgroup brewonly"><h3>Amounts</h3>
@@ -319,9 +319,24 @@
     </main>
   </div>
 
+  <!-- phone: the bar at the bottom; More opens the whole menu (app.js) -->
+  <nav class="tabbar" id="tabbar" aria-label="Main pages">
+    <button data-go="home"><svg class="ic" aria-hidden="true"><use href="#i-home"/></svg>Home</button>
+    {% if prefs.brewing %}<button data-go="batches"><svg class="ic" aria-hidden="true"><use href="#i-batches"/></svg>Batches</button>
+    <button class="fab need-doc" data-log aria-label="Log a measurement"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg></button>{% endif %}
+    {% if prefs.devices %}<button data-go="fermenter"><svg class="ic" aria-hidden="true"><use href="#i-fermenter"/></svg>Fermenter</button>
+    {% if not prefs.brewing %}<button data-go="tracker"><svg class="ic" aria-hidden="true"><use href="#i-tracker"/></svg>Tracker</button>{% endif %}
+    {% elif prefs.sensory %}<button data-go="sensory"><svg class="ic" aria-hidden="true"><use href="#i-sensory"/></svg>Tastings</button>
+    {% else %}<button data-go="inventory"><svg class="ic" aria-hidden="true"><use href="#i-inventory"/></svg>Inventory</button>{% endif %}
+    {% if prefs.sensory and prefs.devices and not prefs.brewing %}<button data-go="sensory"><svg class="ic" aria-hidden="true"><use href="#i-sensory"/></svg>Tastings</button>{% endif %}
+    <button id="navToggle" aria-expanded="false" aria-controls="sidenav"><svg class="ic" aria-hidden="true"><use href="#i-more"/></svg>More</button>
+  </nav>
+
   <script>window.PREFS = {{ prefs|tojson }}; window.ME = {{ me|tojson }};</script>
   {% if desktop %}<script src="/static/desktop.js?v={{ v }}"></script>{% endif %}
   <script src="/static/role.js?v={{ v }}"></script>
+  <script src="/static/logo.js?v={{ v }}"></script>
+  <script src="/static/ui.js?v={{ v }}"></script>
   <script src="/static/app.js?v={{ v }}"></script>
   <script src="/static/charts.js?v={{ v }}"></script>
   <script src="/static/timers.js?v={{ v }}"></script>

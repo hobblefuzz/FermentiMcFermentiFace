@@ -308,7 +308,7 @@ function drawHover(row) {
   const dot = (v, sy, color) => {
     if (v == null) return;
     ctx.fillStyle = color; ctx.beginPath(); ctx.arc(px, sy(v), 3.4, 0, 6.29); ctx.fill();
-    ctx.strokeStyle = css("--well"); ctx.lineWidth = 1.2; ctx.stroke();
+    ctx.strokeStyle = css("--card"); ctx.lineWidth = 1.2; ctx.stroke();
   };
   if (show.core)    dot(row.core, plot.syT, css("--core"));
   if (show.chamber) dot(row.chamber, plot.syT, css("--cham"));
@@ -471,7 +471,7 @@ function drawMoromiHover(row) {
   const dot = (v, sy, color) => {
     if (v == null) return;
     ctx.fillStyle = color; ctx.beginPath(); ctx.arc(px, sy(v), 3.4, 0, 6.29); ctx.fill();
-    ctx.strokeStyle = css("--well"); ctx.lineWidth = 1.2; ctx.stroke();
+    ctx.strokeStyle = css("--card"); ctx.lineWidth = 1.2; ctx.stroke();
   };
   if (mShow.temp)    dot(row.temp, mPlot.syT, css("--core"));
   if (mPlot.hasBatt) dot(row.batt, mPlot.syB, css("--batt"));
@@ -598,7 +598,7 @@ async function showLinks() {
   const now = Date.now() / 1000, esc = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
   const chips = (el, items) => {
     el.hidden = !items.length;
-    el.innerHTML = items.map(([href, text]) => `<a href="${href}">🍶 ${esc(text)}</a>`).join("");
+    el.innerHTML = items.map(([href, text]) => `<a href="${href}">${ico("batches")}${esc(text)}</a>`).join("");
   };
   if (activeView === "fermenter") {
     const since = now - rangeMin * 60;
@@ -628,13 +628,12 @@ function showView(name) {
   document.querySelectorAll(".navbtn").forEach(b => {
     const on = b.dataset.view === name;
     b.classList.toggle("active", on);
-    if (on) {
-      $("navCurrent").textContent = b.textContent;
-      b.closest(".navgroup").classList.remove("collapsed");   // never hide the current view
-    }
+    if (on) b.closest(".navgroup").classList.remove("collapsed");   // never hide the current view
   });
-  $("sidenav").classList.remove("open");
-  $("navToggle").setAttribute("aria-expanded", "false");
+  document.querySelectorAll("#tabbar [data-go]").forEach(b => {
+    if (b.dataset.go === name) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  });
+  toggleMenu(false);
   if (name === "fermenter") { fitCanvas(); pollLog(); pollStatus(); }
   else if (name === "tracker") { fitMoromi(); loadTrackerDevices().then(loadTrackerCfg); pollMoromi(); }
   // views in other files (brewing.js) render themselves on this event
@@ -654,14 +653,18 @@ function route() {
 }
 window.addEventListener("hashchange", route);
 
-document.querySelectorAll(".navbtn").forEach(b => b.onclick = () => {
-  if (location.hash === "#" + b.dataset.view) route();   // e.g. back from a batch to the list
-  else location.hash = b.dataset.view;
+document.querySelectorAll(".navbtn, #tabbar [data-go]").forEach(b => b.onclick = () => {
+  const v = b.dataset.view || b.dataset.go;
+  if (location.hash === "#" + v) route();   // e.g. back from a batch to the list
+  else location.hash = v;
 });
-$("navToggle").onclick = () => {
-  const open = $("sidenav").classList.toggle("open");
+// the whole menu on a phone (More in the bar at the bottom)
+function toggleMenu(open) {
+  $("sidenav").classList.toggle("open", open);
   $("navToggle").setAttribute("aria-expanded", String(open));
-};
+  document.body.style.overflow = open ? "hidden" : "";
+}
+$("navToggle").onclick = () => toggleMenu(!$("sidenav").classList.contains("open"));
 // collapsible menu groups, remembered per browser
 try {
   const collapsed = JSON.parse(localStorage.getItem(NAV_KEY) || "[]");
@@ -924,7 +927,7 @@ async function loadTrackerDevices() {
   if (!devs.includes(mDevice)) mDevice = devs[0];
   sel.innerHTML = devs.map(d =>
     `<option value="${d}"${d === mDevice ? " selected" : ""}>${d}</option>`).join("");
-  sel.hidden = devs.length < 2;      // only clutter the header once there are several
+  sel.hidden = devs.length < 2;      // only clutter the head once there are several
 }
 if ($("mDevice")) {
   $("mDevice").onchange = e => {
@@ -1113,7 +1116,7 @@ document.querySelectorAll('input[name="prefUnits"]').forEach(el => {
   el.onchange = () => savePrefs({ units: el.value });
 });
 
-// light / dark: ◐ in the header picks this browser's colours (index.html applies them before the first paint);
+// light / dark: the button at the foot of the menu picks this browser's colours (index.html applies them before the first paint);
 // a change redraws the current view, whose charts read the theme's colours as they draw
 const THEME_NAMES = { "": "as the dashboard", auto: "auto", light: "light", dark: "dark" };
 function themeLabel() {

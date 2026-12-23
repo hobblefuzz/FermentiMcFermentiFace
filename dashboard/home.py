@@ -75,7 +75,7 @@ def _batches(app, now: float, trackers: dict) -> list[dict]:
     for b in IN.running(app, now):
         t = trackers.get(b["tracker"]) if b.get("tracker") else None
         out.append({k: b.get(k) for k in (
-            "id", "name", "day", "moromi_day", "baume", "abv", "smv", "delta_be", "last_measurement", "target_date",
+            "id", "name", "started", "day", "moromi_day", "pressed", "baume", "abv", "smv", "delta_be", "last_measurement", "target_date",
             "final_baume", "abv_at_target", "next_task", "next_task_time", "overdue_tasks", "warnings", "tracker",
             "open_tasks")}
             | {"temp": t and t.get("temp"), "temp_ts": t and t.get("ts"), "tracker_online": t and t.get("online"),

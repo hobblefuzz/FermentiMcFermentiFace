@@ -25,7 +25,7 @@
     const box = el("backupDue");
     if (!S || !S.due || sessionStorage.getItem(HIDE_KEY)) { box.hidden = true; return; }
     box.hidden = false;
-    box.innerHTML = `💾 ${S.last ? `Last backup ${ago(S.last)}.` : "No backup yet."}
+    box.innerHTML = `${ico("save")} ${S.last ? `Last backup ${ago(S.last)}.` : "No backup yet."}
       <a class="btnlink" href="/api/backup/download" data-dl>⬇ Download backup</a>
       <a href="#system">Backup settings</a>
       <button class="x" title="Hide until the browser is closed">×</button>`;

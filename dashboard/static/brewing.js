@@ -855,34 +855,45 @@
     return templatesCache;
   }
 
+  // the flasks of running batches ([data-flask] = the batch) get their progress from the forecast
+  async function fillFlasks(size) {
+    const els = [...vb.querySelectorAll('[data-flask]:not([data-flask=""])')];
+    if (!els.length) return;
+    const H = await api("GET", "/api/home").catch(() => null);
+    ((H && H.batches) || []).forEach(x => els.filter(el => el.dataset.flask === String(x.id))
+      .forEach(el => { el.innerHTML = flask(size, "running", batchProgress(x)); }));
+  }
+
   async function batchList() {
     delete vb.dataset.tab;
     const [list, tpls] = await Promise.all([api("GET", "/api/batches"), loadTemplates()]);
     const tname = id => (tpls.find(t => t.id === id) || {}).name || "–";
     const now = Date.now() / 1000;
+    const sub = b => [tname(b.template_id), b.status === "planned" ? `created ${fmtDate(b.created).split(" ")[0]}` : `started ${fmtDate(b.started).split(" ")[0]}`,
+                      b.status === "running" ? `day ${Math.floor((now - b.started) / 86400)}` : ""].filter(x => x && x !== "–").join(" · ");
     vb.innerHTML = `
-      <section class="card">
-        <div class="card-head"><h2>Batches</h2>
-          <div class="headbtns"><button id="bImport" class="need-write" title="A batch exported from this or another dashboard (⬇ JSON on a batch)">Import …</button></div></div>
-        <div class="proflib need-write">
+      <div class="pagehead"><h1>Batches</h1>
+        <div class="headbtns"><button id="bImport" class="need-write" title="A batch exported from this or another dashboard (⬇ JSON on a batch)">Import …</button>
+          <button id="nbOpen" class="go need-write" aria-expanded="false">${ico("plus")}New batch</button></div></div>
+      <section class="card need-write" id="nbForm" hidden>
+        <div class="proflib">
           <select id="nbTemplate">${tpls.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}
             <option value="">— empty plan —</option></select>
           <input id="nbName" class="txt" placeholder="Name, e.g. ${new Date().toISOString().slice(2, 10).replace(/-/g, "")}">
-          <button id="nbCreate">+ New batch</button>
+          <button id="nbCreate" class="go">Create</button>
         </div>
-        ${list.length ? `<div class="tablewrap"><table class="list">
-          <thead><tr><th>Name</th><th>Status</th><th>Template</th><th>Start</th><th>Day [d]</th></tr></thead>
-          <tbody>${list.map(b => `<tr data-href="#batches/${b.id}">
-            <td class="nm">${esc(b.name)}${b.settings && b.settings.experiment
-              ? ` <span class="chip xchip" title="${esc("Experiment: " + (b.settings.experiment.what || "–"))}">⚗</span>` : ""}</td>
-            <td><span class="pill st-${b.status}">${STATUS[b.status] || b.status}</span></td>
-            <td>${esc(tname(b.template_id))}</td>
-            <td>${b.started ? fmtDate(b.started) : "–"}</td>
-            <td>${b.status === "running" ? Math.floor((now - b.started) / 86400) : "–"}</td>
-          </tr>`).join("")}</tbody></table></div>`
-        : `<p class="hint">No batches yet.${CAN("write") ? " Pick a template and create the first one." : ""}</p>`}
-      </section>`;
-    vb.querySelectorAll("tr[data-href]").forEach(tr => tr.onclick = () => location.hash = tr.dataset.href);
+      </section>
+        ${list.length ? `<div class="blist">${list.map(b => `<a class="bcard" href="#batches/${b.id}">
+            <span class="bflask" data-flask="${b.status === "running" ? b.id : ""}">${flask(60, b.status, null)}</span>
+            <span class="bctxt"><b>${esc(b.name)}${b.settings && b.settings.experiment
+              ? ` <span class="chip xchip" title="${esc("Experiment: " + (b.settings.experiment.what || "–"))}">⚗</span>` : ""}</b>
+              <span class="dim">${esc(sub(b))}</span></span>
+            <span class="pill st-${b.status}">${STATUS[b.status] || b.status}</span></a>`).join("")}</div>`
+        : `<p class="hint">No batches yet.${CAN("write") ? " Pick a template and create the first one." : ""}</p>`}`;
+    fillFlasks(60);
+    const showNew = on => { $("nbForm").hidden = !on; $("nbOpen").setAttribute("aria-expanded", String(on)); };
+    $("nbOpen").onclick = () => { showNew($("nbForm").hidden); if (!$("nbForm").hidden) $("nbName").focus(); };
+    showNew(!list.length);
     importButton($("bImport"), r => {
       templatesCache = [];
       if (r.batches.length === 1) location.hash = "batches/" + r.batches[0].id; else batchList();
@@ -906,7 +917,7 @@
   const BTABS = [["rice", "Rice & Koji"], ["stages", "Stages"], ["moromi", "Moromi"], ["product", "Product analysis"], ["costs", "Costs"],
                  ...(PRO ? [["trace", "Trace"]] : [])];
   const batchTabs = {};                               // batch id → last tab shown
-  async function batchDetail(id, want) {
+  async function batchDetail(id, want, log) {            // log: with the form for a new measurement open
     let b;
     try { b = await api("GET", "/api/batches/" + id); }
     catch (e) { vb.innerHTML = `<section class="card"><p>${esc(e.message)}</p><a href="#batches">← Batches</a></section>`; return; }
@@ -920,13 +931,14 @@
     const planned = b.status === "planned", running = b.status === "running", started = !planned;
     const st = b.settings;
     if (st.tracker && !devices.includes(st.tracker)) devices.push(st.tracker);
-    let meta = `Template: ${esc(tpl ? tpl.name : "–")} · created ${fmtDate(b.created)}`;
+    const on = ts => `<span title="${fmtDate(ts)}">${fmtDate(ts).split(" ")[0]}</span>`;
+    let meta = `${esc(tpl ? tpl.name : "no template")}${planned ? ` · created ${on(b.created)}` : ""}`;
     if (b.started) {
       const day = (Date.now() / 1000 - b.started) / 86400;
-      meta += ` · started ${fmtDate(b.started)}`;
+      meta += ` · started ${on(b.started)}`;
       if (running) meta += ` · <b>day ${Math.floor(day)}</b>`;
     }
-    if (b.finished) meta += ` · finished ${fmtDate(b.finished)}`;
+    if (b.finished) meta += ` · finished ${on(b.finished)}`;
     const X = st.experiment || {};
     if (st.experiment) meta += ` · <span class="chip xchip" title="Marked as an experiment (Batch settings)">⚗ ${esc(X.what || "experiment")}</span>`;
     const tabOk = t => BTABS.some(x => x[0] === t);
@@ -934,36 +946,44 @@
     let tab = tabOk(want) ? want : tabOk(batchTabs[id]) ? batchTabs[id]
       : planned ? "stages" : b.status === "finished" ? "product" : "moromi";
     vb.innerHTML = `
-      <section class="card">
-        <div class="card-head">
-          <div class="htitle"><a class="back" href="#batches">← Batches</a></div>
-          <span class="pill st-${b.status}">${STATUS[b.status]}</span>
+      <div class="batchhd">
+        <a class="iconbtn" href="#batches" title="Batches" aria-label="Back to the batches">${ico("back")}</a>
+        <span class="bflask" data-flask="${running ? b.id : ""}">${flask(56, b.status, null)}</span>
+        <div class="bhtxt">
+          <input id="bName" class="txt title" aria-label="Name of the batch" value="${esc(b.name)}"${CAN("write") ? "" : " disabled"}>
+          <p class="hint"><span class="pill st-${b.status}">${STATUS[b.status]}</span> ${meta}</p>
         </div>
-        <div class="bhead">
-          <input id="bName" class="txt title" value="${esc(b.name)}"${CAN("write") ? "" : " disabled"}>
+        <div class="bhact headbtns">
           <span class="dirtyhint" hidden>unsaved changes</span>
-        </div>
-        <p class="hint">${meta}</p>
-        <div class="btns">
           <button id="bSave" class="need-write">Save</button>
-          ${planned ? '<button id="bStart" class="go need-write">▶ Start …</button>' : ""}
-          ${running ? '<button id="bFinish" class="need-write">■ Finish</button>' : ""}
-          ${b.status === "finished" ? '<button id="bReopen" class="need-write">Reopen</button>' : ""}
-          <button id="bTpl" class="need-write">Save as template …</button>
-          ${started ? '<button id="bRef" class="need-write" title="The measurements as a new reference course">Save as reference …</button>' : ""}
-          <a class="btnlink" href="/api/batches/${b.id}/export.xlsx" title="Plan, schedule, rice lots, additions, measurements, koji runs">⬇ Excel</a>
-          <a class="btnlink" href="/api/batches/${b.id}/export.json" title="The whole batch as a file to import into this or another dashboard: plan, entries, reference, tracker temperatures, koji runs">⬇ JSON</a>
-          ${started ? `<a class="btnlink" href="/api/batches/${b.id}/export.csv" title="Measurements (German Excel: ; and decimal comma)">⬇ CSV</a>
-          <a class="btnlink" href="/api/batches/${b.id}/schedule.ics" title="Open tasks as calendar events">⬇ Calendar</a>` : ""}
-          <button id="bDel" class="stop need-write">Delete</button>
+          ${planned ? '<button id="bStart" class="go need-write">Start …</button>' : ""}
+          ${running ? `<button id="bLog" class="go need-doc">${ico("plus")}Log measurement</button>` : ""}
+          <details class="menu"><summary class="iconbtn" title="More" aria-label="More actions">${ico("more")}</summary>
+            <div class="menubox">
+              <button id="bOpenSet">Batch settings</button>
+              <button id="bOpenHist">History</button>
+              ${running ? '<button id="bFinish" class="need-write">Finish the batch</button>' : ""}
+              ${b.status === "finished" ? '<button id="bReopen" class="need-write">Reopen</button>' : ""}
+              <hr>
+              <button id="bTpl" class="need-write">Save as template …</button>
+              ${started ? '<button id="bRef" class="need-write" title="The measurements as a new reference course">Save as reference …</button>' : ""}
+              <a href="/api/batches/${b.id}/export.xlsx" title="Plan, schedule, rice lots, additions, measurements, koji runs">Export: Excel</a>
+              <a href="/api/batches/${b.id}/export.json" title="The whole batch as a file to import into this or another dashboard: plan, entries, reference, tracker temperatures, koji runs">Export: JSON</a>
+              ${started ? `<a href="/api/batches/${b.id}/export.csv" title="Measurements (German Excel: ; and decimal comma)">Export: CSV</a>
+              <a href="/api/batches/${b.id}/schedule.ics" title="Open tasks as calendar events">Export: calendar</a>` : ""}
+              <hr class="need-write">
+              <button id="bDel" class="danger need-write">Delete …</button>
+            </div></details>
         </div>
-        <div id="bStartForm" class="startform" hidden>
+      </div>
+      <div id="bStartForm" class="startform" hidden>
           <label>Day 0 (start) <input type="datetime-local" id="bStartTs" value="${localInput(Date.now() / 1000)}"></label>
           <button id="bStartGo" class="go">Start batch</button>
           <button id="bStartCancel">Cancel</button>
           <p class="hint">Starting freezes the plan; amounts are kept as they are now.</p>
-        </div>
-        <details class="bset">
+      </div>
+      <section class="card" id="bSetCard" hidden>
+        <details class="bset" id="bSet">
           <summary>Batch settings</summary>
           <div class="mgroups">
             <div class="mgroup"><h3>Moromi temperature</h3>
@@ -1020,6 +1040,11 @@
       if (window.scrollY > y) window.scrollTo(0, y);       // start the tab at its top
     });
     setTab(tab);
+    fillFlasks(56);
+    // settings and history open from the menu
+    const openBox = el => { $("bSetCard").hidden = false; el.open = true; $("bSetCard").scrollIntoView({ block: "center" }); };
+    $("bOpenSet").onclick = () => openBox($("bSet"));
+    $("bOpenHist").onclick = () => openBox($("bHist"));
     if (!CAN("write")) vb.querySelectorAll(".bset input, .bset select").forEach(el => { el.disabled = true; });
     const hist = $("bHist");
     hist.addEventListener("toggle", () => { if (hist.open && !hist.dataset.loaded) { hist.dataset.loaded = "1"; CHG.history($("bHistBox"), id); } });
@@ -1102,7 +1127,33 @@
       catch (e) { fail(e); }
     };
     if (av) await av.load();
+    const openLog = () => { setTab("moromi"); $("mAdd").click(); };
+    if ($("bLog")) $("bLog").onclick = openLog;
+    if (log && running && CAN("document")) openLog();
   }
+
+  // "Log measurement" (Home, the + of the bar on a phone): the form of the running batch; several running: which one
+  async function logMeasurement() {
+    const run = (await api("GET", "/api/batches")).filter(b => b.status === "running");
+    const go = id => { location.hash = `batches/${id}/moromi/log`; };
+    if (run.length === 1) { go(run[0].id); return; }
+    if (!run.length) { location.hash = "batches"; return; }
+    const dlg = document.createElement("dialog");
+    dlg.className = "sheet";
+    const H = await api("GET", "/api/home").catch(() => null);   // how far each batch is, for the flasks
+    const prog = b => { const x = ((H && H.batches) || []).find(y => y.id === b.id); return x ? batchProgress(x) : null; };
+    dlg.innerHTML = `<div class="sheethd"><h2>Log a measurement</h2><button class="iconbtn" data-close aria-label="Close">${ico("close")}</button></div>
+      ${run.map(b => `<button class="pickrow" data-id="${b.id}">${flask(40, "running", prog(b))}<b>${esc(b.name)}</b></button>`).join("")}`;
+    document.body.append(dlg);
+    dlg.addEventListener("close", () => dlg.remove());
+    dlg.onclick = e => {
+      const r = e.target.closest("[data-id]");
+      if (r || e.target === dlg || e.target.closest("[data-close]")) dlg.close();
+      if (r) go(r.dataset.id);
+    };
+    dlg.showModal();
+  }
+  document.addEventListener("click", e => { if (e.target.closest("[data-log]")) logMeasurement().catch(fail); });
 
   // ───────────────────────────────────────── batch analysis
   // Course chart, forecast, measurements (form + table), analysis charts.
@@ -1372,7 +1423,7 @@
         <section class="card" id="measCard" data-tab="moromi">
           <div class="card-head"><div class="htitle"><h2>Measurements</h2>
             <span class="help" data-tip="${esc(WAYS_HELP)}">?</span></div>
-            <div class="headbtns">${colPicker()}<button id="mAdd" class="go need-doc">+ Measurement</button><button id="nAdd" class="need-doc">+ Note</button></div></div>
+            <div class="headbtns">${colPicker()}<button id="mAdd" class="${b.status === "running" ? "" : "go "}need-doc">+ Measurement</button><button id="nAdd" class="need-doc">+ Note</button></div></div>
           ${settingsBox()}
           <div id="mForm"></div>
           <div id="mTable">${tableHtml()}</div>
@@ -4518,7 +4569,7 @@
   document.addEventListener("viewshown", e => {
     const { view, sub } = e.detail;
     const id = sub && sub[0] ? +sub[0] : null;
-    if (view === "batches") (id ? batchDetail(id, sub[1]) : batchList()).catch(fail);
+    if (view === "batches") (id ? batchDetail(id, sub[1], sub[2] === "log") : batchList()).catch(fail);
     if (view === "templates") (id ? templateDetail(id) : templateList()).catch(fail);
     if (view === "references") (id ? referenceDetail(id) : referenceList()).catch(fail);
     if (view === "instruments") instrumentsView().catch(fail);

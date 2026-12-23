@@ -32,8 +32,7 @@ ARCH = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64"}.get(platform.machin
 def build():
     import PyInstaller.__main__
     os.makedirs(WORK, exist_ok=True)
-    icon = os.path.join(WORK, "icon.png")
-    subprocess.run([sys.executable, os.path.join(D, "make_icon.py"), icon], check=True)
+    icon = os.path.join(D, "icon.png")                        # made by make_logo.js
     data = lambda name: f"{os.path.join(DASH, name)}{os.pathsep}{name}"
     args = [os.path.join(D, "app.py"), "--noconfirm", "--clean", "--log-level", "WARN", "--windowed",
             "--name", NAME, "--icon", icon, "--paths", DASH,

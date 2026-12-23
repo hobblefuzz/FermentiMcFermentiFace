@@ -332,7 +332,7 @@ def docs():
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>{TITLE}</title>
 <link rel="stylesheet" href="/static/style.css?v={v}"></head><body>
-<header><h1><img class="logo" src="/static/fmcff_logo.png" alt="">API</h1></header>
+<header><h1><img class="logo" src="/static/logo.svg" alt="">API</h1></header>
 <section class="card"><div class="card-head"><h2>{TITLE}</h2></div>
 <p class="hint">JSON over HTTP. With a token: <code>Authorization: Bearer fmc_…</code> (tokens: dashboard → System →
 API &amp; access). Without protection the API is open in the network; a token that is sent is always checked.
