@@ -103,6 +103,12 @@ class Pages:
         """How far the page is wider than the window [px]."""
         return self.page.evaluate("document.scrollingElement.scrollWidth - innerWidth")
 
+    def too_wide(self) -> list[str]:
+        """What sticks out of the window on the right (for the message of a test)."""
+        return self.page.evaluate("""() => [...document.querySelectorAll('body *')].filter(e => e.offsetParent && !e.closest('.tablewrap')
+            && getComputedStyle(e).overflowX === 'visible' && e.getBoundingClientRect().left + e.scrollWidth > innerWidth + 0.5).slice(0, 6).map(e =>
+            `${e.tagName.toLowerCase()}#${e.id}.${e.className.baseVal ?? e.className} "${(e.innerText || '').slice(0, 40)}"`)""")
+
     def shown(self) -> str:
         return self.page.evaluate("(document.querySelector('.view:not([hidden])') || {}).innerText || ''")
 

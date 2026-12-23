@@ -499,6 +499,6 @@
     rz = setTimeout(() => { if (!vp.hidden && R && R.run.pu != null) results(); }, 150);
   });
 
-  // a hiire step asks for its PU (brewing.js, form of a step after pressing)
+  // a hiire step asks for its PU (brewing_finishing.js)
   window.pasteurLink = l => { sessionStorage.setItem(LINK, JSON.stringify(l)); location.hash = "pasteur"; };
 })();

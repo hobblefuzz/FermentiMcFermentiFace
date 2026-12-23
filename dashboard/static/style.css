@@ -183,6 +183,8 @@ canvas { width:100%; height:auto; display:block; }
 .tip b.batt { color:var(--batt); }
 
 .stat :is(.lbl, .sub) { overflow-wrap:anywhere; }       /* a long name must not widen the page */
+:is(#live, #mLive) .val { overflow-wrap:break-word; }
+#profSelect { max-width:100%; } .card-head > .htitle:has(> #mDevice) { max-width:100%; } #mDevice { min-width:0; } #profState { min-width:0; white-space:normal; overflow-wrap:anywhere; }
 .legend { display:flex; gap:1.1rem; margin-top:.6rem; font-size:.85rem; color:var(--dim); flex-wrap:wrap; }
 /* legend entries that toggle a series on/off */
 .legend label.lg { display:inline-flex; align-items:center; gap:.35rem; cursor:pointer;
@@ -1296,7 +1298,7 @@ td .ic, .ckn .ic, a:not([class]) > .ic { width:1.15em; height:1.15em; vertical-a
 @media (max-width:760px) {
   .widebtn { display:none; }
   .pagehead h1 { font-size:1.6rem; }
-  .pagehead { gap:.6rem; } .pagehead .headbtns { flex-wrap:nowrap; } .pagehead .headbtns button { white-space:nowrap; padding-left:.8rem; padding-right:.8rem; }
+  .pagehead { gap:.6rem; } #view-batches .pagehead { flex-wrap:wrap; } .pagehead .headbtns { flex-wrap:nowrap; } .pagehead .headbtns button { white-space:nowrap; padding-left:.8rem; padding-right:.8rem; }
   .mform, :has(> .mform) { scroll-margin-top:5rem; }
   .bhtxt { flex-basis:55%; }
   .bhact { width:100%; margin-left:0; } .bhact details.menu { margin-left:auto; }

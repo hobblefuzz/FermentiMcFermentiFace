@@ -9,7 +9,7 @@ in g and ml (database, exchange files, CSV, API) and shown in g/ml or kg/L
 
 Doses (per L, per kg), lab values, bottle sizes, koji-kin, yeast and extras
 with their own unit keep their units. The browser has the same rule
-(static/brewing.js unitsOf).
+(static/brewing_base.js unitsOf).
 """
 
 from __future__ import annotations

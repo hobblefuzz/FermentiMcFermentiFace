@@ -139,7 +139,7 @@ def _smoke(base: str, key: str) -> bool:
         print(f"[smoke] without the key: {e.code} {'ok' if e.code == 403 else 'FAIL'}")
         ok = e.code == 403
     for path, want in (("", b"<title>"), ("api/templates", b'"name"'), ("api/prefs", b'"devices":false'),
-                       ("static/desktop.js", b"saveFile"), ("static/brewing.js", b"waysSheet"),
+                       ("static/desktop.js", b"saveFile"), ("static/brewing_forms.js", b"waysSheet"),
                        ("api/power", b'"available":false'), ("api/openapi.json", b'"paths"')):
         try:
             st, body = _get(base + path, key)

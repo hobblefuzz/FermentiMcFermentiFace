@@ -6,7 +6,7 @@
 // exports started from code (location.href = "/api/…csv").
 //
 // Unsaved entries: this page tells the app when it has entries that are not
-// saved yet (brewing.js sends "unsaved"), so the app asks before it quits.
+// saved yet (brewing_base.js sends "unsaved"), so the app asks before it quits.
 (function () {
   "use strict";
   const FILE = /\.(xlsx|csv|json|zip|ics|mcpb)$|\/api\/backup\/download$/;

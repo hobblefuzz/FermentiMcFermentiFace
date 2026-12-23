@@ -436,6 +436,6 @@
     view(e.detail.sub && e.detail.sub[0]).catch(pageFail(fail));
   });
 
-  // a measurement or a sake analysis asks for its acids (brewing.js)
+  // a measurement or a sake analysis asks for its acids (brewing_forms.js)
   window.titrationLink = l => { sessionStorage.setItem(LINK, JSON.stringify(l)); location.hash = "titration"; };
 })();

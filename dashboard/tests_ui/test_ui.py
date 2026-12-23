@@ -73,7 +73,7 @@ class EveryPage(Case):
                 w.open(h)
                 self.clean(w)
                 self.assertGreater(len(w.shown()), 40, "the page is empty")
-                self.assertLessEqual(w.overflow(), 0, "the page is wider than the window")
+                self.assertLessEqual(w.overflow(), 0, f"the page is wider than the window: {w.too_wide()}")
                 self.assertEqual(w.page.evaluate(TWICE), [])
 
     def test_wide(self):
