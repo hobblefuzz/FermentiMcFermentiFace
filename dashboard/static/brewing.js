@@ -3375,7 +3375,7 @@
     render();
   }
 
-  // ───────────────────────────────────────── entry forms as a dialog (measurement, note, sake analysis)
+  // ───────────────────────────────────────── entry forms as a dialog (measurement, note, sake analysis; inventory.js: lot, partner)
   // box: the form's place in the page, so a dialog goes with its page. on: {save, remove, closed}
   function sheet(box, { title, sub, body, live, isNew, wide }, on) {
     const from = document.activeElement, was = dirty;   // was: something else on the page is not saved yet
@@ -4651,7 +4651,7 @@
   }
 
   // helpers shared with water.js (loaded after this file)
-  window.brewingKit = { $, esc, fx, api, fail, fmtDate, setDirty, flash,
+  window.brewingKit = { $, esc, fx, api, fail, fmtDate, setDirty, flash, sheet, segs, bigNum,
     tastings: { card: tastingsCard, radar: tasteWheel, aromaWheel, ssiQuad, termNames, lvl, devCharts } };
 
   // ───────────────────────────────────────── routing

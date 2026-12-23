@@ -513,13 +513,20 @@ table.sched th { text-align:left; }
 /* wide tables as cards on the phone: a row is a small grid, data-l names its cells */
 @media (max-width:760px) {
   .mgroup:only-child { max-width:none; } .sizebox .seg { max-width:none; }
+  table.rows, table.rows tbody { display:block; width:100%; } table.rows thead, table.rows td.nil { display:none; }
+  table.rows tr { display:flex; flex-wrap:wrap; gap:.15rem .9rem; padding:.7rem 0; border-bottom:1px solid var(--hair); } table.rows tr:last-child { border-bottom:0; }
+  table.rows tr::before { content:""; order:1; flex-basis:100%; }
+  table.rows td { display:block; padding:0; border:0; text-align:left; } table.rows td.rw-m { flex:1 1 0; min-width:0; overflow-wrap:anywhere; }
+  table.rows td.rw-v { text-align:right; } table.rows td.rw-s, table.rows td.rw-e { order:2; font-size:.82rem; } table.rows td.rw-s { color:var(--dim); } table.rows td.rw-e { order:3; margin-left:auto; }
+  table.rows td.rw-w { order:4; flex-basis:100%; } table.rows td.rw-x:empty { display:none; }
+  table.rows td[data-l]::before { content:attr(data-l) " "; color:var(--dim2); }
   table.cards, table.cards tbody, table.cards tfoot { display:block; width:100%; }
   table.cards thead, table.cards :is(td, th):empty { display:none; }
   table.cards tr { display:grid; gap:.6rem; padding:.85rem 0; border-bottom:1px solid var(--hair); }
   table.cards tbody:last-child tr:last-child, table.cards tfoot tr { border-bottom:0; }
   table.cards :is(td, th) { display:block; min-width:0; padding:0; border:0; text-align:left; }
   table.cards [data-l]::before { content:attr(data-l); display:block; font-size:.72rem; font-weight:400; color:var(--dim); margin-bottom:.2rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  table.cards :is(input:not([type=radio]):not([type=checkbox]), select) { width:100% !important; box-sizing:border-box; font-size:1rem; padding:.42rem .4rem; }
+  table.cards :is(input:not([type=radio]):not([type=checkbox]), select) { width:100% !important; min-width:0; box-sizing:border-box; font-size:1rem; padding:.42rem .4rem; }
   table.cards td:first-child { order:-2; } table.cards td:first-child input { font-weight:600; padding-left:.65rem; }
   table.cards td.xcol { order:-1; position:static; box-shadow:none; background:none; justify-self:end; align-self:center; } table.cards th.xcol { display:none; }
   table.cards td.out { font-size:.92rem; white-space:normal; }
@@ -767,20 +774,24 @@ table.blend td:nth-child(2) { white-space:nowrap; }
   white-space:nowrap; font-weight:600; }
 .ivwarn { list-style:none; margin:.7rem 0 0; padding:0; display:flex; flex-direction:column; gap:.3rem; font-size:.88rem; }
 .ivwarn a { color:var(--fg); font-weight:600; }
-.ivname { margin:.2rem 0; font-size:1.3rem; font-weight:600; color:var(--strong); }
-dl.ivinfo { display:grid; grid-template-columns:max-content 1fr; gap:.25rem 1rem; margin:.6rem 0 .9rem; font-size:.9rem; }
-dl.ivinfo dt { color:var(--dim); }
-dl.ivinfo dd { margin:0; }
+.ivname { font-size:1.6rem; line-height:1.2; color:var(--strong); overflow-wrap:anywhere; } .bhtxt .ivflag { vertical-align:.05rem; }
+dl.ivinfo { display:grid; grid-template-columns:repeat(auto-fill, minmax(130px, 1fr)); gap:.7rem 1rem; margin:1rem 0 .2rem; font-size:.92rem; }
+dl.ivinfo dt { color:var(--dim); font-size:.8rem; } dl.ivinfo dd { margin:.1rem 0 0; overflow-wrap:anywhere; }
 table.list tr.ivempty td { color:var(--dim); }
 .ivrow { display:flex; gap:.4rem; align-items:center; flex-wrap:wrap; }
 .ivrow input[type=number] { flex:1; min-width:70px; }
 .ivrow button { background:var(--btn); color:var(--fg); border:1px solid transparent; border-radius:11px; padding:.3rem .7rem; cursor:pointer; }
-table.ivfields input.txt { width:100%; box-sizing:border-box; }
+table.ivfields input.txt { width:100%; box-sizing:border-box; text-align:left; } table.ivfields input.txt::placeholder { text-align:left; }
 table.ivfields input.txt.short { width:80px; }
 .ivown { border:1px solid var(--line); border-radius:14px; padding:.6rem .8rem; margin:.5rem 0; }
 .ivown .ivrow input.txt { font-weight:600; }
-table.ivtable td { white-space:nowrap; }
-table.ivtable td:nth-child(3) { white-space:normal; min-width:160px; }
+.ivcat { border-top:1px solid var(--hair); padding:.7rem 0; } .ivcat:first-of-type { border-top:0; } .ivcat summary { cursor:pointer; } .ivcat summary .dim { font-size:.85rem; margin-left:.3rem; } .ivcat[open] summary { margin-bottom:.4rem; }
+.ptroles { display:flex; flex-wrap:wrap; gap:.4rem 1.2rem; }
+/* lists: name with a line of small print, value, the rest (inventory.js main(), td()); on the phone each row is
+   name | value over one line of the rest: -m name, -v value, -s small print, -e its right end, -w a line of its own, -x button */
+table.rows th:first-child { text-align:left; } table.rows td { vertical-align:top; } table.rows td.rw-m { text-align:left; min-width:11rem; } table.rows td.rw-v { font-weight:650; white-space:nowrap; } table.rows td.nil { color:var(--dim2); }
+.pagehead h1 .help { vertical-align:.25rem; } #view-inventory .ivfilter input.txt { flex:1 1 220px; }
+table.rows .sub { font-size:.8rem; font-weight:400; color:var(--dim); margin-top:.1rem; } table.rows .plainlink { color:var(--fg) !important; font-weight:650; text-decoration:none; }
 
 /* Devices switched off (System → Settings, prefs.py) */
 body.nodevices .navgroup[data-group="devices"] { display:none; }
@@ -799,7 +810,7 @@ table.costs .psrc a { color:inherit; }
 .wfrow { display:flex; flex-wrap:wrap; gap:.3rem; align-items:center; margin:.3rem 0; }
 .wfrow input[type=number] { width:70px; }
 .wfrow input.txt { flex:1; width:60px; min-width:0; padding:.3rem .4rem; font-size:.8rem; }
-#view-inventory table.list td a { color:var(--accent); }
+#view-inventory table.rows td a { color:var(--accent); } #trRecall { background:var(--bad-bg); color:var(--bad-fg); }
 #bStock .ok { color:var(--rh); }
 .bottles .fsprod { margin:-.1rem 0 .3rem; }
 .bottles .fsprod select { width:100%; }
@@ -905,7 +916,7 @@ table.sntable td { vertical-align:top; }
 table.sntable .small { font-size:.8rem; font-weight:400; }
 table.sntable tbody tr { cursor:pointer; }
 .sntraits { margin-top:.4rem; }
-.ivfilter select, .corrsel select { background:var(--input); border:1px solid var(--field); color:var(--fg); border-radius:9px; padding:.3rem; }
+.ivfilter select, .corrsel select, .ivrow select { background:var(--input); border:1px solid var(--field); color:var(--fg); border-radius:9px; padding:.3rem; }
 table.sntable .narrowonly { display:none; margin-top:.15rem; color:var(--dim); }
 table.cktable .narrowonly, table.hmtaste .narrowonly { display:none; font-size:.78rem; color:var(--dim); }
 table.hmtaste .narrowonly.bad { color:var(--bad-fg); }
@@ -967,7 +978,10 @@ summary.dlbtn::-webkit-details-marker { display:none; } summary.dlbtn:hover { fi
 .figs table.cmptable tr:not(.grp) > :first-child { position:sticky; left:0; z-index:1; background:var(--card); }
 .figs + .linkbtn { margin-top:.7rem; }
 @media (max-width:760px) { .figs table.cmptable tr:not(.grp) > :first-child { white-space:normal; min-width:8.5rem; max-width:9.5rem; padding-left:0; } .figs table.cmptable tr.grp td { padding-left:0; }
-  .ivfilter .ranges { width:100%; } .ivfilter .ranges button { flex:1 1 auto; padding-inline:.45rem; } .ivfilter input.txt, .ivfilter > select { flex:1 1 9rem; margin-left:0; min-width:0; font-size:1rem; padding:.45rem .6rem; } }
+  .ivfilter .ranges { width:100%; } .ivfilter .ranges button { flex:1 1 auto; padding-inline:.45rem; }
+  #view-inventory .ivfilter .ranges { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; } #view-inventory .ivfilter .ranges button { flex:none; padding-inline:.7rem; white-space:nowrap; }
+  table.ivfields tr { grid-template-columns:repeat(6, minmax(0, 1fr)); } table.ivfields td { grid-column:span 2; } table.ivfields td:first-child { grid-column:span 5; } table.ivfields td.xcol { grid-column:span 1; } table.ivfields td[data-l="Choices"] { grid-column:1 / -1; } table.ivfields td.nil { display:none; }
+  .ivfilter input.txt, .ivfilter > select { flex:1 1 9rem; margin-left:0; min-width:0; font-size:1rem; padding:.45rem .6rem; } }
 .corrsel { display:flex; flex-wrap:wrap; gap:.5rem 1rem; align-items:center; margin:.3rem 0 .7rem; }
 .corrsel label { display:inline-flex; align-items:center; gap:.4rem; color:var(--dim); font-size:.85rem; }
 .corrsel select { max-width:17rem; }
@@ -1203,7 +1217,7 @@ input[type=checkbox].check.check { width:1.6rem; height:1.6rem; border-width:2px
 .iconbtn { display:grid; place-items:center; width:42px; height:42px; flex:none; border:0; border-radius:13px; background:var(--btn); color:var(--fg);
   cursor:pointer; list-style:none; padding:0; }
 .iconbtn::-webkit-details-marker { display:none; }
-.batchhd > .iconbtn, .batchhd summary.iconbtn, .batchhd .bhact > button:not(.go), .pagehead .headbtns > button:not(.go) { background:var(--card); }   /* on the page, not on a card */
+.batchhd > .iconbtn, .batchhd summary.iconbtn, .batchhd .bhact > button:not(.go, .stop), .batchhd .bhact > a.btnlink, .pagehead summary.iconbtn, .pagehead .headbtns > button:not(.go) { background:var(--card); }   /* on the page, not on a card */
 .iconbtn:hover { filter:brightness(1.12); }
 details.menu { position:relative; }
 details.menu .iconbtn .ic { stroke-width:3; }
@@ -1238,6 +1252,7 @@ dialog.entry form { display:flex; flex-direction:column; max-height:min(92dvh, 8
 .sheetbody label.chk { display:flex; align-items:center; gap:.5rem; color:var(--fg); font-size:.9rem; }
 .sheetbody :where(input:not([type=radio]):not([type=checkbox]), select, textarea) { width:100%; box-sizing:border-box; background:var(--input); color:var(--fg);
   border:1px solid var(--field); border-radius:11px; padding:.6rem .7rem; font-size:1rem; font-variant-numeric:tabular-nums; }
+.sheetbody input.txt { min-width:0; border-radius:11px; padding:.6rem .7rem; font-size:1rem; }
 .sheetbody ::placeholder { color:var(--dim2); opacity:1; }
 .bigf > label { display:block; margin-bottom:.35rem; }
 .stepper { display:grid; grid-template-columns:3rem minmax(0, 1fr) 3rem; background:var(--input); border:1px solid var(--field); border-radius:15px; overflow:hidden; }
@@ -1282,6 +1297,7 @@ td .ic, .ckn .ic, a:not([class]) > .ic { width:1.15em; height:1.15em; vertical-a
   .mform, :has(> .mform) { scroll-margin-top:5rem; }
   .bhtxt { flex-basis:55%; }
   .bhact { width:100%; margin-left:0; } .bhact details.menu { margin-left:auto; }
+  .subhd .bhtxt { flex-basis:40%; } .subhd .bhact { width:auto; margin-left:auto; } .subhd .ivname { font-size:1.35rem; }
   #timerDock { bottom:calc(5.6rem + env(safe-area-inset-bottom)); }
 }
 
