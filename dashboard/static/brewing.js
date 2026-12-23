@@ -599,8 +599,8 @@
       const sel = (k, list, cur, off, title) => `<select data-k="${k}"${off ? ` disabled title="${title}"` : dis}>${list.map(([v, l]) =>
         `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
       el.innerHTML = `<div class="tasklist">
-        ${T.length ? `<div class="trow thd" aria-hidden="true"><span>At</span><span>+ Days</span><span>Day</span><span>Logs</span><span>Amounts</span><span>Temperature</span></div>` : ""}
-        ${T.map((t, i) => `<div class="trow${t === openT ? " open" : ""}" data-i="${i}">
+        ${T.length ? `<div class="taskrow thd" aria-hidden="true"><span>At</span><span>+ Days</span><span>Day</span><span>Logs</span><span>Amounts</span><span>Temperature</span></div>` : ""}
+        ${T.map((t, i) => `<div class="taskrow${t === openT ? " open" : ""}" data-i="${i}">
           <button type="button" class="tsum" data-open aria-expanded="${t === openT}"><span class="dim">Day <span data-day>${dayOf(t)}</span></span><span data-tname>${esc(t.name || "(no text)")}</span></button>
           <label class="tk-at"><span>At</span>${sel("anchor", anchors.map(n => [n, ALBL(n)]), t.anchor)}</label>
           <label class="tk-off"><span>+ Days</span><input type="number" step="0.5" data-k="offset" value="${t.offset}"${t.action && !addOf(t) ? ' disabled title="A task that logs something sits on its stage at +0 days (a task adding one addition may sit later)"' : dis}></label>
@@ -616,11 +616,11 @@
         ${ro ? "" : `<div class="btns"><button data-addtask>+ Task</button>
           ${missing.length || loose.length ? `<button data-takestages title="A row for each stage and each addition without a task (${esc([...missing.map(s => s.name), ...loose.map(a => a.name || "(no name)")].join(", "))}): at +0 days; a stage's row named like it with Logs suggested, an addition's row after its stage's row">Take over stages &amp; additions</button>` : ""}
           <button data-sorttasks>Sort by day</button></div>`}`;
-      el.querySelectorAll(".trow[data-i]").forEach(tr => {
+      el.querySelectorAll(".taskrow[data-i]").forEach(tr => {
         const t = T[+tr.dataset.i];
         tr.querySelector("[data-open]").onclick = () => {
           openT = openT === t ? null : t;
-          el.querySelectorAll(".trow[data-i]").forEach(x => { const on = T[+x.dataset.i] === openT; x.classList.toggle("open", on);
+          el.querySelectorAll(".taskrow[data-i]").forEach(x => { const on = T[+x.dataset.i] === openT; x.classList.toggle("open", on);
             x.querySelector("[data-open]").setAttribute("aria-expanded", on); });
         };
         tr.querySelectorAll("[data-k]").forEach(inp => inp.addEventListener(inp.tagName === "SELECT" ? "change" : "input", () => {
@@ -649,7 +649,7 @@
                  name: "", temp: "", amounts: "", note: "", action: "" });
         openT = T[T.length - 1];
         onChange(T); render();
-        el.querySelector(".trow:last-child textarea").focus();
+        el.querySelector(".taskrow:last-child textarea").focus();
       };
       const take = el.querySelector("[data-takestages]");
       if (take) take.onclick = () => {                 // a stage's row after the tasks up to its day
@@ -897,7 +897,7 @@
         ${list.length ? `<div class="blist">${list.map(b => `<a class="bcard" href="#batches/${b.id}">
             <span class="bflask" data-flask="${b.status === "running" ? b.id : ""}">${flask(60, b.status, null)}</span>
             <span class="bctxt"><b>${esc(b.name)}${b.settings && b.settings.experiment
-              ? ` <span class="chip xchip" title="${esc("Experiment: " + (b.settings.experiment.what || "–"))}">⚗</span>` : ""}</b>
+              ? ` <span class="chip xchip" title="${esc("Experiment: " + (b.settings.experiment.what || "–"))}">${ico("exp")}</span>` : ""}</b>
               <span class="dim">${esc(sub(b))}</span></span>
             <span class="pill st-${b.status}">${STATUS[b.status] || b.status}</span></a>`).join("")}</div>`
         : `<p class="hint">No batches yet.${CAN("write") ? " Pick a template and create the first one." : ""}</p>`}`;
@@ -953,7 +953,7 @@
     }
     if (b.finished) meta += ` · finished ${on(b.finished)}`;
     const X = st.experiment || {};
-    if (st.experiment) meta += ` · <span class="chip xchip" title="Marked as an experiment (Batch settings)">⚗ ${esc(X.what || "experiment")}</span>`;
+    if (st.experiment) meta += ` · <span class="chip xchip" title="Marked as an experiment (Batch settings)">${ico("exp")} ${esc(X.what || "experiment")}</span>`;
     const tabOk = t => BTABS.some(x => x[0] === t);
     if (want === "sake") want = "product";             // the tab's name until the steps after pressing moved to Stages
     let tab = tabOk(want) ? want : tabOk(batchTabs[id]) ? batchTabs[id]

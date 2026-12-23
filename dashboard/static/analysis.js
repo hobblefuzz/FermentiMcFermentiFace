@@ -43,11 +43,9 @@
         ${list.length < 2 ? '<p class="hint">At least two started batches are needed.</p>' : ""}
         <details class="bset" id="anPick"${picked.size < 2 ? " open" : ""}><summary id="anSum"></summary>
           <div class="ivfilter">
-            ${[["", "All"], ["running", "Running"], ["finished", "Finished"]].map(([k, l]) =>
-              `<button class="chip${filter.status === k ? " on" : ""}" data-st="${k}">${l}</button>`).join("")}
-            ${[["", "Own & imported"], ["own", "Own"], ["import", "Imported"]].map(([k, l]) =>
-              `<button class="chip${filter.origin === k ? " on" : ""}" data-or="${k}">${l}</button>`).join("")}
-            <button class="chip${filter.exp ? " on" : ""}" id="anExp" title="Batches marked as an experiment (Batch settings)">⚗ Experiments</button>
+            ${pickBar("st", [["", "All"], ["running", "Running"], ["finished", "Finished"]], filter.status, "Status")}
+            ${pickBar("or", [["", "Own &amp; imported"], ["own", "Own"], ["import", "Imported"]], filter.origin, "Origin")}
+            ${list.some(b => b.experiment) || filter.exp ? `<button class="chip${filter.exp ? " on" : ""}" id="anExp" title="Batches marked as an experiment (Batch settings)">${ico("exp")} Experiments</button>` : ""}
             <select id="anTpl"><option value="">every template</option>${tpls.map(t =>
               `<option${filter.tpl === t ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>
             <input class="txt" id="anQ" placeholder="Search name …" value="${esc(filter.q)}">
@@ -71,7 +69,7 @@
         <thead><tr><th class="pick"><input type="checkbox" id="anAll" title="All shown"></th><th>Batch</th><th class="wide">Template</th><th>Started</th>
           <th class="wide">Status</th><th>Moromi days</th><th class="wide">Measurements</th><th class="wide">Origin</th></tr></thead>
         <tbody>${R.map(b => `<tr data-id="${b.id}"><td class="pick"><input type="checkbox" data-pick="${b.id}"${picked.has(b.id) ? " checked" : ""}></td>
-          <td class="nm"><b>${esc(b.name)}</b>${b.experiment ? ` <span class="chip xchip" title="${esc("Experiment — varied: " + (b.experiment.what || "–"))}">⚗ ${esc(b.experiment.what || "experiment")}</span>`
+          <td class="nm"><b>${esc(b.name)}</b>${b.experiment ? ` <span class="chip xchip" title="${esc("Experiment — varied: " + (b.experiment.what || "–"))}">${ico("exp")} ${esc(b.experiment.what || "experiment")}</span>`
             + ((b.experiment.vs || []).length ? ` <button class="chip" data-xpick="${b.id}" title="Pick this batch with the ${b.experiment.vs.length} it is compared with">+ compared</button>` : "") : ""}</td>
           <td class="nm wide">${esc(b.template || "–")}</td><td>${day(b.started)}</td>
           <td class="wide">${esc(b.status)}</td><td>${b.moromi_days == null ? "–" : fx(b.moromi_days, 1)}</td><td class="wide">${b.measurements}</td>
@@ -95,10 +93,11 @@
       };
     };
     rows(); sum();
-    va.querySelectorAll("[data-st]").forEach(b => b.onclick = () => { filter.status = b.dataset.st; view(ids); });
-    va.querySelectorAll("[data-or]").forEach(b => b.onclick = () => { filter.origin = b.dataset.or; view(ids); });
+    // only the list changes: what is ticked stays ticked
+    va.querySelectorAll("[data-st]").forEach(b => b.onclick = () => { filter.status = b.dataset.st; pickSet(va, "st", filter.status); rows(); });
+    va.querySelectorAll("[data-or]").forEach(b => b.onclick = () => { filter.origin = b.dataset.or; pickSet(va, "or", filter.origin); rows(); });
     $("anTpl").onchange = () => { filter.tpl = $("anTpl").value; rows(); };
-    $("anExp").onclick = () => { filter.exp = !filter.exp; view(ids); };
+    if ($("anExp")) $("anExp").onclick = () => { filter.exp = !filter.exp; $("anExp").classList.toggle("on", filter.exp); rows(); };
     $("anQ").oninput = () => { filter.q = $("anQ").value; rows(); };
     $("anGo").onclick = () => {
       const keep = list.filter(b => picked.has(b.id)).sort((a, b) => a.started - b.started).map(b => b.id);   // oldest first
@@ -135,15 +134,14 @@
     const colour = id => { const i = st.hi.indexOf(id); return i < 0 ? null : CMP[i]; };
     const no = id => { const i = st.hi.indexOf(id); return i < 0 ? "" : `<span class="cmpno" style="--c:${CMP[i]}">${i + 1}</span>`; };
     const refOk = st.axis === "mday" && (st.key === "baume" || st.key === "abv");
-    const n2 = C.band.filter(p => p.n >= D.min_n).length;
+    const n2 = C.band.filter(p => p.n >= D.min_n).length, nNone = D.figures.filter(r => !r.stats.n).length;
     $("anOut").innerHTML = `<section class="card">
         <div class="card-head"><div class="htitle"><h2>Courses</h2></div>
           <div class="headbtns"><button id="anRef" class="need-write" title="Per moromi day with values of at least ${D.min_n} batches: the mean Baumé and ABV with their SD">Save as reference …</button></div></div>
-        <div class="ivfilter">${["baume", "abv", "smv", "bmd", "delta_be", "temp"].filter(k => D.courses[k]).map(k => [k, D.courses[k]]).map(([k, c]) =>
-          `<button class="chip${st.key === k ? " on" : ""}" data-key="${k}">${esc(c.label)}</button>`).join("")}</div>
+        <div class="ivfilter">${pickBar("key", ["baume", "abv", "smv", "bmd", "delta_be", "temp"].filter(k => D.courses[k]).map(k => [k, esc(D.courses[k].label)]), st.key, "Quantity")}</div>
         <div class="ivfilter">
-          ${[["mday", "Moromi day"], ["day", "Day since start"]].map(([k, l]) => `<button class="chip${st.axis === k ? " on" : ""}" data-axis="${k}">${l}</button>`).join("")}
-          ${[["sd", "Mean ± SD"], ["range", "Min–max"]].map(([k, l]) => `<button class="chip${st.spread === k ? " on" : ""}" data-spread="${k}">${l}</button>`).join("")}
+          ${pickBar("axis", [["mday", "Moromi day"], ["day", "Day since start"]], st.axis, "Days")}
+          ${pickBar("spread", [["sd", "Mean ± SD"], ["range", "Min–max"]], st.spread, "Spread")}
           ${refOk && D.references.length ? `<select id="anRefSel"><option value="">no reference</option>${D.references.map(r =>
             `<option value="${r.id}"${String(r.id) === st.ref ? " selected" : ""}>${esc(r.name)}</option>`).join("")}</select>` : ""}
         </div>
@@ -153,7 +151,6 @@
         <div class="legend"><span class="lgi"><i style="--c:${MEAN}"></i>mean of the batches</span>
           <span class="lgi"><i style="--c:${BANDL}"></i>${st.spread === "sd" ? "± SD" : "min–max"} (days with ${D.min_n}+ batches)</span>
           ${B.length > st.hi.length ? `<span class="lgi"><i style="--c:${GREY}"></i>other batches</span>` : ""}
-          ${st.hi.map(id => `<span class="lgi">${no(id)} ${esc(B.find(b => b.id === id).name)}</span>`).join("")}
           ${refOk && st.ref ? `<span class="lgi dash"><i style="--c:${REF}"></i>reference</span>` : ""}</div>
         <p class="hint">${n2 ? `${n2} day${n2 === 1 ? "" : "s"} with values of ${D.min_n} or more batches.` : `No day with values of ${D.min_n} batches yet.`}</p>
         ${waysHint(B, st.key)}`
@@ -161,9 +158,10 @@
       </section>
       <section class="card">
         <div class="card-head"><div class="htitle"><h2>Key figures</h2></div>
-          <div class="headbtns"><a class="btnlink" href="/api/analysis/figures.csv?ids=${B.map(b => b.id).join(",")}" title="German Excel: ; and a decimal comma">${ico("save")} CSV</a>
-            <a class="btnlink" href="/api/analysis/figures.csv?ids=${B.map(b => b.id).join(",")}&point=1" title="Comma-separated, decimal point">${ico("save")} CSV (point)</a></div></div>
-        <div class="tablewrap">${figTable(no)}</div>
+          <div class="headbtns">${dlMenu([["", "CSV", "German Excel: ; and a decimal comma"], ["&point=1", "CSV (point)", "Comma-separated, decimal point"]].map(([q, l, t]) =>
+            [`/api/analysis/figures.csv?ids=${B.map(b => b.id).join(",")}${q}`, l, t]))}</div></div>
+        <div class="tablewrap figs">${figTable(no)}</div>
+        ${nNone ? `<button type="button" class="linkbtn" id="anNone">${st.none ? "Hide the quantities without values" : `+ ${nNone} quantit${nNone === 1 ? "y" : "ies"} without values`}</button>` : ""}
       </section>
       <section class="card" id="anCorrBox"></section>`;
     $("anOut").querySelectorAll("[data-key]").forEach(b => b.onclick = () => { st.key = b.dataset.key; results(ids).catch(fail); });
@@ -175,6 +173,7 @@
       else { st.hi.shift(); st.hi.push(id); }
       results(ids).catch(fail);
     });
+    if ($("anNone")) $("anNone").onclick = () => { st.none = !st.none; results(ids).catch(fail); };
     if ($("anRefSel")) $("anRefSel").onchange = () => { st.ref = $("anRefSel").value; results(ids).catch(fail); };
     $("anRef").onclick = async () => {
       const name = prompt(`Name of the new reference course (Baumé and ABV of these ${B.length} batches, per moromi day):`,
@@ -245,7 +244,7 @@
     const B = D.batches, cur = esc(D.currency);
     let group = "";
     const v = (x, d) => x == null ? "–" : fx(x, d);
-    const body = D.figures.map(r => {
+    const body = D.figures.filter(r => st.none || r.stats.n).map(r => {
       const head = r.group !== group ? (group = r.group, `<tr class="grp"><td colspan="${B.length + 4}">${esc(r.group)}</td></tr>`) : "";
       const unit = r.key.startsWith("cost_") ? `${cur}/L` : r.unit, s = r.stats, d = r.decimals;
       return head + `<tr><td>${esc(r.label)}${unit ? ` <span class="dim">[${esc(unit)}]</span>` : ""}</td>
@@ -253,7 +252,7 @@
         <td>${s.n >= 2 ? `${fx(s.mean, d)} ± ${fx(s.sd, d)}` : s.n ? fx(s.mean, d) : "–"}</td>
         <td>${s.n >= 2 ? `${fx(s.min, d)} – ${fx(s.max, d)}` : "–"}</td><td class="dim">${s.n}</td></tr>`;
     }).join("");
-    const ssi = `<tr><td>SSI type</td>${B.map(b => `<td>${esc(D.ssi[b.id] ? D.ssi[b.id][0].toUpperCase() + D.ssi[b.id].slice(1) : "–")}</td>`).join("")}<td></td><td></td><td></td></tr>`;
+    const ssi = !st.none && !B.some(b => D.ssi[b.id]) ? "" : `<tr><td>SSI type</td>${B.map(b => `<td>${esc(D.ssi[b.id] ? D.ssi[b.id][0].toUpperCase() + D.ssi[b.id].slice(1) : "–")}</td>`).join("")}<td></td><td></td><td></td></tr>`;
     return `<table class="list cmptable"><thead><tr><th></th>${B.map(b => `<th>${no(b.id)} <a href="#batches/${b.id}">${esc(b.name)}</a></th>`).join("")}
       <th>Mean ± SD</th><th>Min–max</th><th>n</th></tr></thead><tbody>${body}${ssi}</tbody></table>`;
   }
@@ -285,8 +284,7 @@
     + "between the batches. Days follow each other and are not independent: the interval and p use the effective number of "
     + "points from the autocorrelation of both (Bretherton et al. 1999), and one degree of freedom less for each further batch. "
     + "Exploratory: a relation over the days says nothing about cause.";
-  const modeBar = () => `<div class="ivfilter corrmode">${[["batches", "Over batches"], ["rank", "What goes with …"], ["days", "Days within batches"]].map(([k, l]) =>
-    `<button class="chip${cs.mode === k ? " on" : ""}" data-cmode="${k}">${l}</button>`).join("")}</div>`;
+  const modeBar = () => `<div class="ivfilter corrmode">${pickBar("cmode", [["batches", "Over batches"], ["rank", "What goes with …"], ["days", "Days within batches"]], cs.mode)}</div>`;
   const wireMode = (box, again) => box.querySelectorAll("[data-cmode]").forEach(b => b.onclick = () => { cs.mode = b.dataset.cmode; again(); });
   let V = null, Vkey = "", P = {}, MX = {}, RK = {};
   const isNum = k => /^[a-z_]+:[a-z_]+:-?\d+(\.\d+)?$/.test(k || "");     // a family with a number (sake/catalogue.py)
@@ -373,16 +371,15 @@
     const mKeys = cs.mat === "_pick" ? cs.pick.filter(k => qOf(k)) : vars.filter(v => v.group === cs.mat && ok(v.key)).map(v => v.key).slice(0, V.max_vars);
     const left = cs.mat === "_pick" ? [] : vars.filter(v => v.group === cs.mat && !ok(v.key)).map(v => v.label);
     box.innerHTML = `<div class="card-head"><div class="htitle"><h2>Correlation</h2><span class="help" data-tip="${esc(CORR_HELP)}">?</span></div>
-        <div class="headbtns"><a class="btnlink" href="/api/analysis/variables.csv?ids=${key}" title="The core quantities, a row per batch — German Excel: ; and a decimal comma">${ico("save")} CSV</a>
-          <a class="btnlink" href="/api/analysis/variables.csv?ids=${key}&point=1" title="The core quantities, a row per batch — comma-separated, decimal point">${ico("save")} CSV (point)</a>
-          <a class="btnlink" href="/api/analysis/variables.csv?ids=${key}&long=1" title="Every quantity with a value, a row per batch and quantity (long format, for R, Python or a pivot table) — German Excel">${ico("save")} All (long)</a></div></div>
+        <div class="headbtns">${dlMenu([[`/api/analysis/variables.csv?ids=${key}`, "CSV", "The core quantities, a row per batch — German Excel: ; and a decimal comma"],
+          [`/api/analysis/variables.csv?ids=${key}&point=1`, "CSV (point)", "The core quantities, a row per batch — comma-separated, decimal point"],
+          [`/api/analysis/variables.csv?ids=${key}&long=1`, "All (long)", "Every quantity with a value, a row per batch and quantity (long format, for R, Python or a pivot table) — German Excel"]])}</div></div>
       ${modeBar()}
       <div class="corrsel">
         <label>X <span id="anX"></span></label>
         <label>Y <span id="anY"></span></label>
         <label>Control <span id="anZ"></span></label>
-        <span class="ivfilter">${[["spearman", "Spearman ρ"], ["pearson", "Pearson r"]].map(([k, l]) =>
-          `<button class="chip${cs.method === k ? " on" : ""}" data-method="${k}">${l}</button>`).join("")}
+        <span class="ivfilter">${pickBar("method", [["spearman", "Spearman ρ"], ["pearson", "Pearson r"]], cs.method, "Coefficient")}
           <button class="chip" id="anSwap" title="Swap X and Y">⇄</button></span>
         ${(V.categories || []).length ? `<label>Colour <select id="anCol"><option value="">highlighted batches</option>${V.categories.map(c =>
           `<option value="${esc(c.key)}"${cs.col === c.key ? " selected" : ""}>${esc(c.label)}</option>`).join("")}</select></label>` : ""}
@@ -394,7 +391,7 @@
       <div class="legend">${CC ? CC.legend.map(([c, l, n]) => `<span class="lgi dot"><i style="--c:${c}"></i>${esc(l)} <small class="dim">${n}</small></span>`).join("")
           : R.points.some(p => !colour(p.id)) ? `<span class="lgi dot"><i style="--c:${NEUTRAL}"></i>batch</span>` : ""}
         ${R.points.some(p => p.imported) ? `<span class="lgi"><i class="ring" style="--c:${NEUTRAL}"></i>imported</span>` : ""}
-        ${R.points.some(p => p.experiment) ? `<span class="lgi"><i class="ring xr" style="--c:${MEAN}"></i>⚗ experiment</span>` : ""}
+        ${R.points.some(p => p.experiment) ? `<span class="lgi"><i class="ring xr" style="--c:${MEAN}"></i>experiment</span>` : ""}
         ${D.batches.filter(b => colour(b.id)).map(b => `<span class="lgi">${no(b.id)} ${esc(b.name)}</span>`).join("")}
         ${cs.method === "pearson" && R.r != null && !cs.z ? `<span class="lgi dash"><i style="--c:${MEAN}"></i>straight line (least squares)</span>` : ""}</div>
       ${missing.length ? `<p class="hint">Without both values: ${missing.map(esc).join(", ")}.</p>` : ""}
@@ -472,10 +469,8 @@
       ${modeBar()}
       <div class="corrsel">
         <label>What goes with <span id="anRY"></span></label>
-        <span class="ivfilter">${[["spearman", "Spearman ρ"], ["pearson", "Pearson r"]].map(([k, l]) =>
-          `<button class="chip${cs.method === k ? " on" : ""}" data-method="${k}">${l}</button>`).join("")}</span>
-        <span class="ivfilter">${[["core", "Core quantities"], ["all", "All quantities"]].map(([k, l]) =>
-          `<button class="chip${cs.rscope === k ? " on" : ""}" data-rscope="${k}">${l}</button>`).join("")}</span>
+        <span class="ivfilter">${pickBar("method", [["spearman", "Spearman ρ"], ["pearson", "Pearson r"]], cs.method, "Coefficient")}</span>
+        <span class="ivfilter">${pickBar("rscope", [["core", "Core quantities"], ["all", "All quantities"]], cs.rscope)}</span>
       </div>
       ${free.length ? `<div class="tablewrap"><table class="list rank"><thead><tr><th></th><th>Quantity</th><th class="num">${sym}</th>
           <th class="num">95 % interval</th><th class="num">n</th><th class="num">q</th></tr></thead>
@@ -544,8 +539,7 @@
         <label>X <span id="dyX"></span></label><label>as ${msel("dyXm", ds.xmode)}</label>
         <label>Y <span id="dyY"></span></label><label>as ${msel("dyYm", ds.ymode)}</label>
         <label>Y later by <select id="dyLag">${Array.from({ length: V.max_lag + 1 }, (_, i) => `<option value="${i}"${i === ds.lag ? " selected" : ""}>${i} day${i === 1 ? "" : "s"}</option>`).join("")}</select></label>
-        <span class="ivfilter">${[["spearman", "Spearman ρ"], ["pearson", "Pearson r"]].map(([k, l]) =>
-          `<button class="chip${cs.method === k ? " on" : ""}" data-method="${k}">${l}</button>`).join("")}</span>
+        <span class="ivfilter">${pickBar("method", [["spearman", "Spearman ρ"], ["pearson", "Pearson r"]], cs.method, "Coefficient")}</span>
       </div>
       <div class="ivfilter"><span class="dim">Batches:</span>${D.batches.map(b => {
         const n = R && R.per_batch ? (R.per_batch.find(x => x.id === b.id) || {}).n : null;
@@ -687,7 +681,7 @@
       const p = R.points.find(q => q.id === +el.dataset.id), dec = k => (V.variables.find(v => v.key === k) || {}).decimals ?? 2;
       tip.innerHTML = `<div class="t">${esc(p.name)}${p.imported ? " · imported" : ""}</div>
         ${CC ? `<div class="trow"><span>${esc(CC.label)}</span><b>${esc(CC.name(p.id))}</b></div>` : ""}
-        ${p.experiment ? `<div class="trow"><span>⚗ varied</span><b>${esc(p.experiment.what || "–")}</b></div>` : ""}
+        ${p.experiment ? `<div class="trow"><span>Experiment: varied</span><b>${esc(p.experiment.what || "–")}</b></div>` : ""}
         <div class="trow"><span>${esc(lab(cs.x))}</span><b>${fx(p.x, dec(cs.x))}</b></div>
         <div class="trow"><span>${esc(lab(cs.y))}</span><b>${fx(p.y, dec(cs.y))}</b></div>
         ${cs.z ? `<div class="trow"><span>${esc(lab(cs.z))}</span><b>${p.z == null ? "–" : fx(p.z, dec(cs.z))}</b></div>` : ""}`;

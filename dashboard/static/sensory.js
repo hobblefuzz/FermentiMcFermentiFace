@@ -44,8 +44,7 @@
         ${tile("Tastings", D.rows.reduce((s, r) => s + r.n, 0), "in all")}
       </div>` : ""}
       <div class="ivfilter">
-        ${[["", "All"], ["batch", "Own batches"], ["sake", "Other sakes"], ["cellar", "In the cellar"]].map(([k, l]) =>
-          `<button class="chip${filter.src === k ? " on" : ""}" data-src="${k}">${l}</button>`).join("")}
+        ${pickBar("src", [["", "All"], ["batch", "Own batches"], ["sake", "Other sakes"], ["cellar", "In the cellar"]], filter.src)}
         <select id="snGrade"><option value="">every grade</option>${V.grades.map(g =>
           `<option value="${g.key}"${filter.grade === g.key ? " selected" : ""}>${esc(g.label)}</option>`).join("")}</select>
         <input class="txt" id="snQ" placeholder="Search name, brewery, region …" value="${esc(filter.q)}">
@@ -97,7 +96,7 @@
     vs.querySelectorAll("button[data-go]").forEach(b => b.onclick = () => { location.hash = b.dataset.go; });
     vs.querySelectorAll("[data-src]").forEach(b => b.onclick = () => {
       filter.src = b.dataset.src;
-      vs.querySelectorAll("[data-src]").forEach(x => x.classList.toggle("on", x === b));
+      pickSet(vs, "src", filter.src);
       rows();
     });
     $("snCmp").onclick = () => { location.hash = "#sensory/compare/" + [...picked].join(","); };
@@ -379,8 +378,7 @@
       const series = P.map((p, i) => ({ scores: p.scores, cls: "cmp", color: I[i].color, title: `${I[i].no} ${I[i].name}` }));
       vs.innerHTML = `<section class="card">
         <div class="card-head"><div class="htitle">${back}<h2>Compare</h2></div>
-          <div class="headbtns">${[["mean", "Mean of all tastings"], ["latest", "Latest tasting"]].map(([k, l]) =>
-            `<button class="chip${cmpMode === k ? " on" : ""}" data-mode="${k}">${l}</button>`).join("")}</div></div>
+          <div class="headbtns">${pickBar("mode", [["mean", "Mean of all tastings"], ["latest", "Latest tasting"]], cmpMode)}</div></div>
         ${I.length < 2 ? `<p class="hint">Tick two or three sakes in the <a href="#sensory">list</a> and press Compare.</p>` : `
         <ol class="cmplegend">${I.map((x, i) => `<li>${no(x)}<span><a href="${link(x)}"><b>${esc(x.name)}</b></a>
           <span class="sub">${who(x)} · ${P[i].n} tasting${P[i].n === 1 ? "" : "s"}</span></span></li>`).join("")}</ol>

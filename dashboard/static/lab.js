@@ -67,8 +67,7 @@
         ${link ? `<div class="pzlink">For the pasteurisation step of <b>${esc(link.name)}</b>${link.event ? ` (${fmtDate(link.ts)})` : " (new step)"}
             <span class="btns"><button id="pzApply" class="go">Apply to the step</button><button id="pzUnlink">Back without</button></span></div>` : ""}
         <div id="pzSaveBox"></div>
-        <div class="ivfilter">${[["phases", "Plan (phases)"], ["readings", "Measured"]].map(([k, l]) =>
-          `<button class="chip${S.mode === k ? " on" : ""}" data-mode="${k}">${l}</button>`).join("")}
+        <div class="ivfilter">${pickBar("mode", [["phases", "Plan (phases)"], ["readings", "Measured"]], S.mode)}
           ${rec ? `<span class="sub">Run <b>${esc(rec.name || "unnamed")}</b> · ${fmtDate(rec.ts)}</span>` : ""}</div>
         <div id="pzIn"></div>
         <div id="pzRes"></div>
@@ -92,7 +91,7 @@
       </section>`;
     vp.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => {
       S.mode = b.dataset.mode; keep();
-      vp.querySelectorAll("[data-mode]").forEach(x => x.classList.toggle("on", x === b));
+      pickSet(vp, "mode", S.mode);
       inputs(); calc();
     });
     $("pzNew").onclick = () => {
@@ -113,7 +112,7 @@
                   ...(e.hold > 0 ? [{ name: "Hold", t_start: e.peak, hold: +e.hold.toFixed(2) }] : []),
                   { name: "Cool", t_start: e.peak, t_end: e.lower, rate: e.cool_rate }];
       keep();
-      vp.querySelectorAll("[data-mode]").forEach(x => x.classList.toggle("on", x.dataset.mode === "phases"));
+      pickSet(vp, "mode", "phases");
       inputs(); await0(calc());
       vp.scrollIntoView({ behavior: "smooth", block: "start" });
     };

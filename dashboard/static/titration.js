@@ -158,8 +158,7 @@
         <div class="mgroup"><h3>Acidity <span class="sub">BTB to pH 7</span></h3>
           <div class="pzgrid">${inp("tfB1", "b1 [ml NaOH]", d.b1)}${inp("tfB2", "b2 [ml NaOH]", d.b2)}</div>
           <h3>Amino acidity <span class="sub">phenolphthalein + ${fo ? "neutral formalin" : "ethanol"}</span></h3>
-          <div class="ivfilter timeth">${[["ethanol", "Ethanol"], ["formol", "Formol"]].map(([m, l]) =>
-            `<button type="button" class="chip${meth === m ? " on" : ""}" data-meth="${m}">${l}</button>`).join("")}</div>
+          <div class="ivfilter timeth">${pickBar("meth", [["ethanol", "Ethanol"], ["formol", "Formol"]], meth)}</div>
           <div class="pzgrid">${inp("tfPre", "Pre-neutralised [ml]", d.pre_ml, "optional")}${fo
               ? inp("tfFo", "Formalin [ml]", d.formol_ml, K.formol_ml, "0.5") : inp("tfEt", "Ethanol [ml]", d.etoh_ml, K.etoh_ml, "1")}
             ${inp("tfA1", "a1 [ml NaOH]", d.a1)}${inp("tfA2", "a2 [ml NaOH]", d.a2)}</div>
@@ -249,7 +248,7 @@
   function read(kind) {
     const n = id => $(id) ? num($(id).value) : null;
     if (kind === "titration") {
-      const m = (vt.querySelector("[data-meth].on") || {}).dataset?.meth || "ethanol";
+      const m = (vt.querySelector("[data-meth].active") || {}).dataset?.meth || "ethanol";
       return { sample: $("tfSample").value, smv: n("tfSmv"), abv: n("tfAbv"), sample_ml: n("tfV"), method: m,
         b1: n("tfB1"), b2: n("tfB2"), pre_ml: n("tfPre"), a1: n("tfA1"), a2: n("tfA2"), naoh_lot: sel("tfNaoh"), f: n("tfF"), blank: n("tfBl"),
         ...(m === "formol" ? { formol_ml: n("tfFo"), formol_lot: sel("tfFol") } : { etoh_ml: n("tfEt"), etoh_lot: sel("tfEtoh") }) };

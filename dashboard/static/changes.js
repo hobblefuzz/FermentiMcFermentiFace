@@ -93,12 +93,8 @@
                   ...(users || []).map(u => [u.login, `${u.name} (${u.login})${u.active ? "" : " · deactivated"}`])];
     box.innerHTML = `<section class="card">
       <div class="card-head"><div class="htitle"><h2>Change log</h2><span class="help" data-tip="${esc(HELP)}">?</span></div>
-        <div class="headbtns"><a class="btnlink" href="${base()}.xlsx${p ? "?" + p : ""}">${ico("save")} Excel</a><a class="btnlink" href="${base()}.csv${p ? "?" + p : ""}"
-          title="German Excel: ; and decimal comma">${ico("save")} CSV</a></div></div>
-      <div class="ivfilter">
-        <button class="chip${F.mode === "data" ? " on" : ""}" data-mode="data">Data changes</button>
-        <button class="chip${F.mode === "act" ? " on" : ""}" data-mode="act">All actions</button>
-      </div>
+        <div class="headbtns">${dlMenu([[`${base()}.xlsx${p ? "?" + p : ""}`, "Excel"], [`${base()}.csv${p ? "?" + p : ""}`, "CSV", "German Excel: ; and decimal comma"]])}</div></div>
+      <div class="ivfilter">${pickBar("mode", [["data", "Data changes"], ["act", "All actions"]], F.mode)}</div>
       <div class="chgfilter">
         <label>Who<select id="cgWho">${opts.map(([v, l]) => `<option value="${esc(v)}"${v === F.who ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
         <label>From<input type="date" id="cgFrom" value="${esc(F.from)}"></label>
