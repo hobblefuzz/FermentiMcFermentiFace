@@ -161,8 +161,8 @@
       </section>
       <section class="card">
         <div class="card-head"><div class="htitle"><h2>Key figures</h2></div>
-          <div class="headbtns"><a class="btnlink" href="/api/analysis/figures.csv?ids=${B.map(b => b.id).join(",")}" title="German Excel: ; and a decimal comma">⬇ CSV</a>
-            <a class="btnlink" href="/api/analysis/figures.csv?ids=${B.map(b => b.id).join(",")}&point=1" title="Comma-separated, decimal point">⬇ CSV (point)</a></div></div>
+          <div class="headbtns"><a class="btnlink" href="/api/analysis/figures.csv?ids=${B.map(b => b.id).join(",")}" title="German Excel: ; and a decimal comma">${ico("save")} CSV</a>
+            <a class="btnlink" href="/api/analysis/figures.csv?ids=${B.map(b => b.id).join(",")}&point=1" title="Comma-separated, decimal point">${ico("save")} CSV (point)</a></div></div>
         <div class="tablewrap">${figTable(no)}</div>
       </section>
       <section class="card" id="anCorrBox"></section>`;
@@ -373,9 +373,9 @@
     const mKeys = cs.mat === "_pick" ? cs.pick.filter(k => qOf(k)) : vars.filter(v => v.group === cs.mat && ok(v.key)).map(v => v.key).slice(0, V.max_vars);
     const left = cs.mat === "_pick" ? [] : vars.filter(v => v.group === cs.mat && !ok(v.key)).map(v => v.label);
     box.innerHTML = `<div class="card-head"><div class="htitle"><h2>Correlation</h2><span class="help" data-tip="${esc(CORR_HELP)}">?</span></div>
-        <div class="headbtns"><a class="btnlink" href="/api/analysis/variables.csv?ids=${key}" title="The core quantities, a row per batch — German Excel: ; and a decimal comma">⬇ CSV</a>
-          <a class="btnlink" href="/api/analysis/variables.csv?ids=${key}&point=1" title="The core quantities, a row per batch — comma-separated, decimal point">⬇ CSV (point)</a>
-          <a class="btnlink" href="/api/analysis/variables.csv?ids=${key}&long=1" title="Every quantity with a value, a row per batch and quantity (long format, for R, Python or a pivot table) — German Excel">⬇ All (long)</a></div></div>
+        <div class="headbtns"><a class="btnlink" href="/api/analysis/variables.csv?ids=${key}" title="The core quantities, a row per batch — German Excel: ; and a decimal comma">${ico("save")} CSV</a>
+          <a class="btnlink" href="/api/analysis/variables.csv?ids=${key}&point=1" title="The core quantities, a row per batch — comma-separated, decimal point">${ico("save")} CSV (point)</a>
+          <a class="btnlink" href="/api/analysis/variables.csv?ids=${key}&long=1" title="Every quantity with a value, a row per batch and quantity (long format, for R, Python or a pivot table) — German Excel">${ico("save")} All (long)</a></div></div>
       ${modeBar()}
       <div class="corrsel">
         <label>X <span id="anX"></span></label>

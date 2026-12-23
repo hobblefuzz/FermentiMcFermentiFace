@@ -44,7 +44,7 @@
         ${tile("Tastings", D.rows.reduce((s, r) => s + r.n, 0), "in all")}
       </div>` : ""}
       <div class="ivfilter">
-        ${[["", "All"], ["batch", "Own batches"], ["sake", "Other sakes"], ["cellar", "🍶 In the cellar"]].map(([k, l]) =>
+        ${[["", "All"], ["batch", "Own batches"], ["sake", "Other sakes"], ["cellar", "In the cellar"]].map(([k, l]) =>
           `<button class="chip${filter.src === k ? " on" : ""}" data-src="${k}">${l}</button>`).join("")}
         <select id="snGrade"><option value="">every grade</option>${V.grades.map(g =>
           `<option value="${g.key}"${filter.grade === g.key ? " selected" : ""}>${esc(g.label)}</option>`).join("")}</select>
@@ -70,12 +70,12 @@
       $("snRows").innerHTML = R.length ? `<div class="tablewrap"><table class="list sntable">
         <thead><tr><th class="pick" title="Tick two or three to compare"></th><th>Name</th><th class="wide">Brewery</th><th class="wide">Grade</th><th>Tastings</th><th class="wide">Last</th><th>Overall</th><th>SSI</th><th class="wide">Aromas</th><th class="wide">Faults</th></tr></thead>
         <tbody>${R.map(r => { const d = r.data || {}, bad = new Set(r.faults.map(([k]) => k));
-          const who = r.kind === "batch" ? `🍶 own batch <span class="dim">${esc(STATUS[r.status] || r.status)}</span>`
+          const who = r.kind === "batch" ? `${ico("batches")} own batch <span class="dim">${esc(STATUS[r.status] || r.status)}</span>`
             : esc([d.brewery, d.region].filter(Boolean).join(", "));
           const grade = esc(short(optLabel(V.grades, d.grade))) + (d.polish != null ? ` <span class="dim">${fx(d.polish, 0)} %</span>` : "");
           return `<tr data-go="${r.kind === "batch" ? `#sensory/batch/${r.id}` : `#sensory/${r.id}`}">
           <td class="pick"><input type="checkbox" data-pick="${keyOf(r)}"${picked.has(keyOf(r)) ? " checked" : ""} aria-label="Compare ${esc(r.name)}"></td>
-          <td class="nm"><b>${esc(r.name)}</b>${r.cellar > 0 ? ` <span class="ckn" title="bottles in the cellar">🍶 ${fx(r.cellar, 0)}</span>` : ""}${(d.traits || []).length ? `<div class="dim small">${esc(d.traits.map(k => short(optLabel(V.traits, k))).join(" · "))}</div>` : ""}
+          <td class="nm"><b>${esc(r.name)}</b>${r.cellar > 0 ? ` <span class="ckn" title="bottles in the cellar">${ico("bottle")} ${fx(r.cellar, 0)}</span>` : ""}${(d.traits || []).length ? `<div class="dim small">${esc(d.traits.map(k => short(optLabel(V.traits, k))).join(" · "))}</div>` : ""}
             <div class="narrowonly small">${[who, grade.trim()].filter(Boolean).join(" · ")}</div></td>
           <td class="nm wide">${who || "–"}</td><td class="wide">${grade || "–"}</td>
           <td>${r.n}</td><td class="wide">${r.last ? fmtDate(r.last).slice(0, 10) : "–"}</td><td>${r.rating == null ? "–" : fx(r.rating, 1)}</td>
@@ -193,10 +193,10 @@
         ["From", esc(d.source || "")]].filter(([, x]) => x);
       vs.innerHTML = `<section class="card" id="snHead">
         <div class="card-head"><div class="htitle">${back}</div>
-          <div class="headbtns">${D.cellar ? "" : '<button id="ckBuy0" class="need-write">🍶 + Bottles bought</button>'}
+          <div class="headbtns">${D.cellar ? "" : '<button id="ckBuy0" class="need-write">' + ico("bottle") + ' + Bottles bought</button>'}
             ${MINE(s.created_by) ? '<button id="snEdit">Edit</button><button id="snDel" class="stop">Delete</button>' : ""}</div></div>
         <div class="bhead"><div class="ivname">${esc(s.name)}</div>${D.cellar && D.cellar.stock > 0
-          ? `<span class="ckn">🍶 ${fx(D.cellar.stock, 0)} in the cellar</span>` : ""}</div>
+          ? `<span class="ckn">${ico("bottle")} ${fx(D.cellar.stock, 0)} in the cellar</span>` : ""}</div>
         <div id="snBody">${info.length ? `<dl class="ivinfo">${info.map(([k, x]) => `<dt>${k}</dt><dd>${x}</dd>`).join("")}</dl>`
           : `<p class="hint">No label values yet${MINE(s.created_by) ? " (Edit)" : ""}.</p>`}
           ${s.note ? `<p class="hint">${esc(s.note)}</p>` : ""}</div>
@@ -226,9 +226,9 @@
       const d2 = s => s ? `${s.slice(8, 10)}.${s.slice(5, 7)}.${s.slice(2, 4)}` : "–";     // compact: 31.03.27
       box.innerHTML = `<section class="card">
         <div class="card-head"><div class="htitle"><h2>Cellar</h2><span class="help" data-tip="Bottles of this sake you bought: one row per purchase with its shop, price, drink-by date and what is left. Drink one books a bottle of the purchase with the earliest drink-by as drunk. The same bottles are in the Inventory (Sake cellar), with movements and the change log.">?</span></div>
-          <div class="headbtns">${k && k.stock > 0 ? '<button id="ckDrink" class="go need-doc">🍶 Drink one</button>' : ""}
-            <button id="ckBuy" class="need-write">+ Bottles bought</button>${k ? `<button data-go="#inventory/${k.item_id}">📦 Inventory</button>` : ""}</div></div>
-        ${drunk ? `<div class="ckdone">✓ One bottle booked as drunk. <button id="ckTaste" class="go need-doc">👃 Taste now</button><button id="ckUndo">Undo</button></div>` : ""}
+          <div class="headbtns">${k && k.stock > 0 ? '<button id="ckDrink" class="go need-doc">' + ico("bottle") + ' Drink one</button>' : ""}
+            <button id="ckBuy" class="need-write">+ Bottles bought</button>${k ? `<button data-go="#inventory/${k.item_id}">${ico("inventory")} Inventory</button>` : ""}</div></div>
+        ${drunk ? `<div class="ckdone">✓ One bottle booked as drunk. <button id="ckTaste" class="go need-doc">${ico("sensory")} Taste now</button><button id="ckUndo">Undo</button></div>` : ""}
         ${buy ? `<div class="mform"><div class="mgroups">
           <div class="mgroup"><h3>Bought</h3>
             <label>Date<input type="date" id="ckDay" value="${today}"></label>
@@ -311,7 +311,7 @@
         a.amino != null && `amino ${fx(a.amino, 1)}`, a.ph != null && `pH ${fx(a.ph, 2)}`].filter(Boolean);
       vs.innerHTML = `<section class="card">
         <div class="card-head"><div class="htitle">${back}</div>
-          <div class="headbtns"><button data-go="#batches/${bid}/product">🍶 Open the batch</button></div></div>
+          <div class="headbtns"><button data-go="#batches/${bid}/product">${ico("batches")} Open the batch</button></div></div>
         <div class="bhead"><div class="ivname">${esc(b.name)}</div><span class="dim">own batch · ${esc(STATUS[b.status] || b.status)}</span></div>
         <dl class="ivinfo">
           <dt>Started</dt><dd>${b.started ? fmtDate(b.started).slice(0, 10) : "–"}</dd>

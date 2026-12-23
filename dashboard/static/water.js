@@ -40,7 +40,7 @@
     + "a tolerance in % caps how far it may be missed (empty: any amount); the calculator ranks the should limits by its "
     + "priority (the order of the values). Ignore: shown, not considered. Example: hardness lower side ignore, upper side "
     + "should 4.5 °dH with 30 % tolerance = ideally up to 4.5, never above 5.85.";
-  const HELP_WATERS = "The waters are items of the inventory (📦 Inventory → Water): tap water, bottled water, distilled. "
+  const HELP_WATERS = "The waters are items of the inventory (Inventory → Water): tap water, bottled water, distilled. "
     + "Their analysis is in the item's fields (mg/L; an empty value is unknown, not 0), the price per litre is the last "
     + "lot price, else the default price (an item kept in bottles: per bottle / bottle size).";
   const HELP_SALTS = "Select the salts the calculator may use at the top. Mass fractions refer to the form as sold "
@@ -89,7 +89,7 @@
     const chosenSalts = () => D.salts.filter(s => s.available).map(s => s.key);
     let R = null, manual = null, M = null, timer = null, mtimer = null;
 
-    const back = target && obj ? `<a href="#${target.kind === "template" ? "templates" : "batches"}/${target.id}">${target.kind === "template" ? "📋" : "🍶"} ${esc(obj.name)}</a>` : "";
+    const back = target && obj ? `<a href="#${target.kind === "template" ? "templates" : "batches"}/${target.id}">${target.kind === "template" ? ico("templates") : ico("batches")} ${esc(obj.name)}</a>` : "";
     vw.innerHTML = `
       <section class="card">
         <div class="card-head"><div class="htitle"><h2>Water calculator</h2>
@@ -113,7 +113,7 @@
             <div class="sub"><a href="#inventory/new/water">+ Water</a> in the inventory</div>
           </div>
           <div class="mgroup"><h3>Salts</h3>
-            ${D.salts.map(s => `<label class="chk"><input type="checkbox" data-salt="${s.key}"${s.available ? " checked" : ""}${CAN("write") ? "" : " disabled"}> ${esc(s.name)} <span class="dim">${esc(s.formula)}${s.item ? " · 📦" : ""}</span></label>`).join("")}
+            ${D.salts.map(s => `<label class="chk"><input type="checkbox" data-salt="${s.key}"${s.available ? " checked" : ""}${CAN("write") ? "" : " disabled"}> ${esc(s.name)} <span class="dim">${esc(s.formula)}${s.item ? " · " + ico("inventory") : ""}</span></label>`).join("")}
           </div>
         </div>
       </section>
@@ -293,7 +293,7 @@
         <div class="headbtns"><button class="go need-write" data-go="#inventory/new/water">+ Water</button></div></div>
       ${D.sources.length ? `<div class="tablewrap"><table class="list mtable">
         <thead><tr><th>Name</th>${SRC_COLS.map(k => `<th>${k === "hardness" ? "Hardness" : k} [${esc(param(k).unit)}]</th>`).join("")}<th>Price [per L]</th><th>Analysis</th></tr></thead>
-        <tbody>${D.sources.map(s => `<tr data-href="#inventory/${s.id}" title="Edit in the inventory"><td class="nm">📦 ${esc(s.name)}</td>
+        <tbody>${D.sources.map(s => `<tr data-href="#inventory/${s.id}" title="Edit in the inventory"><td class="nm">${ico("inventory")} ${esc(s.name)}</td>
           ${SRC_COLS.map(k => `<td>${val(k, k === "hardness" ? hard(s) : s.values[k])}</td>`).join("")}
           <td>${perL(s.price_l)}</td><td>${esc(s.date || "–")}</td></tr>`).join("")}</tbody>
       </table></div>` : '<p class="hint">No waters yet.</p>'}
@@ -328,7 +328,7 @@
         <thead><tr><th>Salt</th><th>Adds per 1 g/L [mg/L]</th><th>Inventory</th><th>Price [${esc(D.currency)}/kg]</th><th>Note</th></tr></thead>
         <tbody>${D.salts.map(s => `<tr>
           <td>${esc(s.name)} <span class="dim">${esc(s.formula)}</span></td><td class="out">${adds(s)}</td>
-          <td>${s.item ? `<a href="#inventory/${s.item.id}">📦 ${esc(s.item.name)}</a><div class="sub">${stock(s.item)} in stock</div>`
+          <td>${s.item ? `<a href="#inventory/${s.item.id}">${ico("inventory")} ${esc(s.item.name)}</a><div class="sub">${stock(s.item)} in stock</div>`
             : `<button class="x need-write" data-mksalt="${s.key}" title="Creates a chemicals item linked to this salt">+ to the inventory</button>`}</td>
           <td>${saltPrice(s)}</td>
           <td class="wnote">${esc(s.note)}</td></tr>`).join("")}</tbody>

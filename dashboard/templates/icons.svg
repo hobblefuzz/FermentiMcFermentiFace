@@ -26,5 +26,6 @@
   <symbol id="i-bad" viewBox="0 0 24 24"><path d="M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 8v5M12 16.2h.01"/></symbol>
   <symbol id="i-timer" viewBox="0 0 24 24"><path d="M12 6a7.3 7.3 0 1 0 0 14.6A7.3 7.3 0 0 0 12 6zM12 9.5v4l2.5 1.5M9.5 3h5"/></symbol>
   <symbol id="i-bottle" viewBox="0 0 24 24"><path d="M10 3h4M10.5 3v5c0 1.8-2.5 2.5-2.5 5v6.5A1.5 1.5 0 0 0 9.5 21h5a1.5 1.5 0 0 0 1.5-1.5V13c0-2.5-2.5-3.2-2.5-5V3M8 14h8"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M6 3.5h9l3.5 3.5v13a.8.8 0 0 1-.8.8H6a.8.8 0 0 1-.8-.8V4.3A.8.8 0 0 1 6 3.5zM8.5 10.5h7M8.5 14h7M8.5 17.2h4"/></symbol>
   <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 4v10M8 10.5l4 4 4-4M5 19.5h14"/></symbol>
 </svg>

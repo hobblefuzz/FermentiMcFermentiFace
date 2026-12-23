@@ -89,7 +89,7 @@
             ? `: authentication <i>Bearer token</i> with a read token, allowed host <code>${esc(o)}</code>` : ""}.</li>
           <li>Dashboards → New → Import: this file, pick the Infinity data source.</li>
         </ol>
-        <div class="btns"><a class="btnlink" href="/api/integrations/grafana.json" download>⬇ Grafana dashboard</a></div>
+        <div class="btns"><a class="btnlink" href="/api/integrations/grafana.json" download>${ico("save")} Grafana dashboard</a></div>
         <div class="sub">Fermenter, tracker, Baumé / ABV and ΔBé, straight from this dashboard. With InfluxDB or
           Prometheus, Grafana can read those instead.</div>
       </div>

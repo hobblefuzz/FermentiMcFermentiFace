@@ -106,8 +106,8 @@ window.Timers = (() => {
     const n = list.length, anyOver = list.some(over);
     d.className = (collapsed ? "collapsed" : "") + (anyOver ? " over" : "");
     d.className += n ? "" : " empty";
-    d.innerHTML = `<div class="tdhead">${n ? `<button id="tdToggle" title="${collapsed ? "Show" : "Hide"} the timers">⏱ Timers (${n})</button>` : ""}
-        ${bp && !(n && collapsed) ? `<button id="tdNew" class="need-doc" title="A free timer for this batch">${n ? "+ Timer" : "⏱ + Timer"}</button>` : ""}</div>
+    d.innerHTML = `<div class="tdhead">${n ? `<button id="tdToggle" title="${collapsed ? "Show" : "Hide"} the timers">${ico("timer")} Timers (${n})</button>` : ""}
+        ${bp && !(n && collapsed) ? `<button id="tdNew" class="need-doc" title="A free timer for this batch">${n ? "+ Timer" : "" + ico("timer") + " + Timer"}</button>` : ""}</div>
       ${collapsed ? "" : list.map(row).join("") + (adding ? addForm() : "")}`;
     wire();
   }

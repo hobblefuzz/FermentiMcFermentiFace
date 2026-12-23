@@ -25,8 +25,8 @@
     const box = el("backupDue");
     if (!S || !S.due || sessionStorage.getItem(HIDE_KEY)) { box.hidden = true; return; }
     box.hidden = false;
-    box.innerHTML = `${ico("save")} ${S.last ? `Last backup ${ago(S.last)}.` : "No backup yet."}
-      <a class="btnlink" href="/api/backup/download" data-dl>⬇ Download backup</a>
+    box.innerHTML = `<span class="butext">${ico("save")} ${S.last ? `Last backup ${ago(S.last)}.` : "No backup yet."}</span>
+      <a class="btnlink" href="/api/backup/download" data-dl>Download backup</a>
       <a href="#system">Backup settings</a>
       <button class="x" title="Hide until the browser is closed">×</button>`;
     box.querySelector(".x").onclick = () => { sessionStorage.setItem(HIDE_KEY, "1"); box.hidden = true; };
@@ -72,7 +72,7 @@
       <div class="mgroups">
         <div class="mgroup"><h3>Download</h3>
           <div class="sub">Last download: ${dl ? `${when(dl.ts)} (${ago(dl.ts)})` : "none yet"}</div>
-          <div class="btns"><a class="btnlink" id="buDl" href="/api/backup/download">⬇ Download backup</a></div>
+          <div class="btns"><a class="btnlink" id="buDl" href="/api/backup/download">${ico("save")} Download backup</a></div>
           <div class="sub">${S.files.map(esc).join(" · ")}</div>
         </div>
         <div class="mgroup"><h3>USB stick</h3>${usbHtml()}</div>

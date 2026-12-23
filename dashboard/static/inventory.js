@@ -137,8 +137,8 @@
       <section class="card">
         <div class="card-head"><div class="htitle"><h2>Inventory</h2><span class="help" data-tip="${esc(HELP)}">?</span></div>
           <div class="headbtns"><button class="proonly" data-go="#inventory/trace">🔎 Trace</button>
-            <a class="btnlink proonly" href="/api/inventory/moves.csv" title="All movements for an ERP (German Excel: ; and decimal comma; ?point=1 for a decimal point)">⬇ Movements CSV</a>
-            <a class="btnlink proonly" href="/api/inventory/stock.csv" title="Stock per lot for an ERP">⬇ Stock CSV</a>
+            <a class="btnlink proonly" href="/api/inventory/moves.csv" title="All movements for an ERP (German Excel: ; and decimal comma; ?point=1 for a decimal point)">${ico("save")} Movements CSV</a>
+            <a class="btnlink proonly" href="/api/inventory/stock.csv" title="Stock per lot for an ERP">${ico("save")} Stock CSV</a>
             <button data-go="#inventory/prices" class="need-write">Prices &amp; currency</button><button data-go="#inventory/partners">Partners</button>
             <button data-go="#inventory/fields" class="need-write">Fields &amp; categories</button>
             <button class="go need-write" data-go="#inventory/new${filter.cat ? "/" + filter.cat : ""}">+ Item</button></div></div>
@@ -279,20 +279,20 @@
       const info = [["Category", esc(c.label)], ["Manufacturer", pname(it.manufacturer_id)], ["Usual supplier", pname(it.supplier_id)],
                     ["Minimum stock", it.min_stock ? qty(it.min_stock, u) : "–"], ["Default price", it.price != null ? `${pMoney(c.key, u, it.price)} / ${puC(c.key, u)}` : "–"],
                     ...details(c, "item", it.data).filter(([f]) => f.type !== "sake").map(([f, t]) => [esc(f.label), esc(t)])];
-      if (it.sake) info.unshift(["Sake", `<a href="#sensory/${it.sake.id}">👃 ${esc(it.sake.name || "–")}</a> <span class="dim">label values and tastings</span>`]);
+      if (it.sake) info.unshift(["Sake", `<a href="#sensory/${it.sake.id}">${ico("sensory")} ${esc(it.sake.name || "–")}</a> <span class="dim">label values and tastings</span>`]);
       const dose = +((it.data || {}).dose_g_kg) || 0, pk = st.last_price ?? it.price;   // koji-kin: its cost per kg koji rice
       if (dose > 0 && pk != null && pu(u) === "kg") info.push(["Per kg koji rice", `≈ ${money(pk * dose / 1000)}`]);
       const wd = it.data || {};                                          // water: from Ca and Mg
       if (it.category === "water" && wd.Ca != null && wd.Mg != null)
         info.push(["Total hardness", `${fx((wd.Ca / 40.078 + wd.Mg / 24.305) * 5.6, 2)} °dH`]);
-      if (it.category === "water") info.push(["Water calculator", '<a href="#water">💧 Water</a> (an empty value is unknown, not 0)']);
+      if (it.category === "water") info.push(["Water calculator", '<a href="#water">' + ico("water") + ' Water</a> (an empty value is unknown, not 0)']);
       vi.innerHTML = `
         <section class="card" id="ivHead">
           <div class="card-head"><div class="htitle">${back}</div>
-            <div class="headbtns">${cellar && it.sake && st.stock > 0 ? '<button id="ivDrink" class="go need-doc">🍶 Drink one</button>' : ""}
+            <div class="headbtns">${cellar && it.sake && st.stock > 0 ? '<button id="ivDrink" class="go need-doc">' + ico("bottle") + ' Drink one</button>' : ""}
               <button id="ivEdit" class="need-write">Edit</button><button id="ivDel" class="stop need-write">Delete</button></div></div>
           <div class="bhead"><div class="ivname">${esc(it.name)}</div>${flags(st.flags)}</div>
-          ${drunk ? `<div class="ckdone">✓ One bottle booked as drunk. <a class="btnlink go" href="#sensory/${it.sake.id}/taste">👃 Taste now</a>
+          ${drunk ? `<div class="ckdone">✓ One bottle booked as drunk. <a class="btnlink go" href="#sensory/${it.sake.id}/taste">${ico("sensory")} Taste now</a>
             <button id="ivUndoDrink">Undo</button></div>` : ""}
           <dl class="ivinfo">${info.map(([k, x]) => `<dt>${k}</dt><dd>${x}</dd>`).join("")}</dl>
           ${it.note ? `<p class="hint">${esc(it.note)}</p>` : ""}
@@ -312,7 +312,7 @@
             <thead><tr><th>Lot</th><th>${cellar ? "Shop" : "Supplier / batch"}</th><th>${cellar ? "Bought" : "Received"}</th>${c.perishable ? `<th>${BB}</th>` : ""}<th>Price / ${puC(c.key, u)}</th>
               <th>Received / made</th><th>Stock</th><th>Status</th>${c.fields.filter(f => f.level === "lot").map(f => `<th>${fieldLabel(f)}</th>`).join("")}</tr></thead>
             <tbody>${lots.map(l => `<tr data-lot="${l.id}"${l.status === "empty" ? ' class="ivempty"' : ""}>
-              <td class="nm"><b>${esc(l.code || "–")}</b></td><td class="nm">${l.origin === "production" ? `🍶 <a href="#batches/${l.batch_id}">${esc(l.batch || "batch")}</a>` : pname(l.supplier_id)}</td><td>${dstr(dayOf(l.received))}</td>
+              <td class="nm"><b>${esc(l.code || "–")}</b></td><td class="nm">${l.origin === "production" ? `${ico("batches")} <a href="#batches/${l.batch_id}">${esc(l.batch || "batch")}</a>` : pname(l.supplier_id)}</td><td>${dstr(dayOf(l.received))}</td>
               ${c.perishable ? `<td>${dstr(l.best_before)}</td>` : ""}<td>${pMoney(c.key, u, l.price)}</td><td>${qty(l.received_qty, u)}</td>
               <td><b>${qty(l.stock, u)}</b></td><td class="${STATUS[l.status][0]}">${STATUS[l.status][1]}</td>
               ${c.fields.filter(f => f.level === "lot").map(f => `<td>${esc(fieldText(f, l.data[f.key]) ?? "–")}</td>`).join("")}</tr>`).join("")
@@ -326,7 +326,7 @@
             <tbody>${it.moves.map(m => `<tr><td>${fmtDate(m.ts)}</td><td>${esc(m.lot || "–")}</td><td>${MOVE[m.kind] || m.kind}</td>
               <td class="out">${m.qty > 0 ? "+" : ""}${qty(m.qty, u)}</td><td>${m.batch ? `<a href="#batches/${m.batch_id}">${esc(m.batch)}</a>`
                 : m.partner ? `<a href="#inventory/partners/${m.partner_id}">${esc(m.partner)}</a>`
-                : m.lab ? `<a href="#titration/${m.lab_id}">🧪 ${{ titration: "Titration", naoh_factor: "NaOH factor", ethanol_blank: "Ethanol blank" }[m.lab] || "Lab"}</a>` : ""}</td>
+                : m.lab ? `<a href="#titration/${m.lab_id}">${ico("titration")} ${{ titration: "Titration", naoh_factor: "NaOH factor", ethanol_blank: "Ethanol blank" }[m.lab] || "Lab"}</a>` : ""}</td>
               <td class="nm">${esc(m.note)}</td><td>${UNDO.includes(m.kind) ? `<button class="x need-write" data-undo="${m.id}" title="Delete this movement">✕</button>` : ""}</td></tr>`).join("")
               || '<tr><td colspan="7" class="hint">No movements yet.</td></tr>'}</tbody>
           </table></div>
@@ -574,7 +574,7 @@
     vi.innerHTML = `
       <section class="card">
         <div class="card-head"><div class="htitle"><a class="back" href="#inventory/trace">← Trace</a><span class="help" data-tip="${esc(TRACE_HELP)}">?</span></div>
-          <div class="headbtns"><a class="btnlink" href="/api/inventory/lots/${lid}/trace.xlsx">⬇ Recall report</a>
+          <div class="headbtns"><a class="btnlink" href="/api/inventory/lots/${lid}/trace.xlsx">${ico("save")} Recall report</a>
             <button id="trRecall" class="stop need-write">Recall: block all</button></div></div>
         <div class="bhead"><div class="ivname">${lotTxt(L.item, L.code)}</div>${L.blocked ? '<span class="pill bad">blocked</span>' : ""}</div>
         <dl class="ivinfo">

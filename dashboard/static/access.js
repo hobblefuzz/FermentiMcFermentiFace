@@ -51,7 +51,7 @@
             <li>Download the extension and open the file: Claude shows an install dialog.</li>
             <li>Paste the token there, install. Nothing else to set up.</li>
           </ol>
-          <div class="btns"><a class="btnlink" href="${MCPB}" download>⬇ Claude Desktop extension</a></div>
+          <div class="btns"><a class="btnlink" href="${MCPB}" download>${ico("save")} Claude Desktop extension</a></div>
           <div class="sub">The dashboard address <code>${esc(location.origin)}</code> is filled in; it can be changed in the dialog.</div>
         </div>
         <div class="mgroup"><h3>Claude Code</h3>
