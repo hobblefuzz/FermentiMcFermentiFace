@@ -1,59 +1,13 @@
-# Fermenter — Raspberry Pi Server
+# Dashboard
 
-Web/control server for the ESP32 fermenter. Receives telemetry, logs it, and
-serves the current setpoints (manual or from a running profile).
+Web page and server for sake batches, inventory, laboratory, tastings, the koji fermenter and the trackers.
+What it can do and how to install it (app, server, local web server): [main README](../README.md).
+This file: the details for running it and for connecting other programs.
 
-See [`../PROTOCOL.md`](../PROTOCOL.md) for the ESP32 ↔ Pi wire format.
-
-## Setup
-
-```bash
-cd dashboard
-python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-python3 server.py            # listens on 0.0.0.0:8080
-```
-
-Then open `http://<pi-ip>:8080/` for the live status page.
-
-## Setup on a server (Debian / Proxmox LXC)
-
-[`deploy/install.sh`](deploy/install.sh) sets everything up on a fresh Debian
-host: a `fermenter` system user, the code in `/opt/FermentiMcFermentiFace`, a
-venv and a `fermenter` systemd service. Run as root:
-
-```bash
-apt-get update && apt-get install -y curl
-curl -fsSL https://raw.githubusercontent.com/hobblefuzz/FermentiMcFermentiFace/main/dashboard/deploy/install.sh | sh
-```
-
-**Updating** = running the same command again (pull, refresh venv, restart).
-
-The service user has no sudo rights, so the dashboard's power buttons do nothing
-there — on a shared server you power the container from Proxmox instead.
-
-### Moving from a Pi to the server
-
-Everything stateful is in `data/` (log DB, profiles, running-profile state,
-settings, tracker config). The ESP32 keeps running its profile on its own
-meanwhile; only the readings during the switch are missing from the log.
-
-1. Set the container up with a **temporary IP** and run the installer; check the
-   (empty) dashboard opens. The Pi keeps running untouched.
-2. Stop the Pi's service (`sudo systemctl stop fermenter`) so the database is
-   closed, and copy `data/` over (e.g. `scp -r` or `tar` via your Mac).
-3. Shut the Pi down, give the container the **Pi's old IP** (the ESP32 and the
-   tracker have it in their `secrets.py` — this way nothing needs reflashing),
-   `chown -R fermenter: data/`, start the service.
-4. Rollback = stop the container, power the Pi back on. Its data is untouched.
-
-## ESP32 side
-
-Copy `../firmware/secrets_example.py` to `../firmware/secrets.py`, set `WIFI_SSID`, `WIFI_PASS`,
-`PI_HOST` (this Pi's IP) and `PI_PORT` (8080). Flash the firmware, then in the
-1602 menu: **Global → WiFi = ON**, and **Ext ctrl = ON** to let the Pi drive
-the setpoints.
+[Data](#data) · [Backup](#backup) · [Brewing water](#brewing-water) · [Costs](#costs) ·
+[Water additions](#water-additions-in-the-moromi) · [API & access](#api--access) · [Claude (MCP)](#claude-mcp) ·
+[Integrations](#integrations-untested) · [API](#api-quick-reference) · [Tests](#tests) ·
+[Safe shutdown](#safe-shutdown-raspberry-pi) · [Moving the server](#moving-to-another-server)
 
 ## Data
 
@@ -79,10 +33,11 @@ the setpoints.
 ## Backup
 
 System → Backup (`backup.py`). A backup is one ZIP file: all databases of `data/`
-(copied consistently while the server runs) and all settings files except access
-(`auth.json`) and the integrations (`integrations.json`), plus `manifest.json` with checksums.
+(copied consistently while the server runs) and all settings files, plus `manifest.json` with checksums.
+Not in it: API tokens (`auth.json`) and the passwords for other systems (`integrations.json`, `notify.json`,
+`ha_source.json`).
 
-- **Download** — `⬇ Download backup`; save it on a PC, phone or cloud drive
+- **Download** — *Download backup*; save it on a PC, phone or cloud drive
 - **USB stick** (Raspberry Pi) — once a day from a set hour: mount the stick, write the
   backup to `fermenter-backups/`, keep the newest *n* (default 30), unmount; no stick or
   an error: retried every hour, shown on the card
@@ -164,38 +119,41 @@ Water added between two measurements (an addition without rice, `sake/analysis.p
 
 ## API & access
 
-System → API & access (`auth.py`).
+*System → Accounts & access* and *Users* (`auth.py`, `accounts.py`). Before the first account the dashboard is open to
+everyone in the network. Setting up the first account (an admin) makes the login mandatory.
 
-| | |
+| Role | May |
 |---|---|
-| **Protect the dashboard** | off (default): open to everyone in the network. On: every request needs a token or, in the browser, the dashboard password (login lasts 30 days) |
-| **Password** | at least 8 characters; changing it ends all other browser sessions |
-| **API tokens** | name + scope `read` or `read + write`; shown once at creation, stored as a hash; delete = revoked at once |
-| **Devices** | ESP32 (`POST /api/poll`) and tracker nodes (`POST /api/track`, `/api/track/ping`) need no token |
+| **read only** | see everything |
+| **read & document** | also log: measurements, analyses, notes, additions, pressing, steps, rice lots, finished tasks, tastings, lab records, timers; edits and deletes only its own entries |
+| **read & write** | everything in brewing, inventory, sensory and the devices |
+| **admin** | also accounts and system settings |
 
-- Send a token as `Authorization: Bearer fmc_…`; GET requests also take `?token=fmc_…`
-  (e.g. a calendar subscription)
-- A token is checked whenever one is sent, also with protection off: unknown → 401,
-  `read` token on a changing request → 403. Read tokens may also use the computing POSTs
+- Accounts are deactivated, not deleted: their names stay in the change log
+- **API tokens** belong to an account and have at most its role; shown once, stored as a hash; deleted = revoked at once
+- Send a token as `Authorization: Bearer fmc_…`; GET requests also take `?token=fmc_…` (e.g. a calendar subscription)
+- Unknown token → 401, not allowed → 403. Read tokens may also use the computing POSTs
   (`/api/sake/calc`, `/api/sake/rice`, `/api/batches/<id>/preview`, `/api/water/calc`)
-- Tokens cannot manage access (`/api/auth/…`, except `whoami` and `status`)
-- Changes made with a token are logged as `token:<name>` (`created_by` / `updated_by`, audit log)
+- Tokens cannot manage access (`/api/auth/…`, `/api/users`), except `whoami` and `status`
+- Changes made with a token are logged as `<login> (token <name>)`
+- ESP32 (`POST /api/poll`) and trackers (`POST /api/track`, `/api/track/ping`) need no login
 - All endpoints: `/api/docs` (page), `/api/openapi.json` (OpenAPI 3.1)
-- Password forgotten — on the server, in `dashboard/`:
+- Password forgotten: an admin sets a new one under *Users*. The admin's own, on the server:
 
 ```bash
-sudo -u fermenter venv/bin/python auth.py off
+cd /opt/FermentiMcFermentiFace/dashboard && runuser -u fermenter -- venv/bin/python auth.py password <login>
 ```
 
 ## Claude (MCP)
 
-Claude reads the batches, fermenter and trackers; with a `read + write` token it can also
-log measurements, notes, additions and finished tasks. The tools run in the dashboard
-(`mcp_server.py`, endpoint `/mcp`). Set-up: System → API & access → *Connect Claude*.
+Claude reads the batches, fermenter and trackers. With a **read & document** token it also logs
+measurements, notes, additions and finished tasks, with a **read & write** token it also brings in
+recipes, batches, inventory and tastings from own files. The tools run in the dashboard
+(`mcp_server.py`, endpoint `/mcp`). Set-up: *System → Accounts & access → Connect Claude*.
 
 | Client | Set-up |
 |---|---|
-| **Claude Desktop** (Mac, Windows) | create a token → *⬇ Claude Desktop extension* → open the file → paste the token in the install dialog |
+| **Claude Desktop** (Mac, Windows) | create a token → *Claude Desktop extension* → open the file → paste the token in the install dialog |
 | **Claude Code** | `claude mcp add --scope user --transport http fermenter http://<host>:8080/mcp --header "Authorization: Bearer fmc_…"` |
 | other MCP clients | `http://<host>:8080/mcp`, Streamable HTTP, header `Authorization: Bearer fmc_…` |
 
@@ -220,9 +178,16 @@ log measurements, notes, additions and finished tasks. The tools run in the dash
 | `add_note` ✎ | a note in the batch log |
 | `complete_task` ✎ | mark a schedule task done |
 | `log_addition` ✎ | what went in at a stage: water, kakemai, koji, rice lots, extras |
+| `import_guide` | how to bring in own files: procedure, units, fields, what is there already, what to ask |
+| `check_import` ✎✎ | tries an import without writing: every problem with its place, computed values to compare |
+| `import_data` ✎✎ | writes it, all or nothing; same names are skipped |
+| `undo_import` ✎✎ | takes one of the last 30 imports back, except what was changed or used since |
 
-✎ = only with a `read + write` token. Batch: name, part of it or id; none = the only running
-batch. Changes appear in the change log as `token:<name>`.
+✎ = from **read & document** on, ✎✎ = from **read & write** on. Batch: name, part of it or id; none = the
+only running batch. Changes appear in the change log as `<login> (token <name>)`.
+
+The import without Claude: `POST /api/import/sheet` (`?dry=1` only checks); the fields are in the text of
+`import_guide` (`import_guide.py`, `sake/sheet.py`).
 
 ## Integrations (untested)
 
@@ -326,37 +291,35 @@ cd dashboard && python3 -m unittest discover -s tests -v
 `sake/` holds the brewing calculations; the tests check them against the
 results of the brewing spreadsheet. The API tests need Flask.
 
-## Safe shutdown (dashboard button)
+## Safe shutdown (Raspberry Pi)
 
-The **System** card in the dashboard has *Herunterfahren* / *Neustart* buttons so
-you never need SSH to power the Pi down safely. The server runs `sudo poweroff`
-/ `sudo reboot`, so the service user needs a password-less sudo rule for exactly
-those two commands.
+*System → Reboot / Shut down* switch off a Raspberry Pi that only runs the dashboard. The server runs
+`sudo reboot` / `sudo poweroff`; the service user needs a sudo rule without password for exactly these two commands.
 
 Check the paths first, then add the rule:
 
 ```bash
 which poweroff reboot          # usually /usr/sbin/poweroff, /usr/sbin/reboot
-echo "pi ALL=(ALL) NOPASSWD: /usr/sbin/poweroff, /usr/sbin/reboot" \
+echo "fermenter ALL=(ALL) NOPASSWD: /usr/sbin/poweroff, /usr/sbin/reboot" \
   | sudo tee /etc/sudoers.d/fermenter
 sudo chmod 440 /etc/sudoers.d/fermenter
 sudo visudo -c                 # syntax check ("... parsed OK")
 ```
 
-Replace `pi` with your username if different, and adjust the paths if `which`
-shows something else. After that, restart the service and the buttons work.
+Replace `fermenter` if the dashboard runs as another user, and the paths if `which` shows others.
+Then restart the service.
 
 Without that rule (e.g. on the server container, where the service runs without
 sudo) the buttons are disabled with a note; restart the host directly there.
 After a reboot the page reloads by itself once the server answers again.
 
-## Autonomy
+## Moving to another server
 
-The Pi is **not** a dependency. When a profile starts, the server pushes the curve
-and its absolute start time into the ESP32's flash; the ESP32 keeps running the
-schedule on its own if the Pi becomes unreachable, and resumes at the correct step
-after a reboot or power cut. While the Pi is reachable it is authoritative — a
-`prof_ver` handshake re-sends the curve after edits. Both sides persist their run
-state, so a server restart picks the profile back up instead of losing it.
+Everything stored is in `dashboard/data`. The ESP32 keeps running its profile meanwhile; only the readings during the
+switch are missing.
 
-See [`../PROTOCOL.md`](../PROTOCOL.md) and the root [`README.md`](../README.md).
+1. Install the new server under a temporary IP address and check that the empty dashboard opens.
+2. Old server: *System → Backup → Download backup*, then stop its service (`systemctl stop fermenter`).
+3. New server: *System → Backup → Restore*. Accounts come along; API tokens and the
+   passwords for other systems (integrations, notifications, Home Assistant) do not: enter them again.
+4. Give the new server the old IP address: ESP32 and tracker have it in their `secrets.py`.

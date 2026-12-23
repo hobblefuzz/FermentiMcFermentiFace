@@ -11,7 +11,7 @@ tracker) starts switched off.
 | Start | `FermentiMcFermentiFace.app` | `FermentiMcFermentiFace\FermentiMcFermentiFace.exe` | `FermentiMcFermentiFace/FermentiMcFermentiFace` |
 | Shown in | the app's window | the app's window (WebView2, part of Windows 10/11) | the default browser, plus a small window: Open dashboard, Data folder, Quit |
 | Data | `~/Library/Application Support/FermentiMcFermentiFace` | `%APPDATA%\FermentiMcFermentiFace` | `~/.local/share/FermentiMcFermentiFace` |
-| First start (not signed) | right-click → Open, or System Settings → Privacy & Security → Open anyway | SmartScreen: More info → Run anyway | — |
+| First start (not signed) | open it once, then System Settings → Privacy & Security → Open Anyway | More info → Run anyway; not possible with Smart App Control on | — |
 
 - `FMCFF_DATA` sets another data folder; the log is `desktop.log` there.
 - The app's window has the menu Dashboard: Open in browser, Show data folder.
@@ -23,6 +23,7 @@ tracker) starts switched off.
 - Access: 127.0.0.1 only, with the app's key (`desktop.key` in the data
   folder, see `desktop_mode.py`); API tokens work as on the server.
 - Exports and backups ask where to save; a restored backup restarts the app.
+- The first start in detail: [main README](../../README.md#a--desktop-app).
 - Not in the app: shutdown / reboot of the host.
 - Data from the server: download a backup there, restore it in the app
   (System → Backup); single batches and templates via their JSON export / import.
