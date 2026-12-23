@@ -36,7 +36,7 @@ the recipe's schedule names every step with its temperature.
 - The rows after *Tomezoe* have no rice and water: they are the later steps with their planned day.
 
 Below: additions such as lactic acid and yeast, targets, process and schedule. Leave them as they are for the first batch.
-**Save** if you changed something.
+**Save** if you changed something. All fields: [chapter 4](04-recipes-and-planning.md).
 
 ## 2. Create and start the batch
 
@@ -78,7 +78,7 @@ Amounts of kakemai and koji are **dry rice**. If you weigh the steamed rice, cre
 - The weight gain shows whether the rice took up as much water as planned.
 - In the addition, choose the lot under *From lot*: then you enter the steamed weight and the dashboard computes the dry rice.
 
-Skip this step if you do not weigh the rice after soaking and steaming.
+Skip this step if you do not weigh the rice after soaking and steaming. More: [chapter 5](05-rice-and-koji.md).
 
 ## 5. Follow the schedule
 
@@ -131,7 +131,7 @@ below a value are its uncertainty.
 | *Molality … close to the yeast's limit* | much sugar and alcohol dissolved, the yeast has a hard time | adding water |
 | *Baumé levels out above the target* | at this pace the target is not reached | temperature, target |
 
-The dashboard only points these out. What to do is your decision.
+The dashboard only points these out. What to do is your decision. More: [chapter 6](06-following-the-moromi.md).
 
 ## 8. Press
 
@@ -149,7 +149,7 @@ Same card, in the order you do it:
 ![Table of the steps after pressing with the volume left in the tank](img/first_after.png)
 
 - **+ Dilution:** water down to the bottling strength. The form shows how much it takes in total.
-- **+ Step:** racking, filtration, pasteurisation, maturation, bottling, each with the volume left.
+- **+ Step:** racking, filtration, pasteurisation, maturation, bottling, each with the volume left. More: [chapter 7](07-pressing-to-bottle.md).
 
 ## 10. Taste and finish
 
@@ -158,7 +158,7 @@ Same card, in the order you do it:
 ![Yield: litres, ABV, kasu and the diluted sake](img/first_yield.png)
 
 **+ Tasting:** fill in what you notice, everything may stay empty. Taste again after weeks and months; the card shows how the sake
-develops.
+develops. More: [chapter 8](08-tasting-and-analysis.md).
 
 ![Tastings with taste profile and aroma wheel](img/first_tasting.png)
 

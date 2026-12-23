@@ -16,6 +16,8 @@ from __future__ import annotations
 import math
 import re
 
+from . import finishing
+
 GRADES = [  # key, label
     ("futsushu", "Futsūshu (table sake)"), ("honjozo", "Honjōzō"), ("tokubetsu_honjozo", "Tokubetsu honjōzō"),
     ("ginjo", "Ginjō"), ("daiginjo", "Daiginjō"), ("junmai", "Junmai"), ("tokubetsu_junmai", "Tokubetsu junmai"),
@@ -68,15 +70,16 @@ def clean(body) -> tuple[dict | None, str | None]:
     return {"name": name, "data": out, "note": str(b.get("note") or "").strip()[:2000]}, None
 
 
-def latest_analysis(events: list[dict]) -> dict:
+def latest_analysis(events: list[dict], settings: dict | None = None) -> dict:
     """Per value the latest of a batch's analyses of the finished sake (kind
-    "analysis", sake/finishing.py), with when it was measured."""
-    out = {}
-    for e in sorted((e for e in events if e.get("kind") == "analysis"), key=lambda e: (e["ts"], e.get("id") or 0)):
-        for k in ANALYSIS:
-            if (e.get("data") or {}).get(k) is not None:
-                out[k] = e["data"][k]
-                out["ts"] = e["ts"]
+    "analysis", sake/finishing.py), with when it was measured. As in the batch:
+    the SMV from any reading of the density, the ABV also from Brix and SG
+    (settings: the batch's, for its calibration offsets)."""
+    st = settings or {}
+    latest = finishing.summary(events, st.get("brix_offset") or 0.0, st.get("abv_offset") or 0.0)["latest"]
+    out = {k: round(latest[k]["value"], 2) for k in ANALYSIS if k in latest}
+    if out:
+        out["ts"] = max(latest[k]["ts"] for k in out)
     return out
 
 

@@ -119,10 +119,14 @@ class Demo:
         ev("step", 60, step="bottling", bottles=[{"size_ml": 720, "count": 7}], lot=f"L-{bid}")
         ev("analysis", 40, sample="genshu", density_by="sg", sg=round(.996 + .002 * k, 4), abv_by="measured",
            abv_method="ebulliometer", abv=round(16.1 + .2 * k, 1), acidity=round(1.5 + .15 * k, 2), amino=1.3, ph=4.3)
-        for d, r in ((61, 7), (90, 7.5 + .25 * k)):
+        nose = 3.5 - .4 * k                                             # from aromatic to restrained
+        for d, r, old in ((61, 7, 0), (90, 7.5 + .25 * k, .5)):
             if d < start:
-                ev("tasting", d, taster="Example", serve_c=10, condition="clean", rating=r, aromas=["banana", "rice"],
-                   scores={"sweet": 2.5, "acid": 2, "umami": 3, "bitter": 1, "astringent": 1, "body": 3, "aroma": 3})
+                ev("tasting", d, taster="Example", sample="bottled", serve_c=10, look="clear", clarity="bright", colour_int="pale",
+                   colour="yellow", condition="clean", quality="good", finish_style="kire", rating=r,
+                   aromas=[["banana", "melon", "steamed_rice"], ["pear", "steamed_rice", "koji"], ["cereal", "nuts", "caramel"]][k % 3],
+                   scores={"nose": nose - old, "sweet": 2.5 - old, "acid": 2 + .2 * k, "umami": 2.5 + old, "bitter": 1.5 - old,
+                           "astringent": 1.5 - old, "body": 2 + .25 * k, "alcohol": 2.5, "intensity": 3, "finish": 2.5 + old})
         self.api("POST", p + "/finish", {"ts": t0 + 62 * DAY})
 
     # ------------------------------------------------------------ the rest
@@ -132,9 +136,10 @@ class Demo:
             "brewery": "Example Brewery", "region": "Hyogo", "polish_pct": 45, "abv": 16, "smv": 3, "acidity": 1.4,
             "size_ml": 720, "price": 32, "source": "Example Shop"}, "note": "Bought on a trip."})["sake"]["id"]
         api("POST", f"/api/sensory/sakes/{s}/tastings", {"ts": now - 2 * DAY, "data": {
-            "rating": 8, "aromas": ["melon", "pear"], "scores": {"sweet": 2, "acid": 1.5, "umami": 2, "body": 2, "aroma": 4}}})
+            "rating": 8, "aromas": ["melon", "pear"], "scores": {"nose": 4, "sweet": 2, "acid": 1.5, "umami": 2, "bitter": 1, "astringent": .5,
+                                                                   "body": 2, "alcohol": 2.5, "intensity": 3, "finish": 2}}})
         ref = api("POST", "/api/references", {"name": "Example course", "points": [
-            {"mday": 1, "baume": 8}, {"mday": 10, "baume": 3, "abv": 11}, {"mday": 20, "baume": .5, "abv": 16}]})["id"]
+            {"mday": 1, "baume": 8, "abv": 1.5}, {"mday": 10, "baume": 3, "abv": 11}, {"mday": 20, "baume": .5, "abv": 16}]})["id"]
         api("PUT", f"/api/batches/{self.id['running']}/reference", {"reference": ref})
         prof = api("POST", "/api/water/profiles", {"name": "Example profile", "from": "okuda2022"})["id"]
         api("PUT", "/api/brewing/instruments", {"tares": [{"name": "Bowl", "g": 250}, {"name": "Cloth", "g": 58}],

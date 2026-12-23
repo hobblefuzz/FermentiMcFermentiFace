@@ -285,7 +285,8 @@ The tracker for the tank: **[`tracker/README.md`](tracker/README.md)**.
 | [`PROTOCOL.md`](PROTOCOL.md) | Messages between ESP32 and server |
 | [`CHANGELOG.md`](CHANGELOG.md) | Versions |
 
-**[Manual](docs/manual/README.md)**: quick tour, a first batch from the recipe to the tasting, glossary, troubleshooting; further chapters follow.
+**[Manual](docs/manual/README.md)**: quick tour, a first batch from the recipe to the tasting, a chapter for each step from the recipe to the bottle,
+glossary, troubleshooting; further chapters follow.
 
 ## Help and feedback
 

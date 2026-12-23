@@ -185,7 +185,7 @@ def sensory_batch(bid):
             return BR._err("no such batch", 404)
         b = BR._batch(row, full=False)
         events = BR._events(c, bid)
-        return jsonify(BR.B._finite({"batch": b, "analysis": SN.latest_analysis(events),
+        return jsonify(BR.B._finite({"batch": b, "analysis": SN.latest_analysis(events, b["settings"]),
                                      "tastings": BR._stamp(_summary(events), events)}))
 
 
@@ -208,7 +208,7 @@ def _compare_item(c, key: str) -> dict | None:
     b = BR._batch(row, full=False)
     events = BR._events(c, b["id"])
     return {"key": key, "kind": "batch", "id": b["id"], "name": b["name"], "data": {}, "status": b["status"],
-            "started": b["started"], "figures": SN.latest_analysis(events), "figures_from": "analysis",
+            "started": b["started"], "figures": SN.latest_analysis(events, b["settings"]), "figures_from": "analysis",
             "tastings": {k: v for k, v in _summary(events).items() if k != "vocab"}}
 
 

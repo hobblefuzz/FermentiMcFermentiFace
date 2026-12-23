@@ -13,6 +13,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 
+from sake import finishing as FN        # noqa: E402
 from sake import sensory as SN         # noqa: E402
 
 try:
@@ -41,6 +42,16 @@ class Sensory(unittest.TestCase):
               {"id": 3, "ts": 30, "kind": "tasting", "data": {"rating": 7}}]
         self.assertEqual(SN.latest_analysis(ev), {"abv": 15.5, "smv": 2.0, "ph": 4.3, "ts": 20})
         self.assertEqual(SN.latest_analysis([]), {})
+
+    def test_latest_analysis_computed(self):
+        """As the batch shows them: SMV from an SG reading, ABV from Brix and SG with the batch's offsets."""
+        ev = [{"id": 1, "ts": 10, "kind": "analysis", "data": {"sg": 0.996, "brix": 12.0, "density_by": "sg", "abv_by": "brix_sg"}}]
+        st = {"brix_offset": 0.1, "abv_offset": 0.5}
+        row = FN.analysis_row(ev[0], 0.1, 0.5)
+        got = SN.latest_analysis(ev, st)
+        self.assertEqual(got, {"abv": round(row["abv"], 2), "smv": round(row["smv"], 2), "ts": 10})
+        self.assertGreater(got["smv"], 5)
+        self.assertNotEqual(got["abv"], SN.latest_analysis(ev)["abv"])
 
     @unittest.skipIf(flask is None, "Flask not installed")
     def test_api(self):

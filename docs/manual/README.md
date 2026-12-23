@@ -9,11 +9,11 @@ How to work with the dashboard, for home brewers and small breweries. Installati
 | 2 | [Your first batch](02-first-batch.md) | One batch from the recipe to the tasting |
 | 3 | [Glossary](03-glossary.md) | Sake terms, measured values, words of the dashboard |
 | | **Working with it** | |
-| 4 | Recipes and planning | *in preparation* |
-| 5 | Rice and koji | *in preparation* |
-| 6 | Following the moromi | *in preparation* |
-| 7 | Pressing to bottle | *in preparation* |
-| 8 | Tasting and analysis | *in preparation* |
+| 4 | [Recipes and planning](04-recipes-and-planning.md) | Templates, additions, targets, schedule, stock |
+| 5 | [Rice and koji](05-rice-and-koji.md) | Rice lots, weights, timers, koji runs |
+| 6 | [Following the moromi](06-following-the-moromi.md) | Measuring, forecast, reference courses, warnings |
+| 7 | [Pressing to bottle](07-pressing-to-bottle.md) | Pressing, dilution, pasteurisation, bottling |
+| 8 | [Tasting and analysis](08-tasting-and-analysis.md) | Analyses, tastings, comparing sakes and batches |
 | 9 | Water | *in preparation* |
 | 10 | Inventory, costs and trace | *in preparation* |
 | 11 | Laboratory | *in preparation* |
