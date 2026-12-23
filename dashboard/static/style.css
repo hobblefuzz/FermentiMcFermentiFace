@@ -826,7 +826,8 @@ body:not(.pro) .proonly { display:none !important; }
 .trq input { width:100%; }
 #bTrace table a, #view-inventory .ivinfo a, #view-water table a, #view-water .sub a, table.ccons a { color:var(--accent); }
 .cursel { display:flex; align-items:center; gap:8px; }
-.cursel select { width:auto; min-width:80px; }
+.cursel select { width:auto; min-width:80px; background:var(--input); border:1px solid var(--field); color:var(--fg);
+  border-radius:9px; padding:.45rem .55rem; }
 #cuBox .cuopt { display:flex; align-items:center; gap:8px; margin:6px 0; font-size:14px; }
 #cuBox .cuopt input[type=number] { width:100px; }
 #view-water [data-mksalt] { white-space:nowrap; }
@@ -1080,7 +1081,7 @@ table.cormat td.mx[data-x]:hover { outline:2px solid var(--fg); }
 .pzlink .btns { margin:0; }
 .pzbox { margin:.6rem 0; padding:.7rem; background:var(--well); border:1px solid transparent; border-radius:14px; }
 table.pztable { width:auto; }
-table.pztable input { width:5.2rem; }
+table.pztable input { width:5.2rem; background:var(--input); border:1px solid var(--field); color:var(--fg); border-radius:9px; padding:.45rem .55rem; }
 table.pztable input.txt { width:7rem; min-width:0; }
 table.pztable td.pzm { text-align:right; min-width:3.5rem; font-variant-numeric:tabular-nums; }
 table.pztable tr.bad td { background:var(--fault-bg); }

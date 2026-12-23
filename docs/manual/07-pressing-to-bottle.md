@@ -47,7 +47,7 @@ If the yield is off in the same direction every time, change *Expected yield* in
 2. Enter the water you really added; add it in two or three portions and stir.
 3. Measure again: **ABV measured afterwards**.
 
-Water with little iron and manganese, best the brewing water. Diluting several sakes to one target: *Calculators → Blending*.
+Water with little iron and manganese, best the brewing water. Diluting several sakes to one target: *Calculators → [Blending](11-laboratory.md#blending)*.
 
 ## Racking and filtration
 

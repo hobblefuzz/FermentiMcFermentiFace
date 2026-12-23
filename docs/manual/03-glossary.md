@@ -77,7 +77,7 @@
 | **PU** | – | pasteurisation units: effect of temperature and time together; 1 PU = about 1 minute at 60 °C |
 | **SD** | | standard deviation, the usual spread around a mean |
 
-The formulas come in chapter 12 (*in preparation*).
+The formulas: [chapter 12](12-how-values-are-computed.md).
 
 ## Tasting
 

@@ -23,7 +23,7 @@ Two readings of the same sample are enough: **density** and **Brix**. Everything
 
 - A new measurement starts with the ways of the last one.
 - **+ ABV measured as a comparison** keeps both values. From several pairs, *Settings* proposes an ABV offset.
-- *Acids* takes acidity and amino acidity; **Titrate …** leads through a complete titration.
+- *Acids* takes acidity and amino acidity; **Titrate …** leads through a complete [titration](11-laboratory.md#titration).
 - *Exclude from ΔBé and forecast* for a sample that went wrong. The value stays in the table.
 
 **For comparable values:** same time of day, stirred first, filtered, free of carbon dioxide, sample at the instrument's temperature.

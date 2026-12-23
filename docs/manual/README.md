@@ -14,12 +14,12 @@ How to work with the dashboard, for home brewers and small breweries. Installati
 | 6 | [Following the moromi](06-following-the-moromi.md) | Measuring, forecast, reference courses, warnings |
 | 7 | [Pressing to bottle](07-pressing-to-bottle.md) | Pressing, dilution, pasteurisation, bottling |
 | 8 | [Tasting and analysis](08-tasting-and-analysis.md) | Analyses, tastings, comparing sakes and batches |
-| 9 | Water | *in preparation* |
-| 10 | Inventory, costs and trace | *in preparation* |
-| 11 | Laboratory | *in preparation* |
+| 9 | [Water](09-water.md) | Waters, target profiles, salts |
+| 10 | [Inventory, costs and trace](10-inventory-costs-trace.md) | Lots, shopping list, costs per litre, recall |
+| 11 | [Laboratory](11-laboratory.md) | Instruments, quick analysis, blending, pasteurisation, titration |
 | | **Background** | |
-| 12 | How the values are computed | *in preparation* |
-| 13 | Yeast | *in preparation* |
+| 12 | [How the values are computed](12-how-values-are-computed.md) | All formulas with example and source |
+| 13 | [Yeast](13-yeast.md) | How much, rehydrating, values from makers and literature |
 | | **Running it** | |
 | 14 | People and backup | *in preparation* |
 | 15 | Connections | *in preparation* |

@@ -285,7 +285,7 @@ The tracker for the tank: **[`tracker/README.md`](tracker/README.md)**.
 | [`CHANGELOG.md`](CHANGELOG.md) | Versions |
 
 **[Manual](docs/manual/README.md)**: quick tour, a first batch from the recipe to the tasting, a chapter for each step from
-the recipe to the bottle, glossary, troubleshooting; further chapters follow.
+the recipe to the bottle, water, inventory, laboratory, all formulas with their sources, yeast, glossary, troubleshooting.
 
 ## Help and feedback
 

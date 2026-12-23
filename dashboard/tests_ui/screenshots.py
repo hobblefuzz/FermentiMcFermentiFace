@@ -307,8 +307,129 @@ def tasting(browser, url, demo, ids):
     c.close()
 
 
+def waters(browser, url, demo, ids):
+    """Chapter 9: the water calculator for a template, a target profile."""
+    c, api = Camera(browser, url, demo, ids), demo.api
+    for i in api("GET", "/api/inventory")["items"]:              # two waters of the example and the distilled one
+        if i["category"] == "water" and i["name"].startswith("Distilled"):
+            api("PUT", f"/api/inventory/items/{i['id']}", {**i, "price": .25})
+        elif i["category"] == "water":
+            api("DELETE", f"/api/inventory/items/{i['id']}")
+    known = {"NO3": 2, "Fe": .005, "Mn": .002, "Si": 8}
+    made = []
+    for name, kind, price, vals in (
+            ("Example tap water", "tap", .003, {"Ca": 62, "Mg": 7, "Na": 21, "K": 2.4, "Cl": 34, "SO4": 41, "HCO3": 172, "pH": 7.6}),
+            ("Example soft water", "bottled", .35, {"Ca": 6, "Mg": 1.4, "Na": 4, "K": .7, "Cl": 5, "SO4": 7, "HCO3": 16, "pH": 6.8})):
+        made.append(api("POST", "/api/inventory/items", {"category": "water", "name": name, "unit": "L", "price": price,
+                                                          "data": {"kind": kind, "analysis": "Example", **known, **vals}})["id"])
+    for key, formula, name, price in (("epsom", "MgSO4·7H2O", "Epsom salt MgSO4·7H2O", 9), ("k2so4", "K2SO4", "Potassium sulfate K2SO4", 24),
+                                      ("gypsum", "CaSO4·2H2O", "Gypsum CaSO4·2H2O", 8), ("nacl", "NaCl", "Table salt NaCl", 2)):
+        made.append(api("POST", "/api/inventory/items", {"category": "chem", "name": name, "unit": "g", "price": price,
+                                                          "data": {"kind": "salt", "formula": formula, "water_salt": key}})["id"])
+    api("PUT", "/api/water/settings", {"salts": ["epsom", "k2so4", "gypsum", "nacl"]})
+    c.open(f"water/calc/template/{ids['template']}")
+    c.w.settle(quiet=900)
+    c.shot("water_input", card("Water calculator"))
+    c.shot("water_result", card("Suggestions"))
+    c.open("water/profile/okuda2022")
+    c.shot("water_profile", card("Limits"))
+    for i in made:
+        api("DELETE", f"/api/inventory/items/{i}")
+    c.close()
+
+
+def stock(browser, url, demo, ids):
+    """Chapter 10: the inventory, a lot, the costs of a batch, the trace of a lot (pro mode)."""
+    c, api = Camera(browser, url, demo, ids), demo.api
+    items = {i["name"]: i for i in api("GET", "/api/inventory")["items"]}
+    lot = lambda name, k=-1: items[name]["lots"][k]["id"]
+    c.open("inventory")
+    c.shot("stock_list", "#view-inventory", height=900)
+    c.open(f"inventory/{ids['rice']}")
+    c.shot("stock_item", "#view-inventory")
+    c.click("#ivRec")
+    c.fill(lCode="R-103", lQty="25", lTotal="185")
+    c.shot("stock_receipt", "dialog[open]")
+    b = demo.batch("Junmai No. 6", start=36, days=16)
+    p, t0 = f"/api/batches/{b}", demo.now - 36 * DAY
+    ev = lambda kind, day, **data: api("POST", p + "/events", {"kind": kind, "ts": t0 + day * DAY, "data": data})
+    for e in api("GET", p + "/events"):                         # what went in, from lots
+        d = e["data"]
+        if e["kind"] == "rice":
+            d.update(inv_lot=lot("Yamada Nishiki 60 %"), **({"kin_g": 1.8, "kin_lot": lot("Koji-kin white")} if d["kind"] == "koji" else {}))
+        elif e["kind"] == "addition":
+            d["water_from"] = [{"inv_lot": lot("Example spring"), "ml": d["water_ml"]}]
+            if d["stage"] == "Moto":
+                d["extras"] = [{"name": "Lactic acid", "amount": 2.8, "unit": "g", "inv_lot": lot("Lactic acid 80 %")},
+                               {"name": "Yeast", "amount": 4.2, "unit": "g", "inv_lot": lot("Sake yeast No. 7 dry")}]
+        else:
+            continue
+        api("PUT", f"{p}/events/{e['id']}", {"kind": e["kind"], "ts": e["ts"], "data": d, "note": e.get("note") or ""})
+    ev("press", 33, volume_l=5, abv=16.8, kasu_g=1450)
+    ev("dilution", 34, water_ml=250, target_abv=16, water_from=[{"inv_lot": lot("Example spring"), "ml": 250}])
+    ev("consume", 34.5, rows=[{"inv_lot": lot("Filter paper"), "qty": 2}])
+    st = ev("step", 35, step="bottling", lot="L-6", pack=[{"inv_lot": lot("Bottle 720 ml clear"), "qty": 7}],
+            bottles=[{"size_ml": 720, "count": 7, "inv_item": "new"}])
+    sake = api("GET", f"/api/inventory/items/{st['data']['bottles'][0]['inv_item']}")["lots"][0]["id"]
+    api("POST", f"/api/inventory/lots/{sake}/moves", {"kind": "out", "qty": 4, "partner_id": ids["buyer"], "note": "DN 2"})
+    c.open(f"batches/{b}/costs")
+    c.shot("stock_costs", card("Costs"))
+    api("PUT", "/api/prefs", {"mode": "pro"})
+    c.open(f"inventory/trace/{lot('Yamada Nishiki 60 %')}")
+    c.shot("stock_trace", "#view-inventory")
+    c.open(f"batches/{b}/trace")
+    c.shot("stock_batch_trace", card("Trace"))
+    api("PUT", "/api/prefs", {"mode": "normal"})
+    c.close()
+
+
+def lab(browser, url, demo, ids):
+    """Chapter 11: pasteurisation, titration, the calculators."""
+    c, api = Camera(browser, url, demo, ids), demo.api
+    c.open("pasteur")
+    c.shot("lab_pasteur", card("Pasteurisation"))
+    c.shot("lab_hold", card("Hold at the peak"))
+    lot = lambda name, unit, code, qty: api("POST", "/api/inventory/items/%d/lots" % api("POST", "/api/inventory/items", {
+        "category": "chem", "name": name, "unit": unit, "data": {"kind": "reagent"}})["id"], {
+        "code": code, "qty": qty, "received": demo.now - 20 * DAY})["lots"][-1]["id"]
+    naoh, etoh = lot("NaOH solution 0.1 mol/L", "ml", "N-4", 1000), lot("Ethanol 96 %", "ml", "E-2", 1000)
+    khp = lot("KHP", "g", "K-1", 50)
+    rec = lambda kind, day, **data: api("POST", "/api/lab/records", {"kind": kind, "ts": demo.now - day * DAY, "data": data})
+    rec("naoh_factor", 9, naoh_lot=naoh, khp_lot=khp, rows=[{"mg": 172.4, "ml": 8.41}, {"mg": 171.0, "ml": 8.36}])
+    rec("ethanol_blank", 9, etoh_lot=etoh, naoh_lot=naoh, etoh_pct=96, rows=[.03, .04])
+    c.open("titration")
+    c.click("#tiNew")
+    c.fill(tfSample="Genshu", tfSmv="3", tfAbv="16", tfB1="1.52", tfB2="1.50", tfA1="1.36", tfA2="1.40")
+    c.w.settle(quiet=900)
+    c.shot("lab_titration", card("Titration"))
+    c.open("calc")
+    c.page.locator("input[name='qMode'][value='flask']").check()
+    c.page.select_option("#qFlask", "Pycnometer 10 ml")
+    c.fill(qBrix="13.8", qSample="27.33")
+    c.w.settle(quiet=900)
+    c.shot("lab_quick", card("Quick analysis"))
+    row = lambda i, **kw: [c.page.fill(f"#bdRows tr[data-i='{i}'] [data-c='{k}']", str(v)) for k, v in kw.items()]
+    row(0, name="Genshu", volume_l=5, abv=17.2, smv=2, acidity=1.7)
+    c.page.fill("[data-tg='abv']", "15.5")
+    c.w.settle(quiet=900)
+    c.shot("lab_blend", card("Blending"))
+    c.close()
+
+
+def yeast(browser, url, demo, ids):
+    """Chapter 13: the fields of a yeast, the row of the additions."""
+    c, api = Camera(browser, url, demo, ids), demo.api
+    item = next(i for i in api("GET", "/api/inventory")["items"] if i["name"] == "Sake yeast No. 7 dry")
+    api("PUT", f"/api/inventory/items/{item['id']}", {**item, "data": {"kind": "yeast", "species": "Saccharomyces cerevisiae", "strain": "Kyokai No. 7",
+                                                                        "form": "dry", "cfu_g": 1e10, "pitch_rate": 3e9}})
+    c.open(f"inventory/{item['id']}")
+    c.click("#ivEdit")
+    c.shot("yeast_item", "#ivHead")
+    c.close()
+
+
 MANUAL = {"tour": tour, "first": first_batch, "planning": planning, "rice": rice, "moromi_ch": moromi, "after": after,
-          "tasting": tasting}
+          "tasting": tasting, "waters": waters, "stock": stock, "lab": lab, "yeast": yeast}
 
 
 def readme(browser, url, ids, names):

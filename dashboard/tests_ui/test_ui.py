@@ -24,6 +24,10 @@ TABS = ("rice", "stages", "moromi", "product", "costs")
 # same id twice in the document: a page would find the element of another one
 TWICE = """() => { const n = {}; document.querySelectorAll('[id]').forEach(e => { if (!(e instanceof SVGElement)) n[e.id] = (n[e.id] || 0) + 1; });
   return Object.keys(n).filter(k => n[k] > 1); }"""
+# fields that still look like the browser's own: a style is missing
+PLAIN = """() => [...document.querySelectorAll('input, select, textarea')].filter(e => e.offsetParent
+  && !['radio', 'checkbox', 'file', 'range', 'color'].includes(e.type) && (getComputedStyle(e).borderStyle.includes('inset')
+  || e.tagName === 'SELECT' && getComputedStyle(e).borderRadius === '0px')).map(e => e.id || e.className || JSON.stringify(e.dataset))"""
 S = play = browser = ids = None
 
 
@@ -75,6 +79,7 @@ class EveryPage(Case):
                 self.assertGreater(len(w.shown()), 40, "the page is empty")
                 self.assertLessEqual(w.overflow(), 0, f"the page is wider than the window: {w.too_wide()}")
                 self.assertEqual(w.page.evaluate(TWICE), [])
+                self.assertEqual(w.page.evaluate(PLAIN), [], "fields without a style")
 
     def test_wide(self):
         self.look(WIDE)

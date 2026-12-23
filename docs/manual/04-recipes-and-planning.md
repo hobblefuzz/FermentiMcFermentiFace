@@ -55,7 +55,7 @@ Acids, salts, nutrients, yeast: everything besides rice, koji and water.
 | **per L total water** | acid, salts, nutrients | 0.484 g lactic acid per L |
 | **per L water at stage, per kg rice at stage** | doses that belong to one stage | salt only for the Moto |
 | **per kg total rice** | enzymes, nuruk | 100 g per kg |
-| **cells per kg total rice** | yeast | 1.2e10 cells per kg, 1e10 cells per g of dry yeast |
+| **cells per kg total rice** | [yeast](13-yeast.md) | 1.2e10 cells per kg, 1e10 cells per g of dry yeast |
 | **fixed amount** | anything | 1 sachet |
 
 - **Stage** shows where the schedule adds it. *Moto + 2 d* = two days after the Moto.
@@ -64,7 +64,7 @@ Acids, salts, nutrients, yeast: everything besides rice, koji and water.
   pitch rate and cell count along.
 - **Koji-kin** and **Rice from the inventory** below do the same for spores and rice.
 
-*Brewing water* in the next card holds a blend of waters, made with the [water calculator](../../dashboard/README.md#brewing-water).
+*Brewing water* in the next card holds a blend of waters, made with the [water calculator](09-water.md).
 
 ## Targets and process
 

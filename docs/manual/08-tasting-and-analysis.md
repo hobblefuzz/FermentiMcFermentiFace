@@ -1,6 +1,6 @@
 # 8 · Tasting and analysis
 
-[Manual](README.md) · [Pressing to bottle](07-pressing-to-bottle.md)
+[Manual](README.md) · [Pressing to bottle](07-pressing-to-bottle.md) · next: [Water](09-water.md)
 
 [Analyses](#analyses-of-the-sake) · [Tasting](#tasting) · [Reading the result](#reading-the-result) ·
 [Other sakes](#other-sakes) · [Batches side by side](#batches-side-by-side) · [What goes with what](#what-goes-with-what)
@@ -13,7 +13,7 @@
 
 - Same ways of measuring as in the moromi. They are separate, so they do not change course or forecast.
 - **Sample** says what was measured: genshu, diluted, stored, bottled.
-- **Acidity, amino acidity:** enter the values, or **Titrate …** for a complete titration.
+- **Acidity, amino acidity:** enter the values, or **Titrate …** for a complete [titration](11-laboratory.md#titration).
 - **\*** = computed, for example SMV from the density.
 
 The **map** shows sweetness and acidity together: left sweet, right dry, top rich, bottom light. The cross at SMV 0 and acidity 1.4 is only

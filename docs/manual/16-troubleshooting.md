@@ -1,6 +1,6 @@
 # 16 · Questions and troubleshooting
 
-[Manual](README.md)
+[Manual](README.md) · [Yeast](13-yeast.md)
 
 [Installing and starting](#installing-and-starting) · [Opening the page](#opening-the-page) ·
 [Batches](#batches) · [Measurements and forecast](#measurements-and-forecast) · [Inventory and costs](#inventory-and-costs) ·
