@@ -54,11 +54,7 @@
   const tsOf = s => s ? new Date(s + "T12:00:00").getTime() / 1000 : null;
   const flags = fl => fl.map(f => `<span class="ivflag ${FLAG[f][0]}">${FLAG[f][1]}</span>`).join(" ");
   const back = `<a class="back" href="#inventory">← Inventory</a>`;
-  // the head of a page below the inventory: back, title, its buttons
-  const head = (title, { help = "", btns = "", to = "#inventory", name = "Inventory", sub = "" } = {}) => `<div class="batchhd subhd">
-      <a class="iconbtn" href="${to}" title="${name}" aria-label="Back: ${name}">${ico("back")}</a>
-      <div class="bhtxt"><h1 class="ivname">${title}${help ? `<span class="help" data-tip="${esc(help)}">?</span>` : ""}</h1>${sub ? `<p class="hint">${sub}</p>` : ""}</div>
-      ${btns ? `<div class="bhact headbtns">${btns}</div>` : ""}</div>`;
+  const head = (title, o = {}) => pageHead(title, { to: "inventory", name: "Inventory", ...o });
   // the cells of table.rows (style.css): on the phone a row is name | value over a line of small print
   const td = (k, html, label = "") => `<td class="rw-${k}${html === "–" || html === "" ? " nil" : ""}"${label ? ` data-l="${label}"` : ""}>${html}</td>`;
   const main = (name, small = "") => `<td class="rw-m">${name}${small ? `<div class="sub">${small}</div>` : ""}</td>`;
@@ -303,8 +299,7 @@
         ${head(esc(it.name), { sub: `<span class="pill">${esc(c.label)}</span> ${flags(st.flags)}`,
           btns: `${cellar && it.sake && st.stock > 0 ? `<button id="ivDrink" class="go need-doc">${ico("bottle")}Drink one</button>` : ""}
             <button id="ivEdit" class="need-write">Edit</button>
-            <details class="menu need-write"><summary class="iconbtn" title="More" aria-label="More actions">${ico("more")}</summary>
-              <div class="menubox"><button id="ivDel" class="danger">Delete …</button></div></details>` })}
+            ${moreMenu('<button id="ivDel" class="danger">Delete …</button>', "need-write")}` })}
         <section class="card" id="ivHead">
           ${drunk ? `<div class="ckdone">✓ One bottle booked as drunk. <a class="btnlink go" href="#sensory/${it.sake.id}/taste">${ico("sensory")} Taste now</a>
             <button id="ivUndoDrink">Undo</button></div>` : ""}
@@ -314,7 +309,7 @@
             ${c.perishable ? tile("Next " + BB.toLowerCase(), dstr(st.next_best_before), "") : ""}
             ${tile("Last price", st.last_price != null ? pMoney(c.key, u, st.last_price) : "–", `per ${pr}`)}
           </div>
-          <dl class="ivinfo">${info.map(([k, x]) => `<div><dt>${k}</dt><dd>${x}</dd></div>`).join("")}</dl>
+          ${infoList(info)}
           ${it.note ? `<p class="hint">${esc(it.note)}</p>` : ""}
         </section>
         <section class="card">
@@ -581,13 +576,12 @@
     const tile = (lbl, val, sub) => `<div class="stat"><div class="lbl">${lbl}</div><div class="val">${val}</div><div class="sub">${sub || ""}</div></div>`;
     const n = t.buyers.reduce((s, b) => s + b.deliveries.length, 0);
     vi.innerHTML = `
-      ${head(lotTxt(L.item, L.code), { help: TRACE_HELP, to: "#inventory/trace", name: "Trace", sub: L.blocked ? '<span class="pill bad">blocked</span>' : "",
+      ${head(lotTxt(L.item, L.code), { help: TRACE_HELP, to: "inventory/trace", name: "Trace", sub: L.blocked ? '<span class="pill bad">blocked</span>' : "",
         btns: `<a class="btnlink" href="/api/inventory/lots/${lid}/trace.xlsx">${ico("save")} Recall report</a><button id="trRecall" class="stop need-write">Recall: block all</button>` })}
       <section class="card">
-        <dl class="ivinfo">${[["Origin", L.origin === "production" ? `made by batch <a href="#batches/${L.batch_id}/trace">${esc(L.batch || "")}</a>` : "bought"],
+        ${infoList([["Origin", L.origin === "production" ? `made by batch <a href="#batches/${L.batch_id}/trace">${esc(L.batch || "")}</a>` : "bought"],
             ...(L.origin === "production" ? [] : [["Supplier", esc(L.supplier || "–")], ["Manufacturer", esc(L.manufacturer || "–")]]),
-            ["Received / made", dstr(dayOf(L.received))], ["Best-before", dstr(L.best_before)], ["Item", `<a href="#inventory/${L.item_id}">${esc(L.item)}</a>`]]
-          .map(([k, x]) => `<div><dt>${k}</dt><dd>${x}</dd></div>`).join("")}</dl>
+            ["Received / made", dstr(dayOf(L.received))], ["Best-before", dstr(L.best_before)], ["Item", `<a href="#inventory/${L.item_id}">${esc(L.item)}</a>`]])}
         <div class="stats">
           ${tile("Received / made", qty(B.in, u))}${tile("Used by batches", qty(B.used, u), `${t.batches.length} batch${t.batches.length === 1 ? "" : "es"}`)}
           ${tile("Out to buyers", qty(B.out, u))}${tile("Discarded", qty(B.discarded, u))}

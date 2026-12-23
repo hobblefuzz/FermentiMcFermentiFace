@@ -18,7 +18,7 @@
   pal();
   const picked = new Set();                                         // keys ticked in the list (s<id> / b<id>)
   let cmpMode = "mean";
-  const back = `<a class="back" href="#sensory">← Sakes &amp; tastings</a>`;
+  const head = (title, o = {}) => pageHead(title, { to: "sensory", name: "Sakes & tastings", ...o });
   const filter = { src: "", grade: "", q: "" };
   const tile = (lbl, val, sub) => `<div class="stat"><div class="lbl">${lbl}</div><div class="val">${val}</div><div class="sub">${sub}</div></div>`;
   const optLabel = (list, k) => ((list || []).find(o => o.key === k) || {}).label || "";
@@ -159,8 +159,7 @@
     const live = pageLive();
     const D = await api("GET", "/api/sensory");
     if (!live()) return;
-    vs.innerHTML = `<section class="card"><div class="card-head"><div class="htitle">${back}<h2>New sake</h2></div></div>
-      <div id="snForm"></div></section>`;
+    vs.innerHTML = `${head("New sake")}<section class="card"><div id="snForm"></div></section>`;
     sakeForm($("snForm"), D.vocab, D.currency, { data: {} }, async body => {
       const r = await api("POST", "/api/sensory/sakes", body);
       location.hash = `#sensory/${r.sake.id}`;
@@ -190,13 +189,12 @@
         ["Bottled", d.bottled ? day(d.bottled) : ""],
         ["Bottle", [d.size_ml != null && `${fx(d.size_ml, 0)} ml`, d.price != null && `${fx(d.price, 2)} ${esc(D.currency)}`].filter(Boolean).join(" · ")],
         ["From", esc(d.source || "")]].filter(([, x]) => x);
-      vs.innerHTML = `<section class="card" id="snHead">
-        <div class="card-head"><div class="htitle">${back}</div>
-          <div class="headbtns">${D.cellar ? "" : '<button id="ckBuy0" class="need-write">' + ico("bottle") + ' + Bottles bought</button>'}
-            ${MINE(s.created_by) ? '<button id="snEdit">Edit</button><button id="snDel" class="stop">Delete</button>' : ""}</div></div>
-        <div class="bhead"><div class="ivname">${esc(s.name)}</div>${D.cellar && D.cellar.stock > 0
-          ? `<span class="ckn">${ico("bottle")} ${fx(D.cellar.stock, 0)} in the cellar</span>` : ""}</div>
-        <div id="snBody">${info.length ? `<dl class="ivinfo">${info.map(([k, x]) => `<dt>${k}</dt><dd>${x}</dd>`).join("")}</dl>`
+      vs.innerHTML = `${head(esc(s.name), {
+          sub: D.cellar && D.cellar.stock > 0 ? `<span class="ckn">${ico("bottle")} ${fx(D.cellar.stock, 0)} in the cellar</span>` : "",
+          btns: `${D.cellar ? "" : `<button id="ckBuy0" class="need-write">${ico("bottle")}Bottles bought</button>`}
+            ${MINE(s.created_by) ? '<button id="snEdit">Edit</button>' + moreMenu('<button id="snDel" class="danger">Delete …</button>') : ""}` })}
+      <section class="card">
+        <div id="snBody">${info.length ? `${infoList(info)}`
           : `<p class="hint">No label values yet${MINE(s.created_by) ? " (Edit)" : ""}.</p>`}
           ${s.note ? `<p class="hint">${esc(s.note)}</p>` : ""}</div>
       </section>
@@ -308,16 +306,12 @@
       const b = D.batch, a = D.analysis;
       const vals = [a.abv != null && `${fx(a.abv, 1)} % vol`, a.smv != null && `SMV ${sgn(a.smv)}`, a.acidity != null && `acidity ${fx(a.acidity, 1)}`,
         a.amino != null && `amino ${fx(a.amino, 1)}`, a.ph != null && `pH ${fx(a.ph, 2)}`].filter(Boolean);
-      vs.innerHTML = `<section class="card">
-        <div class="card-head"><div class="htitle">${back}</div>
-          <div class="headbtns"><button data-go="#batches/${bid}/product">${ico("batches")} Open the batch</button></div></div>
-        <div class="bhead"><div class="ivname">${esc(b.name)}</div><span class="dim">own batch · ${esc(STATUS[b.status] || b.status)}</span></div>
-        <dl class="ivinfo">
-          <dt>Started</dt><dd>${b.started ? fmtDate(b.started).slice(0, 10) : "–"}</dd>
-          ${b.finished ? `<dt>Finished</dt><dd>${fmtDate(b.finished).slice(0, 10)}</dd>` : ""}
-          <dt>Analysis</dt><dd>${vals.length ? `${vals.join(" · ")} <span class="dim">latest, ${fmtDate(a.ts).slice(0, 10)}</span>`
-            : '<span class="dim">none yet (the batch → Product analysis)</span>'}</dd>
-        </dl>
+      vs.innerHTML = `${head(esc(b.name), { sub: `own batch · ${esc(STATUS[b.status] || b.status)}`,
+          btns: `<button data-go="#batches/${bid}/product">${ico("batches")}Open the batch</button>` })}
+      <section class="card">${infoList([["Started", b.started ? fmtDate(b.started).slice(0, 10) : "–"],
+          ...(b.finished ? [["Finished", fmtDate(b.finished).slice(0, 10)]] : []),
+          ["Analysis", vals.length ? `${vals.join(" · ")} <span class="dim">latest, ${fmtDate(a.ts).slice(0, 10)}</span>`
+            : '<span class="dim">none yet (the batch → Product analysis)</span>']])}
       </section>
       <div id="snTaste"></div>`;
       vs.querySelectorAll("button[data-go]").forEach(x => x.onclick = () => { location.hash = x.dataset.go; });
@@ -351,8 +345,8 @@
       const ssiL = k => (TV.ssi.find(q => q.key === k) || {}).label || "–";
       const fig = (k, d) => I.map(x => x.figures[k] == null ? "–" : (k === "smv" ? (x.figures[k] > 0 ? "+" : "") : "") + fx(x.figures[k], d));
       const row = (label, cells, cls = "") => `<tr class="${cls}"><td>${label}</td>${cells.map(c => `<td>${c}</td>`).join("")}</tr>`;
-      const head = `<thead><tr><th></th>${I.map(x => `<th>${no(x)} ${esc(x.name)}</th>`).join("")}</tr></thead>`;
-      const figures = `<table class="list cmptable">${head}<tbody>
+      const thead = `<thead><tr><th></th>${I.map(x => `<th>${no(x)} ${esc(x.name)}</th>`).join("")}</tr></thead>`;
+      const figures = `<table class="list cmptable">${thead}<tbody>
         ${row("Brewery", I.map(who))}
         ${row("Grade", I.map(x => esc([optLabel(V.grades, x.data.grade), x.data.polish != null && `polished to ${fx(x.data.polish, 0)} %`].filter(Boolean).join(" · ")) || "–"))}
         ${row("Rice · yeast", I.map(x => esc([x.data.rice, x.data.yeast].filter(Boolean).join(" · ")) || "–"))}
@@ -376,9 +370,8 @@
           + ts.map(t => `<tr><td>${esc(t.label)}</td>${P.map(p => { const c = p.aromas.get(t.key) || 0, f = p.faults.has(t.key);
             return `<td class="${f ? "fault" : ""}">${c ? (cmpMode === "latest" ? "✓" : `${c} / ${p.of}`) + (f ? " · fault" : "") : ""}</td>`; }).join("")}</tr>`).join("") : ""; }).join("");
       const series = P.map((p, i) => ({ scores: p.scores, cls: "cmp", color: I[i].color, title: `${I[i].no} ${I[i].name}` }));
-      vs.innerHTML = `<section class="card">
-        <div class="card-head"><div class="htitle">${back}<h2>Compare</h2></div>
-          <div class="headbtns">${pickBar("mode", [["mean", "Mean of all tastings"], ["latest", "Latest tasting"]], cmpMode)}</div></div>
+      vs.innerHTML = `${head("Compare")}<section class="card">
+        <div class="ivfilter">${pickBar("mode", [["mean", "Mean of all tastings"], ["latest", "Latest tasting"]], cmpMode)}</div>
         ${I.length < 2 ? `<p class="hint">Tick two or three sakes in the <a href="#sensory">list</a> and press Compare.</p>` : `
         <ol class="cmplegend">${I.map((x, i) => `<li>${no(x)}<span><a href="${link(x)}"><b>${esc(x.name)}</b></a>
           <span class="sub">${who(x)} · ${P[i].n} tasting${P[i].n === 1 ? "" : "s"}</span></span></li>`).join("")}</ol>
@@ -389,7 +382,7 @@
               label: String(I[i].no), title: `${I[i].no} ${I[i].name}: ${ssiL(p.ssi)}` })))}
             ${P.some(p => !p.ssi) ? '<p class="hint">A sake without nose intensity and body has no point.</p>' : ""}</div>
           <div class="tbox tsdev"><h3 class="subhead">Figures</h3><div class="tablewrap">${figures}</div></div>
-          <div class="tbox tsdev"><h3 class="subhead">Aromas</h3>${aromaRows ? `<div class="tablewrap"><table class="list cmptable">${head}<tbody>${aromaRows}</tbody></table></div>
+          <div class="tbox tsdev"><h3 class="subhead">Aromas</h3>${aromaRows ? `<div class="tablewrap"><table class="list cmptable">${thead}<tbody>${aromaRows}</tbody></table></div>
             <p class="hint">${cmpMode === "latest" ? "✓ = noted in the latest tasting." : "How many of the sake's tastings noted the aroma."} Faults in red.</p>`
             : '<p class="hint">No aromas noted yet.</p>'}</div>
         </div>`}

@@ -12,6 +12,11 @@
 //                         one of a few choices as a bar: opts [[key, label], …], the buttons carry data-<attr>="<key>";
 //                         pickSet(root, attr, cur) marks another one without drawing anew
 //   dlMenu(items)         the downloads of a card as a menu: [[href, label, tool tip], …]
+//   pageHead(title, {to, name, help, sub, btns, edit})
+//                         the head of a page below a list: back to #<to> (called name), title (HTML), a line of small print,
+//                         buttons; edit: the title is the input of the name
+//   moreMenu(items)       the "…" menu of a page head: items as HTML (buttons, links), "" without any
+//   infoList(rows)        facts as small label over value: [[label, html], …]
 //   details.menu          a button that opens a menu: closes by a click outside, on an entry, or Esc
 (() => {
   window.ico = name => `<svg class="ic" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -21,6 +26,18 @@
     const on = b.getAttribute("data-" + attr) === cur; b.classList.toggle("active", on); b.setAttribute("aria-pressed", on); });
   window.dlMenu = items => `<details class="menu"><summary class="dlbtn">${ico("save")} Export</summary><div class="menubox">${items.map(([href, l, t]) =>
     `<a href="${href}" title="${t || ""}">${l}</a>`).join("")}</div></details>`;
+  const attr = s => String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+  window.pageHead = (title, { to, name, help = "", sub = "", btns = "", edit = false }) => {
+    const q = help ? ` <span class="help" data-tip="${attr(help)}">?</span>` : "";
+    return `<div class="batchhd${edit ? "" : " subhd"}">
+      <a class="iconbtn" href="#${to}" title="${attr(name)}" aria-label="Back: ${attr(name)}">${ico("back")}</a>
+      <div class="bhtxt">${edit ? title : `<h1 class="ivname">${title}${q}</h1>`}
+        ${sub ? `<p class="hint">${sub}${edit ? q : ""}</p>` : ""}</div>
+      ${btns ? `<div class="bhact headbtns">${btns}</div>` : ""}</div>`;
+  };
+  window.moreMenu = (items, cls = "") => items ? `<details class="menu${cls ? " " + cls : ""}"><summary class="iconbtn" title="More" aria-label="More actions">${ico("more")}</summary>
+      <div class="menubox">${items}</div></details>` : "";
+  window.infoList = rows => `<dl class="ivinfo">${rows.map(([k, x]) => `<div><dt>${k}</dt><dd>${x}</dd></div>`).join("")}</dl>`;
   const COLS = { glaze: "var(--glaze)", clay: "var(--clay)" };
   window.flask = (size, status, progress) => {
     const level = status === "planned" ? 0 : status === "finished" ? 1 : 0.1 + 0.8 * (progress == null ? 0.12 : Math.min(1, Math.max(0, progress)));

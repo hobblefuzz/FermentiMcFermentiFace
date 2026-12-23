@@ -4226,21 +4226,13 @@
     catch (e) { if (live()) vt.innerHTML = `<section class="card"><p>${esc(e.message)}</p><a href="#templates">← Templates</a></section>`; return; }
     if (!live()) return;
     vt.innerHTML = `
-      <section class="card">
-        <div class="card-head"><div class="htitle"><a class="back" href="#templates">← Templates</a></div></div>
-        <div class="bhead">
-          <input id="tName" class="txt title" value="${esc(t.name)}"${CAN("write") ? "" : " disabled"}>
-          <span class="dirtyhint" hidden>unsaved changes</span>
-        </div>
-        <p class="hint">Last change ${fmtDate(t.updated)}</p>
-        <div class="btns">
-          <button id="tSave" class="need-write">Save</button>
-          <button id="tBatch" class="go need-write">+ New batch from this template</button>
-          <button id="tDup" class="need-write">Duplicate</button>
-          <a class="btnlink" href="/api/templates/${id}/export.json" title="A file to import into this or another dashboard (with the reference course it names); saved changes only">${ico("save")} JSON</a>
-          <button id="tDel" class="stop need-write">Delete</button>
-        </div>
-      </section>
+      ${pageHead(`<input id="tName" class="txt title" aria-label="Name of the template" value="${esc(t.name)}"${CAN("write") ? "" : " disabled"}>`,
+        { to: "templates", name: "Templates", edit: true, sub: `Last change ${fmtDate(t.updated)}`,
+          btns: `<span class="dirtyhint" hidden>unsaved changes</span><button id="tSave" class="need-write">Save</button>
+            <button id="tBatch" class="go need-write" title="A new batch from this template">${ico("plus")}New batch</button>
+            ${moreMenu(`<button id="tDup" class="need-write">Duplicate …</button>
+              <a href="/api/templates/${id}/export.json" title="A file to import into this or another dashboard (with the reference course it names); saved changes only">Export: JSON</a>
+              <hr class="need-write"><button id="tDel" class="danger need-write">Delete …</button>`)}` })}
       <div id="tEditor"></div>`;
     const ed = planEditor($("tEditor"), t.plan, t.amounts, { readonly: !CAN("write"), onChange: () => setDirty(true),
       water: `template/${id}`, beforeWater: async () => { if (dirty) await save(); } });
@@ -4330,19 +4322,11 @@
                   ["abv", "ABV [%]", "0.1"], ["abv_sd", "± SD", "0.1"]];
 
     vr.innerHTML = `
+      ${pageHead(`<input id="rName" class="txt title" aria-label="Name of the reference" value="${esc(R.name)}"${CAN("write") ? "" : " disabled"}>`,
+        { to: "references", name: "References", edit: true, help: REF_HELP, sub: `Last change ${fmtDate(R.updated)} · used by ${usedText(R.used_by)}`,
+          btns: `<span class="dirtyhint" hidden>unsaved changes</span><button id="rSave" class="go need-write">Save</button>
+            ${moreMenu('<button id="rDup">Duplicate …</button><hr><button id="rDel" class="danger">Delete …</button>', "need-write")}` })}
       <section class="card">
-        <div class="card-head"><div class="htitle"><a class="back" href="#references">← References</a>
-          <span class="help" data-tip="${esc(REF_HELP)}">?</span></div></div>
-        <div class="bhead">
-          <input id="rName" class="txt title" value="${esc(R.name)}"${CAN("write") ? "" : " disabled"}>
-          <span class="dirtyhint" hidden>unsaved changes</span>
-        </div>
-        <p class="hint">Last change ${fmtDate(R.updated)} · used by ${usedText(R.used_by)}</p>
-        <div class="btns need-write">
-          <button id="rSave" class="go">Save</button>
-          <button id="rDup">Duplicate</button>
-          <button id="rDel" class="stop">Delete</button>
-        </div>
         <div class="mgroups">
           <div class="mgroup"><h3>Spread (default)</h3>
             <label>Baumé ± SD [°Bé]<input type="number" step="0.05" min="0" id="rBsd" value="${R.baume_sd}"${CAN("write") ? "" : " disabled"}></label>

@@ -93,8 +93,7 @@
     const u = S.user || {};
     return `<div class="mgroups">
         <div class="mgroup"><h3>Your account</h3>
-          <dl class="ivinfo"><dt>Name</dt><dd>${esc(u.name)}</dd><dt>Login</dt><dd>${esc(u.login)}</dd>
-            <dt>Rights</dt><dd>${esc(u.role_label)}</dd></dl>
+          ${infoList([["Name", esc(u.name)], ["Login", esc(u.login)], ["Rights", esc(u.role_label)]])}
           <div class="btns"><button id="acLogout">Log out</button></div>
         </div>
         <div class="mgroup"><h3>Change your password</h3>

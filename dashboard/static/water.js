@@ -375,12 +375,11 @@
         <td><input type="number" step="1" min="0" data-l="${k}.${sd}.tol" value="${s.tol ?? ""}" style="width:55px"${s.prio === "should" ? dis : " disabled"}></td>`;
     };
     vw.innerHTML = `
+      ${pageHead(`<input id="pName" class="txt title" aria-label="Name of the profile" value="${esc(p.name)}"${dis}>`,
+        { to: "water", name: "Water", edit: true, sub: p.builtin ? "Built-in and read-only: duplicate it to change the limits." : `Last change ${fmtDate(p.updated)}`,
+          btns: ro ? '<button id="pDup" class="need-write">Duplicate</button>' : `<span class="dirtyhint" hidden>unsaved changes</span><button id="pSave" class="go">Save</button>
+            ${moreMenu('<button id="pDup">Duplicate …</button><hr><button id="pDel" class="danger">Delete …</button>')}` })}
       <section class="card">
-        <div class="card-head"><div class="htitle"><a class="back" href="#water">← Water</a>
-          <span class="help" data-tip="${esc(HELP_PROF)}">?</span></div></div>
-        <div class="bhead"><input id="pName" class="txt title" value="${esc(p.name)}"${dis}><span class="dirtyhint" hidden>unsaved changes</span></div>
-        <p class="hint">${p.builtin ? "Built-in and read-only: duplicate it to change the limits." : `Last change ${fmtDate(p.updated)}`}</p>
-        <div class="btns">${ro ? "" : '<button id="pSave" class="go">Save</button>'}<button id="pDup" class="need-write">Duplicate</button>${ro ? "" : '<button id="pDel" class="stop">Delete</button>'}</div>
         <label class="notes">Note<textarea id="pNote" rows="3"${dis}>${esc(p.note)}</textarea></label>
       </section>
       <section class="card">
