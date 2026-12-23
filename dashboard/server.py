@@ -3,7 +3,7 @@
 Phase 1: receives ESP32 telemetry, logs it to SQLite, and returns the current
 setpoints (from a running profile, or the manual setpoints otherwise).
 
-Run:  python3 server.py   (listens on 0.0.0.0:8080; web server: waitress)
+Run:  python3 server.py [--port N] [--local]   (options.py; without them on 0.0.0.0:8080; web server: waitress)
 
 Endpoints:
   POST /api/poll             ESP32 telemetry in, setpoints + time out
@@ -44,6 +44,10 @@ import threading
 import shutil
 import subprocess
 from flask import Flask, request, jsonify, render_template, Response
+
+if __name__ == "__main__":          # before anything opens the data folder
+    import options
+    ADDRESS = options.read(local=os.environ.get("FMCFF_DESKTOP") == "1")
 
 from curve import Profile
 import auth
@@ -771,4 +775,5 @@ def serve(host: str, port: int = 8080):
 if __name__ == "__main__":
     print(f"[server] FermentiMcFermentiFace {version.info()['label']} {version.info()['commit']}".rstrip(), flush=True)
     background()
-    serve("127.0.0.1" if DESKTOP else "0.0.0.0")
+    print(f"[server] {options.address(*ADDRESS)}", flush=True)
+    serve(*ADDRESS)

@@ -203,12 +203,13 @@ The same dashboard, started by hand. It runs as long as the terminal window is o
    venv\Scripts\python server.py
    ```
 
-4. Open <http://localhost:8080>; from other devices `http://<ip-of-this-computer>:8080`.
+4. Open <http://localhost:8080>, from other devices `http://<ip-of-this-computer>:8080`.
 
 - **Next time** only the last line. **Stop:** Ctrl+C.
 - The firewall may ask whether Python may accept connections: only needed for other devices.
-- Everyone in the network can open it until [accounts](#first-steps) are set up. Not in public networks.
-- Port 8080 must be free.
+- **Only for this computer:** `server.py --local`. Without it everyone in the network can open the dashboard until
+  [accounts](#first-steps) are set up; do not do that in public networks.
+- **Port 8080 in use:** another one with `server.py --port 8090`; then <http://localhost:8090>.
 - **Data:** `dashboard/data`; another folder with the environment variable `FMCFF_DATA`.
 - **Update:** `git pull` (or a new ZIP, with the folder `dashboard/data` copied over), then the `pip install` line again.
 
