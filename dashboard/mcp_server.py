@@ -28,11 +28,12 @@ import zipfile
 
 from flask import Blueprint, Response, current_app, g, jsonify, request
 
+import version
 from sake.schedule import added_at
 
 bp = Blueprint("mcp", __name__)
 
-NAME, TITLE, VERSION = "fermentimcfermentiface", "FermentiMcFermentiFace", "1.0"
+NAME, TITLE = "fermentimcfermentiface", "FermentiMcFermentiFace"
 PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")       # newest first
 DAY = 86400
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -576,7 +577,7 @@ def handle(msg):
             want = params.get("protocolVersion")
             return ok(mid, {"protocolVersion": want if want in PROTOCOLS else PROTOCOLS[0],
                             "capabilities": {"tools": {"listChanged": False}},
-                            "serverInfo": {"name": NAME, "title": TITLE, "version": VERSION},
+                            "serverInfo": {"name": NAME, "title": TITLE, "version": version.VERSION},
                             "instructions": INSTRUCTIONS})
         if method == "ping":
             return ok(mid, {})

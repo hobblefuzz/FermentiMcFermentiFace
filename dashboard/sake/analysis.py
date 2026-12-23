@@ -73,7 +73,12 @@ ABV_METHODS = {"ebulliometer": "Ebulliometer", "distillation": "Distillation", "
                "lab": "Lab", "other": "Other"}
 ABV_BY = {ABV_FORMULA: "Brix + SG", **ABV_METHODS, "measured": "Measured"}   # measured: the way not noted
 WAY_KEYS = ("density_by", "abv_by", "abv_method", "abv_name", "abv_factor")
-LIMITS = {"baume": (-40.0, 40.0), "smv": (-400.0, 400.0), "abv": (0.0, 100.0), "abv_factor": (1.0, 100.0)}
+LIMITS = {"baume": (-40.0, 40.0), "smv": (-400.0, 400.0), "abv": (0.0, 100.0), "abv_factor": (1.0, 100.0),
+          "sg": (0.7, 1.6), "brix": (-10.0, 100.0), "temp_c": (-30.0, 150.0), "ph": (0.0, 14.0)}      # wide: slips, not judgements
+
+
+def within(k: str, v) -> bool:
+    return v is not None and LIMITS[k][0] <= v < LIMITS[k][1]
 
 
 def sg_from_baume(be: float) -> float:
@@ -104,15 +109,15 @@ def _num(v):
 
 def clean_ways(d: dict) -> dict:
     """The way fields of a measurement or analysis; unknown values dropped."""
-    out = {}
-    if d.get("density_by") in DENSITY_BY:
-        out["density_by"] = d["density_by"]
-    if d.get("abv_by") in (ABV_FORMULA, "measured"):
-        out["abv_by"] = d["abv_by"]
-    if d.get("abv_method") in ABV_METHODS:
-        out["abv_method"] = d["abv_method"]
-        name = str(d.get("abv_name") or "").strip()[:40]
-        if name and d["abv_method"] == "other":
+    out, w = {}, {k: v for k, v in d.items() if isinstance(v, str)}
+    if w.get("density_by") in DENSITY_BY:
+        out["density_by"] = w["density_by"]
+    if w.get("abv_by") in (ABV_FORMULA, "measured"):
+        out["abv_by"] = w["abv_by"]
+    if w.get("abv_method") in ABV_METHODS:
+        out["abv_method"] = w["abv_method"]
+        name = w.get("abv_name", "").strip()[:40]
+        if name and w["abv_method"] == "other":
             out["abv_name"] = name
     f = _num(d.get("abv_factor"))
     if f is not None and f != 1:
@@ -123,10 +128,14 @@ def clean_ways(d: dict) -> dict:
 def check_ways(d: dict) -> str | None:
     """Why the readings cannot be used, or None."""
     for k, what in (("baume", "Baumé reading"), ("smv", "nihonshu-do reading"), ("abv", "ABV"),
-                    ("abv_factor", "dilution factor")):
+                    ("abv_factor", "dilution factor"), ("sg", "SG"), ("brix", "Brix reading"),
+                    ("temp_c", "temperature"), ("ph", "pH")):
         lo, hi = LIMITS[k]
-        if d.get(k) is not None and not (lo <= d[k] < hi):
+        if d.get(k) is not None and not within(k, d[k]):
             return f"the {what} is out of range ({lo:g} to {hi:g})"
+    w = [d.get(k) for k in ("flask_empty_g", "flask_water_g", "flask_sample_g")]
+    if None not in w and not (w[1] > w[0] and within("sg", sg_pycnometer(*w))):
+        return "the three weighings do not fit together: check the pycnometer empty, with water and with the sample"
     return None
 
 
@@ -234,7 +243,7 @@ class Measurement:
     def of(cls, ts: float, d: dict, excluded: bool = False, note: str = "") -> "Measurement":
         """From the data of a measurement or analysis event."""
         g = d.get
-        return cls(ts=float(ts), brix=g("brix"), flask_empty_g=g("flask_empty_g"), flask_water_g=g("flask_water_g"),
+        return cls(ts=float(ts), brix=g("brix") if within("brix", g("brix")) else None, flask_empty_g=g("flask_empty_g"), flask_water_g=g("flask_water_g"),
                    flask_sample_g=g("flask_sample_g"), sg=g("sg"), excluded=excluded, note=note,
                    baume_read=g("baume"), smv_read=g("smv"), density_by=g("density_by"), abv_read=g("abv"),
                    abv_factor=g("abv_factor"), abv_method=g("abv_method"), abv_name=g("abv_name") or "",
@@ -254,14 +263,15 @@ class Measurement:
     def specific_gravity(self) -> float | None:
         w = self.density_method()
         if w == "sg":
-            return self.sg
-        if w == "baume" and LIMITS["baume"][0] <= self.baume_read < LIMITS["baume"][1]:
+            return self.sg if within("sg", self.sg) else None          # an entry of an older version may be anything
+        if w == "baume" and within("baume", self.baume_read):
             return sg_from_baume(self.baume_read)
-        if w == "smv" and LIMITS["smv"][0] <= self.smv_read < LIMITS["smv"][1]:
+        if w == "smv" and within("smv", self.smv_read):
             return sg_from_smv(self.smv_read)
         if w == "flask":
             try:
-                return sg_pycnometer(self.flask_empty_g, self.flask_water_g, self.flask_sample_g)
+                v = sg_pycnometer(self.flask_empty_g, self.flask_water_g, self.flask_sample_g)
+                return v if within("sg", v) else None
             except ValueError:
                 return None
         return None

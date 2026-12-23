@@ -182,6 +182,7 @@ canvas { width:100%; height:auto; display:block; }
 .tip b.core { color:var(--core); } .tip b.cham { color:var(--cham); } .tip b.rh { color:var(--rh); }
 .tip b.batt { color:var(--batt); }
 
+.stat :is(.lbl, .sub) { overflow-wrap:anywhere; }       /* a long name must not widen the page */
 .legend { display:flex; gap:1.1rem; margin-top:.6rem; font-size:.85rem; color:var(--dim); flex-wrap:wrap; }
 /* legend entries that toggle a series on/off */
 .legend label.lg { display:inline-flex; align-items:center; gap:.35rem; cursor:pointer;
@@ -1229,6 +1230,8 @@ details.menu .iconbtn .ic { stroke-width:3; }
 .headbtns .menubox button.danger { color:var(--bad-fg); }
 .menubox hr { border:0; border-top:1px solid var(--line); margin:.35rem .5rem; }
 dialog.sheet { border:0; border-radius:26px; padding:1.1rem 1.25rem 1.25rem; width:min(440px, calc(100vw - 1.6rem)); background:var(--card); color:var(--fg); box-shadow:0 20px 60px var(--shadow-strong); }
+.askbody h2 { margin:0 0 .5rem; } .askbody p { margin:0 0 1.1rem; color:var(--dim); line-height:1.5; }
+.askbody .btns { display:flex; flex-wrap:wrap; gap:.5rem; justify-content:flex-end; }
 dialog.sheet::backdrop { background:rgba(5,8,16,.62); }
 .sheethd { display:flex; align-items:center; justify-content:space-between; margin-bottom:.6rem; }
 /* entry forms as a dialog (brewing.js sheet()): head, fields that scroll, the values and Save always in view */
@@ -1358,3 +1361,4 @@ table.changes .reqbody { font-size:.8rem; }
 button.linkbtn { background:none; border:0; padding:.15rem 0; color:var(--accent); font-size:.85rem; cursor:pointer;
   text-align:left; }
 button.linkbtn:hover { text-decoration:underline; }
+.version { margin:1.4rem 0 .4rem; text-align:center; font-size:.8rem; color:var(--dim); }

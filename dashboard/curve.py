@@ -9,7 +9,8 @@ Named curve.py (not profile.py) to avoid shadowing the stdlib `profile`.
 """
 
 import time
-import json
+import jsonfile
+import setpoints
 
 
 class Profile:
@@ -66,7 +67,7 @@ class Profile:
         i = self.current_index()
         if i < 0:
             return ""
-        return self.points[i].get("name") or ("Schritt " + str(i + 1))
+        return self.points[i].get("name") or ("Step " + str(i + 1))
 
     # ------------------------------------------------------------ persist
     def to_dict(self):
@@ -82,10 +83,9 @@ class Profile:
     def load(self, path):
         """Restore points AND run-state, so a server restart resumes the
         profile at the correct step instead of losing it."""
+        d = jsonfile.load(path, {})
         try:
-            with open(path) as f:
-                d = json.load(f)
-            self.points     = d.get("points", [])
+            self.points     = setpoints.points(d.get("points"), strict=False)
             self.running    = bool(d.get("running", False))
             self.started_at = d.get("started_at")
             self.ver        = d.get("ver", 0)
@@ -98,10 +98,9 @@ class Profile:
             self.ver = 0
 
     def save(self, path):
-        with open(path, "w") as f:
-            json.dump({
-                "points":     self.points,
-                "running":    self.running,
-                "started_at": self.started_at,
-                "ver":        self.ver,
-            }, f, indent=2)
+        jsonfile.save(path, {
+            "points":     self.points,
+            "running":    self.running,
+            "started_at": self.started_at,
+            "ver":        self.ver,
+        })

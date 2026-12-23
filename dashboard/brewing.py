@@ -88,6 +88,8 @@ batch come from the inventory (sake/costs.py).
 
 from __future__ import annotations
 
+import datetime
+import hashlib
 import json
 import os
 import pathlib
@@ -100,6 +102,7 @@ from contextlib import contextmanager
 from flask import Blueprint, Response, g, has_request_context, jsonify, request
 
 import prefs
+import version
 
 from sake import batch as B
 from sake import calc as CALC
@@ -115,6 +118,7 @@ from sake import water as W
 bp = Blueprint("brewing", __name__)
 DB = None        # set by init()
 READONLY = None  # error text when brewing.db is newer than this code: nothing is written then
+BUSY_S = 15      # how long a request waits for one that is writing
 TEMPS = None    # (device, t0, t1) -> [(ts, °C)]: tracker temperatures, set by init()
 DEVICES = None   # () -> [device ids]: known trackers, set by init()
 RUNS = None      # () -> [{t0, t1, ongoing, steps}]: fermenter runs, set by init()
@@ -653,7 +657,7 @@ def _db():
     if READONLY:
         c = sqlite3.connect(pathlib.Path(os.path.abspath(DB)).as_uri() + "?mode=ro", uri=True)
     else:
-        c = sqlite3.connect(DB)
+        c = sqlite3.connect(DB, timeout=BUSY_S)
     c.row_factory = sqlite3.Row
     c.execute("PRAGMA foreign_keys = ON")
     return c
@@ -661,11 +665,19 @@ def _db():
 
 @contextmanager
 def _conn():
-    """Connection that commits on success, rolls back on error and always closes."""
+    """Connection that commits on success, rolls back on error (an exception or
+    a refusal by _err) and always closes.  A request that changes something reserves the database before it
+    reads: of two at the same moment the second one sees what the first wrote
+    (else both would start from the same old state and one change got lost)."""
     c = _db()
     try:
         with c:
+            if has_request_context() and request.method not in ("GET", "HEAD", "OPTIONS") and not READONLY \
+                    and request.endpoint not in COMPUTE_ONLY:
+                c.execute("BEGIN IMMEDIATE")
             yield c
+            if has_request_context() and g.get("refused"):
+                c.rollback()                          # the answer is an error: no half of the change stays
     finally:
         c.close()
 
@@ -764,6 +776,10 @@ def _meta(c, key: str):
     return row[0] if row else None
 
 
+def _meta_row(c, key: str):
+    return c.execute("SELECT * FROM meta WHERE key=?", (key,)).fetchone()
+
+
 def _meta_set(c, key: str, value: str):
     c.execute("INSERT INTO meta (key, value, updated, updated_by) VALUES (?,?,?,?) ON CONFLICT(key) DO UPDATE "
               "SET value=excluded.value, updated=excluded.updated, updated_by=excluded.updated_by",
@@ -771,7 +787,64 @@ def _meta_set(c, key: str, value: str):
 
 
 def _err(msg, code=400):
+    """A refusal. Nothing the request has written so far is kept (see _conn)."""
+    g.refused = True
     return jsonify({"ok": False, "error": msg}), code
+
+
+def _row_by_id(c, table, rid):
+    """The live row with an id that came from outside, or None."""
+    return c.execute(f"SELECT * FROM {table} WHERE id=? AND {LIVE}", (rid,)).fetchone() if isinstance(rid, (int, str)) else None
+
+
+# ----------------------------------------------- two people at the same record
+# Every record carries when it was last changed (updated; a batch: rev, one
+# fingerprint per part).  A page sends back what it was opened with as the
+# header If-Match; if somebody else saved in between, the change is refused
+# (409, conflict: true) and the page asks.  Without the header (API, MCP)
+# the last change wins, as before.
+def _clash(at, who):
+    """The refusal of a change made to an older state: who saved in between, and when."""
+    when = datetime.datetime.fromtimestamp(at).strftime("%Y-%m-%d %H:%M")
+    return jsonify({"ok": False, "conflict": True, "at": at, "by": who,
+                    "error": f"changed by {who or 'someone else'} at {when}, after this form was opened"}), 409
+
+
+def _seen():
+    """What the caller last saw of the record (If-Match), else None."""
+    v = (request.headers.get("If-Match") or "").strip().strip('"')
+    if not v or v == "*":
+        return None
+    try:
+        return json.loads(v)
+    except ValueError:
+        return None
+
+
+def _stale(row):
+    """Error response if the record was changed since the caller saw it."""
+    seen = _seen()
+    if row is None or not isinstance(seen, (int, float)) or abs(seen - (row["updated"] or 0)) < 1e-6:
+        return None
+    return _clash(row["updated"], row["updated_by"])
+
+
+def _stamp(o, evs: list[dict]):
+    """Adds updated to the rows of an analysis that are batch entries (same id and time)."""
+    by = {(e["id"], e["ts"]): e["updated"] for e in evs}
+
+    def walk(x):
+        if isinstance(x, dict):
+            k = (x.get("id"), x.get("ts"))
+            if isinstance(k[0], int) and isinstance(k[1], (int, float)) and k in by:
+                x["updated"] = by[k]
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+    walk(o)
+    return o
 
 
 def _not_own(row):
@@ -791,6 +864,24 @@ COMPUTE_ONLY = {"brewing.calc", "brewing.rice_preview", "brewing.preview",     #
 def _read_only_guard():
     if READONLY and request.method not in ("GET", "HEAD", "OPTIONS") and request.endpoint not in COMPUTE_ONLY:
         return _err(READONLY, 409)
+
+
+@bp.before_request
+def _plan_guard():
+    """A plan of the wrong shape is refused: completed from the defaults it would be another one."""
+    if request.method not in ("POST", "PUT") or request.endpoint == "brewing.water_apply":
+        return None
+    b = _body()
+    found = [("", b["plan"])] if "plan" in b else []
+    if request.endpoint == "brewing.batch_rice":
+        found.append(("", {"rice": b.get("rice")}))
+    if request.endpoint == "brewing.batch_tasks":
+        found.append(("", {"tasks": b.get("tasks")}))
+    if request.endpoint == "brewing.import_file":
+        for part in ("templates", "batches"):
+            found += [(f"{part}[{i}] {str(x.get('name') or '')[:60]}: ", x.get("plan"))
+                      for i, x in enumerate(B.as_list(b.get(part))) if isinstance(x, dict)]
+    return next((_err(where + p) for where, x in found if (p := P.problem(x))), None)
 
 
 @bp.route("/api/brewing/status")
@@ -834,7 +925,8 @@ def audit():
 
 
 def _body():
-    return request.get_json(force=True, silent=True) or {}
+    b = request.get_json(force=True, silent=True)
+    return b if isinstance(b, dict) else {}
 
 
 def _ts(v, default):
@@ -849,7 +941,7 @@ def _clean_instruments(d) -> dict:
     measuring a new batch starts with."""
     d = d if isinstance(d, dict) else {}
     flasks = []
-    for f in d.get("flasks") or []:
+    for f in B.as_list(d.get("flasks")):
         if not isinstance(f, dict):
             continue
         name = str(f.get("name") or "").strip()[:60]
@@ -857,7 +949,7 @@ def _clean_instruments(d) -> dict:
             flasks.append({"name": name, "empty_g": B.num(f.get("empty_g")),
                            "water_g": B.num(f.get("water_g"))})
     tares = []
-    for t in d.get("tares") or []:
+    for t in B.as_list(d.get("tares")):
         if not isinstance(t, dict):
             continue
         name = str(t.get("name") or "").strip()[:40]
@@ -881,14 +973,18 @@ WAY_LABELS = {"density": [list(x) for x in B.A.DENSITY_BY.items()], "abv": [list
 def _instruments(c) -> dict:
     """The instrument settings (ways: the ways a measurement starts with
     while its batch has none yet) and the labels of the ways."""
-    row = c.execute("SELECT value FROM meta WHERE key='instruments'").fetchone()
-    return {**_clean_instruments(json.loads(row["value"]) if row else None), "way_labels": WAY_LABELS}
+    row = _meta_row(c, "instruments")
+    return {**_clean_instruments(json.loads(row["value"]) if row else None), "way_labels": WAY_LABELS,
+            "updated": row["updated"] if row else 0}
 
 
 @bp.route("/api/brewing/instruments", methods=["GET", "PUT"])
 def instruments():
     with _conn() as c:
         if request.method == "PUT":
+            old = _stale(_meta_row(c, "instruments"))
+            if old:
+                return old
             _meta_set(c, "instruments", json.dumps(_clean_instruments(_body())))
         return jsonify(_instruments(c))
 
@@ -978,6 +1074,9 @@ def template_item(tid):
             _delete(c, "templates", tid)
             return jsonify({"ok": True})
         if request.method == "PUT":
+            old = _stale(row)
+            if old:
+                return old
             b = _body()
             name = str(b.get("name") or row["name"]).strip()
             plan = P.normalize(b["plan"]) if "plan" in b else json.loads(row["plan"])
@@ -1077,6 +1176,9 @@ def reference_item(rid):
             _delete(c, "reference_curves", rid)
             return jsonify({"ok": True})
         if request.method == "PUT":
+            stale = _stale(row)
+            if stale:
+                return stale
             b = _body()
             name = str(b.get("name") or row["name"]).strip()[:60]
             old = json.loads(row["data"] or "{}")
@@ -1090,6 +1192,34 @@ def reference_item(rid):
 
 
 # --------------------------------------------------------------- batches
+def _revs(row) -> dict:
+    """{part: fingerprint} of a batch.  Its page saves name, plan, rice targets,
+    reference, tasks and each setting apart from each other: two people at
+    different parts are no conflict."""
+    plan = P.normalize(json.loads(row["plan"]))
+    rice = {k: v for k, v in plan["rice"].items() if k != "kin_g_per_kg"}
+    parts = {"name": row["name"], "tasks": plan["tasks"], "rice": rice, "reference": plan["reference"],
+             "plan": [{k: v for k, v in plan.items() if k not in ("tasks", "rice", "reference")},
+                      plan["rice"]["kin_g_per_kg"]],
+             **{"set:" + k: v for k, v in B.clean_settings(json.loads(row["settings"] or "{}")).items()}}
+    return {k: hashlib.sha1(json.dumps(v, sort_keys=True).encode()).hexdigest()[:10] for k, v in parts.items()}
+
+
+def _save_batch(c, row, touched, **cols):
+    """Saves a change to the parts `touched` of a batch and returns the response."""
+    seen, before = _seen(), _revs(row)
+    seen = seen if isinstance(seen, dict) else {}
+    other = {p for p, h in seen.items() if p in before and h != before[p]}     # changed by somebody else meanwhile
+    after = _revs({**{k: row[k] for k in row.keys()}, **cols})
+    if any(p in other and after[p] != before[p] for p in touched):
+        return _clash(row["updated"], row["updated_by"])
+    _update(c, "batches", row["id"], **cols)
+    out = _batch(_get_batch(c, row["id"]))
+    # a part changed by somebody else and not saved here: the page does not show it yet
+    out["rev"].update({p: seen[p] for p in other - set(touched)})
+    return jsonify(out)
+
+
 def _batch(row, full=True):
     b = {k: row[k] for k in ("id", "uid", "name", "template_id", "status", "created", "updated",
                              "started", "finished")}
@@ -1098,6 +1228,7 @@ def _batch(row, full=True):
         b["plan"] = P.normalize(json.loads(row["plan"]))     # fills keys added later
         # A started batch shows the amounts frozen at its start.
         b["amounts"] = json.loads(row["frozen"]) if row["frozen"] else P.compute(b["plan"])
+        b["rev"] = _revs(row)
     return b
 
 
@@ -1108,7 +1239,7 @@ def batches():
             b = _body()
             plan = None
             if b.get("template_id") is not None:
-                t = c.execute(f"SELECT * FROM templates WHERE id=? AND {LIVE}", (b["template_id"],)).fetchone()
+                t = _row_by_id(c, "templates", b["template_id"])
                 if not t:
                     return _err("no such template", 404)
                 plan = json.loads(t["plan"])
@@ -1173,9 +1304,9 @@ def batch_item(bid):
             settings = json.loads(row["settings"] or "{}")
             if "settings" in b:
                 settings = B.clean_settings(b["settings"], base=settings)
-            _update(c, "batches", bid, name=name, plan=plan, settings=json.dumps(settings))
-            row = _get_batch(c, bid)
-            return jsonify(_batch(row))
+            touched = [k for k in ("name", "plan") if k in b] + [
+                "set:" + k for k in (b["settings"] if isinstance(b.get("settings"), dict) else {}) if k in settings]
+            return _save_batch(c, row, touched, name=name, plan=plan, settings=json.dumps(settings))
         return jsonify({**_batch(row), "owners": _owners(c, bid)})
 
 
@@ -1221,7 +1352,8 @@ def batch_action(bid, action):
 def _event(row) -> dict:
     return {"id": row["id"], "uid": row["uid"], "ts": row["ts"], "kind": row["kind"],
             "data": json.loads(row["data"] or "{}"), "note": row["note"],
-            "excluded": bool(row["excluded"]), "created": row["created"], "created_by": row["created_by"]}
+            "excluded": bool(row["excluded"]), "created": row["created"], "created_by": row["created_by"],
+            "updated": row["updated"]}
 
 
 def _lot_gap(kind, data):
@@ -1316,6 +1448,9 @@ def event_item(bid, eid):
                 return _err(str(x), x.code)
             _delete(c, "batch_events", eid)
             return jsonify({"ok": True})
+        old = _stale(row)
+        if old:
+            return old
         e = _event_in(_body(), _event(row))
         if isinstance(e, str):
             return _err(e)
@@ -1408,8 +1543,8 @@ def analysis(bid):
             return err
         evs, cur, ref, snap = _events(c, bid), _currency(c), _ref_for(c, batch["plan"]), _snapshots(c, bid)
         inv = _inv(c, batch)
-    return jsonify({**B.analyze(batch, evs, _tracker_temps(batch, snap), now=time.time(), currency=cur, reference=ref,
-                                inv=inv), "owners": {e["id"]: e["created_by"] for e in evs}})
+    out = B.analyze(batch, evs, _tracker_temps(batch, snap), now=time.time(), currency=cur, reference=ref, inv=inv)
+    return jsonify({**_stamp(out, evs), "owners": {e["id"]: e["created_by"] for e in evs}})
 
 
 @bp.route("/api/batches/<int:bid>/yield")
@@ -1423,8 +1558,9 @@ def batch_yield(bid):
     if batch["started"]:                 # with the forecast's ABV
         an = B.analyze(batch, evs, _tracker_temps(batch, snap), now=time.time(), currency=cur, reference=ref,
                        inv=inv)
+        _stamp(an, evs)
         return jsonify({"yield": an["yield"], "costs": an["costs"], "owners": {e["id"]: e["created_by"] for e in evs}})
-    return jsonify({**B._finite(B.production(batch, evs, cur, inv=inv)), "owners": {e["id"]: e["created_by"] for e in evs}})
+    return jsonify({**_stamp(B._finite(B.production(batch, evs, cur, inv=inv)), evs), "owners": {e["id"]: e["created_by"] for e in evs}})
 
 
 @bp.route("/api/batches/<int:bid>/preview", methods=["POST"])
@@ -1448,7 +1584,7 @@ def batch_lots(bid):
         if not row:
             return _err("no such batch", 404)
         evs = _events(c, bid)
-    return jsonify(B.lots(_batch(row), evs))
+    return jsonify(_stamp(B.lots(_batch(row), evs), evs))
 
 
 @bp.route("/api/batches/<int:bid>/rice", methods=["PUT"])
@@ -1461,8 +1597,7 @@ def batch_rice(bid):
             return _err("no such batch", 404)
         plan = P.normalize(json.loads(row["plan"]))
         plan = P.normalize({**plan, "rice": {**plan["rice"], **(_body().get("rice") or {})}})
-        _update(c, "batches", bid, plan=json.dumps(plan))
-        return jsonify(_batch(_get_batch(c, bid)))
+        return _save_batch(c, row, ["rice"], plan=json.dumps(plan))
 
 
 @bp.route("/api/batches/<int:bid>/reference", methods=["PUT"])
@@ -1477,8 +1612,7 @@ def batch_reference(bid):
         if rid and not c.execute(f"SELECT 1 FROM reference_curves WHERE id=? AND {LIVE}", (rid,)).fetchone():
             return _err("no such reference", 404)
         plan = P.normalize({**json.loads(row["plan"]), "reference": rid})
-        _update(c, "batches", bid, plan=json.dumps(plan))
-        return jsonify(_batch(_get_batch(c, bid)))
+        return _save_batch(c, row, ["reference"], plan=json.dumps(plan))
 
 
 # ------------------------------------------------------------------ links
@@ -1628,8 +1762,7 @@ def batch_tasks(bid):
         if not row:
             return _err("no such batch", 404)
         plan = P.normalize({**json.loads(row["plan"]), "tasks": _body().get("tasks") or []})
-        _update(c, "batches", bid, plan=json.dumps(plan))
-        return jsonify(_batch(_get_batch(c, bid)))
+        return _save_batch(c, row, ["tasks"], plan=json.dumps(plan))
 
 
 def _export_parts(bid):
@@ -1804,7 +1937,7 @@ def export_bundle(templates=(), batches=()) -> dict:
             if row:
                 bout.append(_x_batch(c, row, refs))
     return {"format": EXCHANGE, "version": EXCHANGE_VERSION, "app": "FermentiMcFermentiFace",
-            "schema": SCHEMA_VERSION, "exported": round(time.time(), 1),
+            "app_version": version.VERSION, "schema": SCHEMA_VERSION, "exported": round(time.time(), 1),
             "templates": tout, "batches": bout, "references": list(refs.values())}
 
 
@@ -2195,6 +2328,9 @@ def _named_item(c, table, rid, clean, label):
         _delete(c, table, rid)
         return None, jsonify({"ok": True})
     if request.method == "PUT":
+        old = _stale(row)
+        if old:
+            return None, old
         b = _body()
         name = str(b.get("name") or row["name"]).strip()[:60]
         data = clean({**json.loads(row["data"] or "{}"), **b, "name": name})
@@ -2213,10 +2349,10 @@ def water_profiles():
     with _conn() as c:
         src = b.get("from")
         if src is not None:
-            if src in W.BUILTIN_PROFILES:
+            if isinstance(src, str) and src in W.BUILTIN_PROFILES:
                 base = W.BUILTIN_PROFILES[src]
             else:
-                r = c.execute(f"SELECT * FROM water_profiles WHERE id=? AND {LIVE}", (src,)).fetchone()
+                r = _row_by_id(c, "water_profiles", src)
                 if not r:
                     return _err("no such profile", 404)
                 base = _wprofile(r)
@@ -2244,7 +2380,7 @@ def water_settings():
             st["profile"] = b["profile"]
         if isinstance(b.get("order"), list):
             st["order"] = W.clean_order(b["order"])
-        if b.get("strength") in W.STRENGTHS:
+        if B.one_of(b.get("strength"), W.STRENGTHS):
             st["strength"] = b["strength"]
         _meta_set(c, "water", json.dumps(st))
         return jsonify(_water_settings(c))
@@ -2292,9 +2428,9 @@ def water_calc():
     vol = B.num(b.get("volume_l"))
     if not vol:
         return _err("volume missing")
-    salts = [k for k in (b.get("salts") or []) if k in W.SALTS]
+    salts = [k for k in B.as_list(b.get("salts")) if isinstance(k, str) and k in W.SALTS]
     order = W.clean_order(b["order"]) if isinstance(b.get("order"), list) else st["order"]
-    strength = b.get("strength") if b.get("strength") in W.STRENGTHS else st["strength"]
+    strength = B.one_of(b.get("strength"), W.STRENGTHS, st["strength"])
     try:
         sug = W.suggest(sources, salts, prof, prices, order, strength)
     except Exception as e:                       # the LP must not take the page down
@@ -2321,8 +2457,7 @@ def water_apply():
             return _err("no water in the blend")
         prof = b.get("profile") if isinstance(b.get("profile"), dict) else {}
         if b.get("template_id") is not None:
-            table, row = "templates", c.execute(f"SELECT * FROM templates WHERE id=? AND {LIVE}",
-                                                (b["template_id"],)).fetchone()
+            table, row = "templates", _row_by_id(c, "templates", b["template_id"])
         else:
             table, row = "batches", _get_batch(c, b.get("batch_id"))
         if not row:

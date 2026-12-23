@@ -44,7 +44,9 @@
 
   // ───────────────────────────────────────── the view
   async function view() {
+    const live = pageLive();
     M = await api("GET", "/api/lab/pasteur/model");
+    if (!live()) return;
     try { link = JSON.parse(sessionStorage.getItem(LINK) || "null"); } catch (e) { link = null; }
     if (link && !link.taken) {                     // the step's run, else its temperature as a plan
       const pu = link.data && link.data.pu;
@@ -116,10 +118,10 @@
       inputs(); await0(calc());
       vp.scrollIntoView({ behavior: "smooth", block: "start" });
     };
-    inputs(); model(); runsList();
+    inputs(); model(); await0(runsList());
     await calc();
   }
-  const await0 = p => p && p.catch && p.catch(fail);
+  const await0 = p => p && p.catch && p.catch(pageFail(fail));
   const endOf = p => p.hold > 0 || p.t_end == null ? p.t_start : p.t_end;
   // a hold at the peak: after the phase that ends highest; one already there grows
   function addHold(min) {
@@ -205,7 +207,8 @@
   }
 
   async function trackerBox() {
-    const devs = await api("GET", "/api/track/devices");
+    const live = pageLive(), devs = await api("GET", "/api/track/devices");
+    if (!live()) return;
     if (!devs.length) { $("pzMore").innerHTML = '<p class="hint">No tracker has reported yet.</p>'; return; }
     const now = Date.now() / 1000;
     $("pzMore").innerHTML = `<div class="pzbox"><div class="mgroups">
@@ -220,7 +223,7 @@
         $("pzTInt").innerHTML = c.interval_s > 90 ? `This tracker reports every ${fx(c.interval_s / 60, c.interval_s % 60 ? 1 : 0)} min:
           too coarse for a pasteurisation. Set it to 60 s beforehand (Tracker → Settings), and back afterwards.`
           : `This tracker reports every ${c.interval_s} s.`;
-      } catch (e) { $("pzTInt").textContent = ""; }
+      } catch (e) { if ($("pzTInt")) $("pzTInt").textContent = ""; }
     };
     $("pzTDev").onchange = interval; interval();
     $("pzTX").onclick = () => { $("pzMore").innerHTML = ""; };
@@ -229,6 +232,7 @@
       if (!(t1 > t0)) { alert("Pick a range: from before to."); return; }
       try {
         const log = (await api("GET", `/api/track/log?device=${encodeURIComponent(dev)}&since=${t0}&until=${t1}&limit=5000`)).filter(r => r.temp != null);
+        if (!live()) return;
         if (log.length < 2) { alert("Fewer than two readings of this tracker in that range."); return; }
         S.readings = log.map(r => [+((r.ts - log[0].ts) / 60).toFixed(2), +r.temp.toFixed(2)]);
         S.source = { kind: "tracker", device: dev, t0: log[0].ts, t1: log[log.length - 1].ts };
@@ -239,11 +243,11 @@
 
   // ───────────────────────────────────────── calculation and results
   async function calc() {
-    const my = ++seq;
+    const my = ++seq, live = pageLive();
     const body = { mode: S.mode, phases: S.phases, readings: S.readings, source: S.source, estimate: S.estimate };
     let r;
-    try { r = await api("POST", "/api/lab/pasteur/calc", body); } catch (e) { fail(e); return; }
-    if (my !== seq) return;                         // a newer input is on its way
+    try { r = await api("POST", "/api/lab/pasteur/calc", body); } catch (e) { if (live()) fail(e); return; }
+    if (my !== seq || !live()) return;              // a newer input is on its way, or another page is open
     R = r;
     rowsOut(); results(); estimate();
     const tb = vp.querySelector(".pztab tbody");
@@ -398,9 +402,9 @@
           <button id="pzSX">Cancel</button>${edit ? '<button id="pzSDel" class="stop">Delete run</button>' : ""}</div></div>`;
     const body = () => ({ kind: "pasteurisation", name: $("pzSName").value, ts: new Date($("pzSTs").value).getTime() / 1000 || Date.now() / 1000,
                           note: $("pzSNote").value, data: current() });
-    const done = async r => { rec = { id: r.id, name: r.name, ts: r.ts, note: r.note, created_by: r.created_by }; box.innerHTML = ""; await view(); };
+    const done = async r => { rec = { id: r.id, name: r.name, ts: r.ts, note: r.note, created_by: r.created_by, updated: r.updated }; box.innerHTML = ""; await view(); };
     $("pzSGo").onclick = async () => {
-      try { await done(edit ? await api("PUT", `/api/lab/records/${rec.id}`, body()) : await api("POST", "/api/lab/records", body())); } catch (e) { fail(e); }
+      try { await done(edit ? await api("PUT", `/api/lab/records/${rec.id}`, body(), rec.updated) : await api("POST", "/api/lab/records", body())); } catch (e) { fail(e); }
     };
     if ($("pzSNew")) $("pzSNew").onclick = async () => { try { await done(await api("POST", "/api/lab/records", body())); } catch (e) { fail(e); } };
     if ($("pzSDel")) $("pzSDel").onclick = async () => {
@@ -419,7 +423,7 @@
     if (holds) d.hold_min = +holds.toFixed(1);
     const body = { ts: link.ts || Date.now() / 1000, kind: "step", data: d, note: link.note || "" };
     try {
-      if (link.event) await api("PUT", `/api/batches/${link.batch}/events/${link.event}`, body);
+      if (link.event) await api("PUT", `/api/batches/${link.batch}/events/${link.event}`, body, link.updated);
       else await api("POST", `/api/batches/${link.batch}/events`, body);
     } catch (e) { fail(e); return; }
     const back = link.back || `batches/${link.batch}`;
@@ -431,6 +435,7 @@
   async function runsList() {
     runs = await api("GET", "/api/lab/records?kind=pasteurisation");
     const box = $("pzRuns");
+    if (!box) return;                               // another page is open by now
     if (!runs.length) {
       box.innerHTML = `<p class="hint">No saved runs yet.</p>`;
       return;
@@ -447,7 +452,7 @@
       try {
         const r = await api("GET", `/api/lab/records/${tr.dataset.id}`), d = r.data;
         Object.assign(S, { mode: d.mode, phases: d.phases || [], readings: d.readings || [], source: d.source || null });
-        rec = { id: r.id, name: r.name, ts: r.ts, note: r.note, created_by: r.created_by };
+        rec = { id: r.id, name: r.name, ts: r.ts, note: r.note, created_by: r.created_by, updated: r.updated };
         keep(); await view();
         window.scrollTo({ top: 0, behavior: "smooth" });
       } catch (e) { fail(e); }
@@ -487,7 +492,7 @@
     return t.slice(0, h).map((r, i) => `<tr>${cell(r)}${cell(t[h + i])}</tr>`).join("");
   }
 
-  document.addEventListener("viewshown", e => { if (e.detail.view === "pasteur") view().catch(fail); });
+  document.addEventListener("viewshown", e => { if (e.detail.view === "pasteur") view().catch(pageFail(fail)); });
   let rz = null;
   window.addEventListener("resize", () => {
     clearTimeout(rz);

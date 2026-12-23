@@ -123,13 +123,18 @@
       ${saltsCard()}`;
 
     const profile = () => findProf(profRef);
+    let seq = 0;
     async function calc() {
+      const my = ++seq;
       if (!selected.length || !(volume > 0)) { R = null; renderResult(); return; }
+      let r;
       try {
-        R = await api("POST", "/api/water/calc", { sources: selected, salts: chosenSalts(), profile: profile(),
+        r = await api("POST", "/api/water/calc", { sources: selected, salts: chosenSalts(), profile: profile(),
                                                    volume_l: volume, order, strength });
-        R.error = null;
-      } catch (e) { R = { error: e.message }; }
+        r.error = null;
+      } catch (e) { r = { error: e.message }; }
+      if (my !== seq) return;                          // the answer to an older input
+      R = r;
       if (manual) await calcManual();
       renderResult();
     }
@@ -402,7 +407,7 @@
     ["pName", "pNote"].forEach(k => $(k).addEventListener("input", () => setDirty(true)));
     const body = () => ({ name: $("pName").value, note: $("pNote").value, limits: p.limits });
     if ($("pSave")) $("pSave").onclick = async () => {
-      try { await api("PUT", "/api/water/profiles/" + p.id, body()); setDirty(false); flash($("pSave")); }
+      try { p.updated = (await api("PUT", "/api/water/profiles/" + p.id, body(), p.updated)).updated; setDirty(false); flash($("pSave")); }
       catch (e) { fail(e); }
     };
     $("pDup").onclick = async () => {

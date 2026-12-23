@@ -3,7 +3,7 @@
 Phase 1: receives ESP32 telemetry, logs it to SQLite, and returns the current
 setpoints (from a running profile, or the manual setpoints otherwise).
 
-Run:  python3 server.py   (listens on 0.0.0.0:8080)
+Run:  python3 server.py   (listens on 0.0.0.0:8080; web server: waitress)
 
 Endpoints:
   POST /api/poll             ESP32 telemetry in, setpoints + time out
@@ -23,6 +23,7 @@ Endpoints:
                              (integrations.py)
   /api/notify                push notifications: ntfy, Home Assistant (notify.py)
   /api/ha                    Home Assistant as a data source: trackers, koji values (ha_source.py)
+  GET  /api/version          the version running here (version.py)
   /api/timers                soaking / steaming / free timers, kept on the server (timers.py)
   GET  /                     live status page
 
@@ -35,6 +36,7 @@ import os
 import io
 import csv
 import json
+import math
 import time
 import datetime
 import sqlite3
@@ -56,10 +58,15 @@ import brewing
 import prefs
 import home
 import desktop_mode
+import guard
+import jsonfile
+import setpoints
+import version
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.environ.get("FMCFF_DATA") or os.path.join(HERE, "data")
 DESKTOP = os.environ.get("FMCFF_DESKTOP") == "1"
+THREADS = 12        # requests answered at the same time; one more waits for a free thread
 os.makedirs(DATA, exist_ok=True)
 # a restore uploaded before the restart is applied first, before anything reads data/
 backup.init(DATA, schema=lambda: brewing.SCHEMA_VERSION)
@@ -76,6 +83,7 @@ app.jinja_env.auto_reload = True
 if DESKTOP:
     desktop_mode.init(app, DATA)   # before auth: this computer only, the app's cookie
 auth.init(app, DATA)        # tokens, optional password (off by default)
+guard.init(app)             # input no page could work with is refused; errors of the API as JSON
 
 # recipe templates + batches (data/brewing.db); batch temperatures come from the tracker log
 brewing.init(DATA, temps=lambda dev, t0, t1: _tracker_temps(dev, t0, t1),
@@ -115,22 +123,12 @@ FACTORY = {
 }
 # Setpoints used when no profile is running (also the base a profile builds on).
 manual = dict(FACTORY)
-try:
-    with open(MANUAL_FILE) as f:
-        saved = json.load(f)
-    # Only adopt keys we still know about, so orphaned pre-redesign keys
-    # (heat_lower/heat_upper/min_room) don't linger and get pushed.
-    manual.update({k: v for k, v in saved.items() if k in FACTORY})
-except Exception:
-    pass
+# Only adopt keys we still know about, so orphaned pre-redesign keys
+# (heat_lower/heat_upper/min_room) don't linger and get pushed.
+manual.update(setpoints.clean(jsonfile.load(MANUAL_FILE, {}), strict=False))
 
 # Named profile library: {name: [points]}
-profiles = {}
-try:
-    with open(PROFILES_FILE) as f:
-        profiles = json.load(f)
-except Exception:
-    profiles = {}
+profiles = {str(k): setpoints.points(v, strict=False) for k, v in jsonfile.load(PROFILES_FILE, {}).items()}
 
 last_telemetry = {}
 last_poll_ts = None # time of the last ESP32 poll
@@ -144,22 +142,15 @@ tracker_measure = set()   # device ids with a pending "measure now" request
 # on the Pi; only the interval actually travels to the node.
 TRACKER_DEFAULTS = {"interval_s": 1800, "offset": 0.0, "alarm_min": None, "alarm_max": None}
 TRACKER_INTERVAL_MIN, TRACKER_INTERVAL_MAX = 10, 24 * 3600
-tracker_cfg = {}
-try:
-    with open(TRACKER_CFG_FILE) as f:
-        tracker_cfg = json.load(f)
-except Exception:
-    tracker_cfg = {}
+tracker_cfg = jsonfile.load(TRACKER_CFG_FILE, {})
 
 
 def _save_manual():
-    with open(MANUAL_FILE, "w") as f:
-        json.dump(manual, f, indent=2)
+    jsonfile.save(MANUAL_FILE, manual)
 
 
 def _save_tracker_cfg():
-    with open(TRACKER_CFG_FILE, "w") as f:
-        json.dump(tracker_cfg, f, indent=2)
+    jsonfile.save(TRACKER_CFG_FILE, tracker_cfg)
 
 
 def _tcfg(dev):
@@ -169,14 +160,24 @@ def _tcfg(dev):
     return c
 
 
+def _json() -> dict:
+    d = request.get_json(force=True, silent=True)
+    return d if isinstance(d, dict) else {}
+
+
 def _num(v):
     """float(v), or None for empty / missing / unparsable input."""
     if v is None or v == "":
         return None
     try:
-        return float(v)
+        x = float(v)
     except (TypeError, ValueError):
         return None
+    return x if math.isfinite(x) and abs(x) < guard.MAX_NUM else None
+
+
+def _power(t):
+    return t.get("power") if t.get("power") in ("usb", "batt") else None
 
 
 def _node_reply(dev):
@@ -189,8 +190,7 @@ def _node_reply(dev):
 
 
 def _save_profiles():
-    with open(PROFILES_FILE, "w") as f:
-        json.dump(profiles, f, indent=2)
+    jsonfile.save(PROFILES_FILE, profiles)
 
 
 def _db():
@@ -229,7 +229,9 @@ def current_setpoints():
 @app.route("/api/poll", methods=["POST"])
 def poll():
     global last_telemetry, last_poll_ts, _last_step
-    tel = request.get_json(force=True, silent=True) or {}
+    tel = guard.device_body()
+    if "fan" in tel:                                     # a text: which control runs the fans
+        tel["fan"] = guard.text(tel["fan"], 20)
     last_telemetry = tel
     last_poll_ts = time.time()
 
@@ -239,9 +241,9 @@ def poll():
             c = _db()
             c.execute("INSERT INTO telemetry (ts,core,chamber,rh,heater,fan1,fan2,fan) "
                       "VALUES (?,?,?,?,?,?,?,?)",
-                      (time.time(), tel.get("core"), tel.get("chamber"), tel.get("rh"),
-                       1 if tel.get("heater") else 0, tel.get("fan1"), tel.get("fan2"),
-                       tel.get("fan")))
+                      (time.time(), *(_num(tel.get(k)) for k in ("core", "chamber", "rh")),
+                       1 if tel.get("heater") else 0, _num(tel.get("fan1")), _num(tel.get("fan2")),
+                       guard.text(tel.get("fan"), 20) or None))
             c.commit()
             c.close()
         except Exception as e:
@@ -302,12 +304,10 @@ def _koji_ha():
 
 def _range(default_since):
     """?since= / ?until= (unix time), ?limit= (rows), ?points= (averaged)."""
-    a = request.args
-    since = float(a.get("since", default_since))
-    until = float(a["until"]) if a.get("until") else None
-    limit = max(1, min(int(a["limit"]), 100000)) if a.get("limit") else None
-    points = max(10, min(int(a["points"]), 5000)) if a.get("points") else None
-    return since, until, limit, points
+    since, until = guard.number("since", default_since), guard.number("until")
+    limit, points = guard.number("limit", whole=True), guard.number("points", whole=True)
+    return (since, until, None if limit is None else max(1, min(limit, 100000)),
+            None if points is None else max(10, min(points, 5000)))
 
 
 @app.route("/api/log")
@@ -332,7 +332,10 @@ def log():
 @app.route("/api/manual", methods=["GET", "POST"])
 def api_manual():
     if request.method == "POST":
-        manual.update(request.get_json(force=True) or {})
+        try:
+            manual.update(setpoints.clean(_json()))
+        except ValueError as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
         _save_manual()
     return jsonify(manual)
 
@@ -354,7 +357,10 @@ def profiles_list():
 @app.route("/api/profiles/<name>", methods=["GET", "POST", "DELETE"])
 def profiles_item(name):
     if request.method == "POST":
-        profiles[name] = request.get_json(force=True).get("points", [])
+        try:
+            profiles[name[:60]] = setpoints.points(_json().get("points", []))
+        except ValueError as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
         _save_profiles()
         return jsonify({"ok": True})
     if request.method == "DELETE":
@@ -367,7 +373,10 @@ def profiles_item(name):
 @app.route("/api/profile", methods=["GET", "POST"])
 def api_profile():
     if request.method == "POST":
-        profile.set_points(request.get_json(force=True).get("points", []))
+        try:
+            profile.set_points(setpoints.points(_json().get("points", [])))
+        except ValueError as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
         profile.save(PROFILE_FILE)
     return jsonify(profile.to_dict())
 
@@ -387,7 +396,7 @@ def profile_action(action):
 
 @app.route("/api/events")
 def events():
-    since = float(request.args.get("since", time.time() - 3600))
+    since = guard.number("since", time.time() - 3600)
     c = _db()
     rows = c.execute("SELECT ts,name FROM events WHERE ts>=? ORDER BY ts", (since,)).fetchall()
     c.close()
@@ -487,8 +496,8 @@ def power(action):
 # ------------------------------------------------------ sensor-only trackers
 @app.route("/api/track", methods=["POST"])
 def track():
-    t = request.get_json(force=True, silent=True) or {}
-    dev = str(t.get("id") or "tracker")
+    t = guard.device_body()
+    dev = guard.text(t.get("id")) or "tracker"
     now = time.time()
     raw = _num(t.get("temp"))
     batt = _num(t.get("batt"))
@@ -499,7 +508,7 @@ def track():
     # interval_s = what the node runs on from now on (the one we hand it back),
     # so the dashboard can estimate the next reading even for a sleeping node.
     last_tracker[dev] = {"ts": now, "temp": temp, "raw": raw, "batt": batt,
-                         "interval_s": reply["interval_s"], "power": t.get("power")}
+                         "interval_s": reply["interval_s"], "power": _power(t)}
     tracker_seen[dev] = now
     try:
         c = _db()
@@ -518,10 +527,10 @@ def track_ping():
     node its current interval plus any pending "measure now" request — so a
     change in the dashboard takes effect within one heartbeat.
     """
-    t = request.get_json(force=True, silent=True) or {}
-    dev = str(t.get("id") or "tracker")
+    t = guard.device_body()
+    dev = guard.text(t.get("id")) or "tracker"
     tracker_seen[dev] = time.time()
-    tracker_power[dev] = t.get("power", tracker_power.get(dev))
+    tracker_power[dev] = _power(t) or tracker_power.get(dev)
     if dev in last_tracker:
         last_tracker[dev]["power"] = tracker_power[dev]
     return jsonify(_node_reply(dev))
@@ -532,7 +541,7 @@ def track_config():
     """Dashboard: read / change one tracker's settings (device=<id>)."""
     dev = request.args.get("device", "moromi")
     if request.method == "POST":
-        d = request.get_json(force=True, silent=True) or {}
+        d = _json()
         cur = _tcfg(dev)
         if "interval_s" in d and _num(d["interval_s"]) is not None:
             cur["interval_s"] = int(max(TRACKER_INTERVAL_MIN,
@@ -730,7 +739,12 @@ def index():
     static = os.path.join(HERE, "static")
     v = int(max(os.path.getmtime(os.path.join(static, f))
                 for f in os.listdir(static) if f.endswith((".js", ".css"))))
-    return render_template("index.html", v=v, prefs=prefs.load(), me=auth.me(), desktop=DESKTOP)
+    return render_template("index.html", v=v, prefs=prefs.load(), me=auth.me(), desktop=DESKTOP, version=version.info())
+
+
+@app.route("/api/version")
+def version_info():
+    return jsonify(version.info())
 
 
 def background():
@@ -742,6 +756,19 @@ def background():
     ha_source.scheduler()       # reads Home Assistant, where switched on
 
 
+def serve(host: str, port: int = 8080):
+    """Answers requests until the process ends. waitress is a web server made
+    for lasting use; without it (not installed) Flask's own one."""
+    try:
+        import waitress
+    except ImportError:
+        print("[server] waitress is missing (pip install -r requirements.txt): Flask's development server instead")
+        app.run(host=host, port=port)
+        return
+    waitress.serve(app, host=host, port=port, threads=THREADS, ident=None, clear_untrusted_proxy_headers=True)
+
+
 if __name__ == "__main__":
+    print(f"[server] FermentiMcFermentiFace {version.info()['label']} {version.info()['commit']}".rstrip(), flush=True)
     background()
-    app.run(host="127.0.0.1" if DESKTOP else "0.0.0.0", port=8080)
+    serve("127.0.0.1" if DESKTOP else "0.0.0.0")

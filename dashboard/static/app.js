@@ -54,6 +54,17 @@ function fmtDur(s) {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
   return h ? `${h}h ${("0" + m).slice(-2)}m` : `${m}m ${("0" + (s % 60)).slice(-2)}s`;
 }
+// A request that changes something: true once the server has taken it, else its reason in a message
+async function send(url, body, method = "POST") {
+  let r;
+  try {
+    r = await fetch(url, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+  } catch (e) { alert("Not saved: the server does not answer."); return false; }
+  if (r.ok) return true;
+  const d = await r.json().catch(() => ({}));
+  alert(d.error || "Not saved: HTTP " + r.status);
+  return false;
+}
 function flash(btn) {
   const t = btn.textContent; btn.textContent = "✓ saved";
   setTimeout(() => btn.textContent = t, 1200);
@@ -61,8 +72,8 @@ function flash(btn) {
 
 // ─────────────────────────────────────── live status
 function tile(lbl, val, cls, sub) {
-  return `<div class="stat ${cls || ""}"><div class="lbl">${lbl}</div><div class="val">${val}</div>` +
-    (sub ? `<div class="sub">${sub}</div>` : "") + `</div>`;
+  return `<div class="stat ${cls || ""}"><div class="lbl">${escH(lbl)}</div><div class="val">${escH(val)}</div>` +
+    (sub ? `<div class="sub">${escH(sub)}</div>` : "") + `</div>`;
 }
 const DEVICES = !(window.PREFS && window.PREFS.devices === false);   // System → Settings
 const DEVICE_VIEWS = ["fermenter", "tracker"];
@@ -79,7 +90,7 @@ async function pollStatus() {
     if (k) {
       const l = k.last || {};
       h += tile("Koji values", "Home Assistant", k.error ? "alarm" : "run",
-                k.error ? escH(k.error) : (k.since ? "recording since " + fmtWhen(k.since) : "recording"));
+                k.error ? k.error : (k.since ? "recording since " + fmtWhen(k.since) : "recording"));
       h += tile("Core", fmt2(l.core) + " °C", "", l.value_ts ? fmtAgo(Date.now() / 1000 - l.value_ts) : "");
       h += tile("Chamber", fmt2(l.chamber) + " °C");
       h += tile("Humidity", fmt2(l.rh) + " %");
@@ -536,7 +547,7 @@ async function pollMoromi() {
       const age = m.value_ts ? now - m.value_ts : null;
       const bad = !!m.error || !m.ts || age == null || age > HA_STALE_S;
       h += tile("Home Assistant", m.ts ? (age != null ? fmtAgo(age) : "–") : "no value yet", bad ? "alarm" : "run",
-                m.error ? escH(m.error) : "last value · " + escH((m.entities || {}).temp || ""));
+                m.error ? m.error : "last value · " + ((m.entities || {}).temp || ""));
     } else if (m && m.ts) {
       const cfg = m.config || {};
       const alwaysOn = m.power === "usb";
@@ -616,6 +627,9 @@ async function showLinks() {
 // so a view (or a batch) can be bookmarked and survives a reload.
 const VIEWS = [...document.querySelectorAll(".view")].map(v => v.id.slice(5));
 const NAV_KEY = "fmcff_nav";
+// pages built by a script (empty in index.html): emptied when left. Else they stay in the document out of sight, and
+// the next page finds their elements instead of its own (many pages use the same ids, e.g. the form of a tasting)
+const BUILT = VIEWS.filter(v => !$("view-" + v).firstElementChild);
 
 function routeView() {
   const v = location.hash.slice(1).split("/")[0];
@@ -625,6 +639,7 @@ function routeView() {
 function showView(name) {
   activeView = name;
   document.querySelectorAll(".view").forEach(v => { v.hidden = (v.id !== "view-" + name); });
+  BUILT.forEach(v => { if (v !== name) $("view-" + v).replaceChildren(); });
   document.querySelectorAll(".navbtn").forEach(b => {
     const on = b.dataset.view === name;
     b.classList.toggle("active", on);
@@ -682,11 +697,11 @@ document.querySelectorAll(".navhead").forEach(h => h.onclick = () => {
 function pointRow(pt) {
   pt = pt || { t: 0, name: "", setpoints: {} };
   const sp = pt.setpoints || {};
-  const nameVal = (pt.name || "").replace(/"/g, "&quot;");
+  const nameVal = escH(pt.name || "");
   const tr = document.createElement("tr");
   tr.innerHTML =
     `<td><input type="number" step="0.5" class="pt-t" value="${(pt.t || 0) / 3600}"></td>` +
-    `<td><input type="text" class="pt-name" placeholder="z.B. Kirikaeshi" value="${nameVal}"></td>` +
+    `<td><input type="text" class="pt-name" placeholder="e.g. Kirikaeshi" value="${nameVal}"></td>` +
     TEMP_FIELDS.map(([k]) => `<td><input type="number" step="0.1" data-k="${k}" value="${sp[k] ?? ""}"></td>`).join("") +
     `<td><button class="rm">✕</button></td>`;
   tr.querySelector(".rm").onclick = () => tr.remove();
@@ -713,11 +728,9 @@ function collectProfile() {
   return points;
 }
 async function saveProfile() {
-  await fetch("/api/profile", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ points: collectProfile() }),
-  });
-  flash($("saveProf"));
+  const ok = await send("/api/profile", { points: collectProfile() });
+  if (ok) flash($("saveProf"));
+  return ok;
 }
 
 // ─────────────────────────────────────── calendar export (.ics)
@@ -786,10 +799,7 @@ async function saveManual() {
     if (inp.type === "checkbox") out[inp.dataset.k] = inp.checked ? 1 : 0;
     else { const v = parseFloat(inp.value); if (!isNaN(v)) out[inp.dataset.k] = v; }
   });
-  await fetch("/api/manual", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(out),
-  });
-  flash($("saveManual"));
+  if (await send("/api/manual", out)) flash($("saveManual"));
 }
 
 // ─────────────────────────────────────── wiring + loops
@@ -797,15 +807,15 @@ $("addPoint").onclick = () => profBody.appendChild(pointRow());
 $("saveProf").onclick = saveProfile;
 $("startProf").onclick = async () => {
   if (!confirm("Start the profile now? It begins running immediately and an .ics file is downloaded.")) return;
-  await saveProfile();
-  const d = await (await fetch("/api/profile/start", { method: "POST" })).json();
+  if (!await saveProfile() || !await send("/api/profile/start")) { pollStatus(); return; }
+  const d = await (await fetch("/api/profile")).json();
   pollStatus();
   const startEpoch = d.started_at || (Date.now() / 1000);
   if (d.points && d.points.length) download("koji-profil.ics", buildICS(d.points, startEpoch), "text/calendar");
 };
 $("stopProf").onclick = async () => {
   if (!confirm("Really stop the profile?")) return;
-  await fetch("/api/profile/stop", { method: "POST" });
+  await send("/api/profile/stop");
   pollStatus();
 };
 $("dlIcs").onclick = async () => {
@@ -813,12 +823,13 @@ $("dlIcs").onclick = async () => {
   const startEpoch = (st.profile && st.profile.started_at) || (Date.now() / 1000);
   const points = collectProfile();
   if (points.length) download("koji-profil.ics", buildICS(points, startEpoch), "text/calendar");
-  else alert("Keine Setpoints vorhanden.");
+  else alert("No steps yet.");
 };
 $("saveManual").onclick = saveManual;
 if ($("resetManual")) $("resetManual").onclick = async () => {
   if (!confirm("Reset settings to factory defaults?")) return;
-  manualForm(await (await fetch("/api/manual/reset", { method: "POST" })).json());
+  if (!await send("/api/manual/reset")) return;
+  await loadManual();
   flash($("resetManual"));
 };
 
@@ -828,7 +839,7 @@ async function loadProfiles() {
   const names = await (await fetch("/api/profiles")).json();
   const cur = sel.value;
   sel.innerHTML = '<option value="">— saved profile —</option>' +
-    names.map(n => `<option>${n}</option>`).join("");
+    names.map(n => `<option>${escH(n)}</option>`).join("");
   if (names.includes(cur)) sel.value = cur;
 }
 if ($("loadProf")) $("loadProf").onclick = async () => {
@@ -840,25 +851,22 @@ if ($("loadProf")) $("loadProf").onclick = async () => {
 };
 if ($("saveAsProf")) $("saveAsProf").onclick = async () => {
   const name = (prompt("Save profile as:") || "").trim(); if (!name) return;
-  await fetch("/api/profiles/" + encodeURIComponent(name), {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ points: collectProfile() }),
-  });
+  if (!await send("/api/profiles/" + encodeURIComponent(name), { points: collectProfile() })) return;
   await loadProfiles(); $("profSelect").value = name;
 };
 if ($("delProf")) $("delProf").onclick = async () => {
   const name = $("profSelect").value;
   if (!name || !confirm("Delete profile: " + name + " ?")) return;
-  await fetch("/api/profiles/" + encodeURIComponent(name), { method: "DELETE" });
+  await send("/api/profiles/" + encodeURIComponent(name), null, "DELETE");
   await loadProfiles();
 };
 
-$("logToggle").onclick = async () => { await fetch("/api/logging/toggle", { method: "POST" }); pollStatus(); };
+$("logToggle").onclick = async () => { await send("/api/logging/toggle"); pollStatus(); };
 const saveFile = href => window.saveFile ? window.saveFile(href) : (location.href = href);   // desktop.js: as a download
 $("csvExport").onclick = () => saveFile("/api/export.csv");
 $("plotReset").onclick = async () => {
   if (!confirm("Permanently delete all logged data (plot + CSV)?")) return;
-  await fetch("/api/log/reset", { method: "POST" });
+  await send("/api/log/reset");
   pollLog();
 };
 
@@ -913,7 +921,7 @@ $("mCsv").onclick = () => {
 $("mPlotReset").onclick = async () => {
   // Name the device — with several trackers this button is easy to misfire.
   if (!confirm(`Permanently delete all readings of tracker "${mDevice}" (plot + CSV)?`)) return;
-  await fetch("/api/track/reset?device=" + encodeURIComponent(mDevice), { method: "POST" });
+  await send("/api/track/reset?device=" + encodeURIComponent(mDevice));
   await loadTrackerDevices();
   pollMoromi();
 };
@@ -927,7 +935,7 @@ async function loadTrackerDevices() {
   if (!devs.length) devs = [mDevice];
   if (!devs.includes(mDevice)) mDevice = devs[0];
   sel.innerHTML = devs.map(d =>
-    `<option value="${d}"${d === mDevice ? " selected" : ""}>${d}</option>`).join("");
+    `<option value="${escH(d)}"${d === mDevice ? " selected" : ""}>${escH(d)}</option>`).join("");
   sel.hidden = devs.length < 2;      // only clutter the head once there are several
 }
 if ($("mDevice")) {
@@ -958,17 +966,14 @@ async function loadTrackerCfg() {
 $("mcSave").onclick = async () => {
   const lo = $("mcMin").value, hi = $("mcMax").value;
   if (lo !== "" && hi !== "" && +lo >= +hi) { alert("Alarm min must be below max."); return; }
-  await fetch("/api/track/config?device=" + encodeURIComponent(mDevice), {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ interval_s: +$("mcInterval").value, offset: $("mcOffset").value,
-                           alarm_min: lo, alarm_max: hi }),
-  });
+  if (!await send("/api/track/config?device=" + encodeURIComponent(mDevice),
+                  { interval_s: +$("mcInterval").value, offset: $("mcOffset").value, alarm_min: lo, alarm_max: hi })) return;
   flash($("mcSave"));
   await loadTrackerCfg();
   pollMoromi();
 };
 $("mMeasure").onclick = async () => {
-  await fetch("/api/track/measure?device=" + encodeURIComponent(mDevice), { method: "POST" });
+  if (!await send("/api/track/measure?device=" + encodeURIComponent(mDevice))) return;
   const b = $("mMeasure"), t = b.textContent;
   b.textContent = "✓ requested"; setTimeout(() => b.textContent = t, 2000);
   setTimeout(pollMoromi, 4000);      // usually there by then (heartbeat ≤ 10 s)

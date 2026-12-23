@@ -57,6 +57,8 @@ import zipfile
 
 from flask import Blueprint, jsonify, request, send_file
 
+import version
+
 bp = Blueprint("backup", __name__)
 
 APP = "FermentiMcFermentiFace"
@@ -185,7 +187,7 @@ def _brewing_schema(path: str):
 def make_zip(out, ts: float | None = None) -> dict:
     """Write a backup ZIP to `out` (path or binary file object); returns the manifest."""
     ts = ts or time.time()
-    files, man = [], {"app": APP, "format": FORMAT, "created": ts,
+    files, man = [], {"app": APP, "version": version.VERSION, "format": FORMAT, "created": ts,
                       "created_iso": datetime.datetime.fromtimestamp(ts).isoformat(timespec="seconds")}
     with tempfile.TemporaryDirectory() as tmp, \
             zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:

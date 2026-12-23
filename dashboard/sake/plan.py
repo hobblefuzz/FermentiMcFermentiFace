@@ -144,9 +144,10 @@ _STAGE_KEYS = ("rice_pct", "koji_pct", "water_pct")
 
 def _f(v, default):
     try:
-        return float(v)
+        x = float(v)
     except (TypeError, ValueError):
         return default
+    return x if math.isfinite(x) else default
 
 
 def flag(v) -> bool:
@@ -163,9 +164,43 @@ def done_below(v, default: float = COURSE_DEFAULTS["done_below"]) -> float:
     return min(max(v if math.isfinite(v) else default, DONE_RANGE[0]), DONE_RANGE[1])
 
 
+_OBJECTS = ("size", "process", "targets", "analysis", "rice", "yield", "links", "schedule", "water")
+_LISTS = ("stages", "additions", "tasks")
+
+
+def problem(plan) -> str | None:
+    """Why something from outside is no plan (a part of the wrong kind), or None.
+    Missing parts are fine: normalize() completes them."""
+    if plan is None:
+        return None
+    if not isinstance(plan, dict):
+        return "plan: an object is expected"
+    for k in _OBJECTS:
+        if plan.get(k) is not None and not isinstance(plan[k], dict):
+            return f"plan.{k}: an object with its values is expected"
+    for k in _LISTS:
+        if plan.get(k) is not None and not (isinstance(plan[k], list) and all(isinstance(x, dict) for x in plan[k])):
+            return f"plan.{k}: a list of objects is expected"
+    return None
+
+
+def _shaped(plan) -> dict:
+    """A copy without the parts of the wrong kind."""
+    p = copy.deepcopy(plan) if isinstance(plan, dict) else {}
+    for k in _OBJECTS:
+        if not isinstance(p.get(k), dict):
+            p.pop(k, None)
+    for k in _LISTS:
+        if isinstance(p.get(k), list):
+            p[k] = [x for x in p[k] if isinstance(x, dict)]
+        else:
+            p.pop(k, None)
+    return p
+
+
 def normalize(plan: dict | None) -> dict:
     """A complete, type-clean copy of a plan; missing parts come from DEFAULT_PLAN."""
-    p = copy.deepcopy(plan or {})
+    p = _shaped(plan)
     upgrade(p)                                    # stored before schema 11: pressing and steps as stages
     upgrade_additions(p)                          # before schema 12: yeast block, additions at a stage
     d = DEFAULT_PLAN

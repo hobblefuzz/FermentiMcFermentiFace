@@ -30,6 +30,7 @@ LIMITS = {"t_ref": (0.001, 1000.0), "t_ref_c": (30.0, 100.0), "z": (1.0, 30.0), 
           "lower_c": (0.0, 100.0)}
 LN10 = math.log(10)
 MAX_ROWS = 200
+RANGE_C = (-50, 200)       # a temperature outside is a slip of the keyboard
 TABLE_C = range(50, 71)
 
 
@@ -81,7 +82,7 @@ def _curve(t0, t1, minutes, start_min, start_pu, m, steps=24):
 def phases(rows, m: dict) -> dict:
     """Planned phases -> {rows: [{name, t_start, t_end, rate, hold, minutes, pu, problem}], pu, minutes, peak, curve}."""
     out, t, pu, curve, peak = [], 0.0, 0.0, [], None
-    for r in (rows or [])[:MAX_ROWS]:
+    for r in (rows if isinstance(rows, list) else [])[:MAX_ROWS]:
         if not isinstance(r, dict):
             continue
         a, b, v, h = num(r.get("t_start")), num(r.get("t_end")), num(r.get("rate")), num(r.get("hold"))
@@ -89,6 +90,8 @@ def phases(rows, m: dict) -> dict:
                "minutes": None, "pu": None, "problem": None}
         if a is None:
             row["problem"] = "start temperature missing"
+        elif any(x is not None and not RANGE_C[0] <= x <= RANGE_C[1] for x in (a, b)):
+            row["problem"] = f"temperature between {RANGE_C[0]} and {RANGE_C[1]} °C"
         elif h is not None and h > 0:                                    # a hold: at the start temperature
             row["t_end"] = b = a if b is None else b
             if abs(b - a) > 1e-9:
@@ -121,10 +124,10 @@ def readings(pts, m: dict) -> dict:
     """Measured [[minutes, °C]] (sorted by time; linear in between) -> {points, pu, minutes, peak,
     above_lower (minutes at or above the lower bound), curve, problem}."""
     clean = []
-    for p in (pts or [])[:5000]:
+    for p in (pts if isinstance(pts, list) else [])[:5000]:
         if isinstance(p, (list, tuple)) and len(p) >= 2:
             t, c = num(p[0]), num(p[1])
-            if t is not None and c is not None:
+            if t is not None and c is not None and RANGE_C[0] <= c <= RANGE_C[1]:
                 clean.append((t, c))
     clean.sort(key=lambda p: p[0])                                     # stable: two readings at one time keep their order
     if len(clean) < 2:
@@ -158,6 +161,9 @@ def estimate(d, m: dict) -> dict:
            "pu_heat": None, "pu_cool": None, "pu_ramps": None, "hold": None, "problem": None}
     if peak is None or up is None or down is None or up <= 0 or down <= 0:
         out["problem"] = "enter the peak and both rates"
+        return out
+    if not (RANGE_C[0] <= lower <= RANGE_C[1] and RANGE_C[0] <= peak <= RANGE_C[1]):
+        out["problem"] = f"temperature between {RANGE_C[0]} and {RANGE_C[1]} °C"
         return out
     if peak <= lower:
         out["problem"] = "the peak must lie above the lower bound"

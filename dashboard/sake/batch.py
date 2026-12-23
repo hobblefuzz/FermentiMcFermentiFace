@@ -100,6 +100,16 @@ def experiment(v) -> dict | None:
 MAX_OFFSET = 5.0
 
 
+def as_list(v) -> list:
+    """v if it is a list, else none."""
+    return v if isinstance(v, list) else []
+
+
+def one_of(v, allowed, default=None):
+    """v if it is one of the allowed texts, else the default."""
+    return v if isinstance(v, str) and v in allowed else default
+
+
 def num(v):
     """float(v), or None for empty, unparsable or non-finite input."""
     if v is None or v == "" or isinstance(v, bool):
@@ -204,7 +214,7 @@ def _clean_data(kind: str, data: dict) -> dict:
             if v is not None:
                 out[k] = int(v)
         extras = []
-        for x in data.get("extras") or []:
+        for x in as_list(data.get("extras")):
             if isinstance(x, dict) and _text(x.get("name")) and num(x.get("amount")) is not None:
                 rows = INV.entry_lots(x, num(x.get("amount")))          # the lots it came from
                 extras.append({"name": _text(x.get("name")), "amount": num(x.get("amount")),

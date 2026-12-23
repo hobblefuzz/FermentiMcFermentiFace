@@ -36,6 +36,7 @@ S = SUMMARY = {
     "logging_ctl": "Logging on or off (start | stop)",
     "log_reset": "Delete the fermenter log",
     "export_csv": "Fermenter log as CSV",
+    "version_info": "Version running here: {version, label, commit, release: a published release or a copy in between}",
     "power_info": "Whether the power buttons work on this host",
     "power": "Shut down or reboot the host (shutdown | reboot; needs a sudo rule)",
     # tracker
@@ -310,7 +311,10 @@ def spec():
         "info": {"title": TITLE, "version": VERSION, "description":
                  "Token: Authorization: Bearer <token> (System page -> API & access). Needed once the "
                  "dashboard is protected; a token that is sent is always checked. x-token-scope: the "
-                 "scope a token needs. GET requests also take ?token=."},
+                 "scope a token needs. GET requests also take ?token=. "
+                 "Several people at once: a record carries when it was last changed (updated; a batch: rev). Sent back "
+                 "as the header If-Match, a change is refused with 409 {conflict: true, by, at} if somebody else has "
+                 "changed the record since; without the header the last change counts."},
         "servers": [{"url": "/"}],
         "components": {"securitySchemes": {"token": {"type": "http", "scheme": "bearer"}}},
         "security": [{"token": []}],

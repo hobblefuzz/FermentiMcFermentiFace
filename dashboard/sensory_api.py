@@ -55,7 +55,7 @@ def _summary(events: list[dict], full: bool = True) -> dict:
 
 def _tastings(c, sid) -> list[dict]:
     return [{"id": r["id"], "ts": r["ts"], "kind": "tasting", "data": json.loads(r["data"] or "{}"), "note": r["note"],
-             "created_by": r["created_by"]}
+             "created_by": r["created_by"], "updated": r["updated"]}
             for r in c.execute(f"SELECT * FROM sake_tastings WHERE sake_id=? AND {LIVE} ORDER BY ts, id", (sid,))]
 
 
@@ -69,7 +69,8 @@ def _get(c, sid):
 
 
 def _detail(c, sid) -> dict:
-    return {"sake": _sake_row(_get(c, sid)), "tastings": _summary(_tastings(c, sid)), "vocab": SN.vocab(),
+    ts = _tastings(c, sid)
+    return {"sake": _sake_row(_get(c, sid)), "tastings": BR._stamp(_summary(ts), ts), "vocab": SN.vocab(),
             "currency": BR._currency(c), "cellar": IA.cellar(c, sid),
             "shops": [p["name"] for p in IA._partners(c) if "supplier" in p["roles"]]}
 
@@ -121,6 +122,9 @@ def sake_item(sid):
             BR._delete(c, "sakes", sid)                 # its tastings stay with it, hidden too
             return jsonify({"ok": True})
         if request.method == "PUT":
+            stale = BR._stale(row)
+            if stale:
+                return stale
             x, err = SN.clean(BR._body())
             if err:
                 return BR._err(err)
@@ -163,6 +167,9 @@ def sake_tasting(sid, tid):
         if request.method == "DELETE":
             BR._delete(c, "sake_tastings", tid)
         else:
+            stale = BR._stale(row)
+            if stale:
+                return stale
             (ts, data, note), err = _tasting_in()
             if err:
                 return BR._err(err)
@@ -179,7 +186,7 @@ def sensory_batch(bid):
         b = BR._batch(row, full=False)
         events = BR._events(c, bid)
         return jsonify(BR.B._finite({"batch": b, "analysis": SN.latest_analysis(events),
-                                     "tastings": _summary(events)}))
+                                     "tastings": BR._stamp(_summary(events), events)}))
 
 
 def _compare_item(c, key: str) -> dict | None:

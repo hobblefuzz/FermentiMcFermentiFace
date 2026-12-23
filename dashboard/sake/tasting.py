@@ -147,8 +147,9 @@ def upgrade(data) -> dict:
     if "off" in d:
         off = d.pop("off")
         off = [OLD_OFF.get(k, k) for k in (off if isinstance(off, list) else []) if isinstance(k, str)]
-        d["aromas"] = list(d.get("aromas") or []) + [k for k in off if k not in (d.get("aromas") or [])]
-        d["faults"] = list(d.get("faults") or []) + off
+        had = {k: d[k] if isinstance(d.get(k), list) else [] for k in ("aromas", "faults")}
+        d["aromas"] = had["aromas"] + [k for k in off if k not in had["aromas"]]
+        d["faults"] = had["faults"] + off
     return d
 
 

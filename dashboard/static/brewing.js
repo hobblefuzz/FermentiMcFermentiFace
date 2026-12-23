@@ -42,17 +42,36 @@
   const localInput = ts => { const d = new Date(ts * 1000);
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 
-  async function api(method, url, body) {
+  // seen: what the record was when its form was opened (its `updated`, a batch: `rev`). If somebody else saved it in
+  // between, the server refuses the change (409, conflict) and the user decides. A second click on Save while the
+  // first one is on its way gets the answer of the first.
+  const sending = new Map();
+  function api(method, url, body, seen) {
+    if (method === "GET") return send(method, url, body);
+    const k = `${method} ${url} ${JSON.stringify(body)}`;
+    if (!sending.has(k)) sending.set(k, send(method, url, body, seen).finally(() => sending.delete(k)));
+    return sending.get(k);
+  }
+  async function send(method, url, body, seen) {
     const r = await fetch(url, {
-      method, headers: body !== undefined ? { "Content-Type": "application/json" } : {},
+      method, headers: { ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+                         ...(seen != null ? { "If-Match": JSON.stringify(seen) } : {}) },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
     const j = await r.json().catch(() => ({}));
+    if (r.status === 409 && j.conflict) {
+      const what = await askBox("Changed in the meantime", `${j.by || "Someone else, or another window,"} saved this on ${fmtDate(j.at)}, `
+        + "after you opened it. Saving yours replaces that version; the change log keeps it.",
+        [["load", "Show the newer version", "go"], ["mine", "Save mine"], ["", "Back"]]);
+      if (what === "mine") return send(method, url, body);
+      if (what === "load") { setDirty(false); location.reload(); return new Promise(() => {}); }
+      throw Object.assign(new Error("not saved"), { quiet: true });
+    }
     if (!r.ok) throw new Error(j.error || r.statusText);
     if (j && j.owners && typeof j.owners === "object") Object.entries(j.owners).forEach(([k, v]) => OWN.set(+k, v));
     return j;
   }
-  const fail = e => alert(e.message || e);
+  const fail = e => { if (!e || !e.quiet) alert(e.message || e); };
   // who wrote each batch entry (GET batch, analysis, yield: owners); an entry not known yet is one's own
   const OWN = new Map();
   const byOf = id => OWN.has(+id) ? OWN.get(+id) : (window.ME || {}).login;
@@ -787,8 +806,8 @@
         $("taskSave").onclick = async () => {
           if (!planOk({ ...b.plan, tasks: ed.tasks() }, "Save")) return;
           try {
-            const nb = await api("PUT", `/api/batches/${b.id}/tasks`, { tasks: ed.tasks() });
-            b.plan.tasks = nb.plan.tasks; editing = false; setDirty(false); await load();
+            const nb = await api("PUT", `/api/batches/${b.id}/tasks`, { tasks: ed.tasks() }, b.rev);
+            b.plan.tasks = nb.plan.tasks; b.rev = nb.rev; editing = false; setDirty(false); await load();
             if (onTasks) onTasks(b.plan.tasks);
           } catch (e) { fail(e); }
         };
@@ -800,8 +819,8 @@
           const moves = { ...(b.settings.moves || {}) };
           if (ts == null) delete moves[moving]; else moves[moving] = ts;
           try {
-            const nb = await api("PUT", "/api/batches/" + b.id, { settings: { moves } });
-            b.settings = nb.settings; moving = null; await load();
+            const nb = await api("PUT", "/api/batches/" + b.id, { settings: { moves } }, b.rev);
+            b.settings = nb.settings; b.rev = nb.rev; moving = null; await load();
           } catch (e) { fail(e); }
         };
         $("mvSave").onclick = () => { const ts = new Date($("mvTs").value).getTime() / 1000; if (!isNaN(ts)) setMove(ts); };
@@ -1074,7 +1093,7 @@
       const body = { name: $("bName").value, settings: { tracker: $("bTracker").value, experiment } };
       if (planned) Object.assign(body.settings, { brix_offset: $("bBrixOff").value, abv_offset: $("bAbvOff").value });
       if (planned) body.plan = ed.plan();
-      Object.assign(b, await api("PUT", "/api/batches/" + id, body));   // the same object: the schedule card sees the plan
+      Object.assign(b, await api("PUT", "/api/batches/" + id, body, b.rev));   // the same object: the schedule card sees the plan
       setDirty(false);
       if (sched) await sched.load();
     };
@@ -1471,8 +1490,8 @@
       const fc = finishCard($("finBox"), b, A, load);
       sakeAnalysesCard($("anaBox"), b, A, ins, load);
       tastingsCard($("tasteBox"), A.tastings, {
-        save: (body, id) => id == null ? api("POST", `/api/batches/${b.id}/events`, body)
-          : api("PUT", `/api/batches/${b.id}/events/${id}`, body),
+        save: (body, ev) => ev.id == null ? api("POST", `/api/batches/${b.id}/events`, body)
+          : api("PUT", `/api/batches/${b.id}/events/${ev.id}`, body, ev.updated),
         del: id => api("DELETE", `/api/batches/${b.id}/events/${id}`) }, load);
       costsCard($("costBox"), b, () => A, load);
       // a task with an action: its form (addition of the stage, pressing, dilution, step), naming the task
@@ -1485,8 +1504,8 @@
       $("refSel").onchange = async () => {
         const v = $("refSel").value;
         try {
-          const nb = await api("PUT", `/api/batches/${b.id}/reference`, { reference: v === "" ? null : +v });
-          b.plan = nb.plan;
+          const nb = await api("PUT", `/api/batches/${b.id}/reference`, { reference: v === "" ? null : +v }, b.rev);
+          b.plan = nb.plan; b.rev = nb.rev;
           await load();
         } catch (e) { fail(e); }
       };
@@ -1507,8 +1526,8 @@
         Object.assign(settings, { end_criterion: $("cEndCrit").value, done_below: $("cDoneBelow").value,
                                   end_follows_forecast: $("cFollows").checked });
         try {
-          const nb = await api("PUT", "/api/batches/" + b.id, { settings });
-          b.settings = nb.settings;
+          const nb = await api("PUT", "/api/batches/" + b.id, { settings }, b.rev);
+          b.settings = nb.settings; b.rev = nb.rev;
           setDirty(false);
           await load();
         } catch (e) { fail(e); }
@@ -1739,7 +1758,7 @@
           const p = payload();
           if (isNaN(p.ts)) { alert("Pick a date and time."); return false; }
           if (isNew) await api("POST", `/api/batches/${b.id}/events`, p);
-          else await api("PUT", `/api/batches/${b.id}/events/${ev.id}`, p);
+          else await api("PUT", `/api/batches/${b.id}/events/${ev.id}`, p, ev.updated);
           return true;
         },
         remove: async () => {
@@ -1782,7 +1801,7 @@
         let r = null;
         try { r = await api("POST", `/api/batches/${b.id}/preview`, { ...p, id: ev.id }); } catch (e) { r = null; }
         setDirty(false); form = null;
-        window.titrationLink({ batch: b.id, name: b.name, event: ev.id ?? null, ts: isNaN(p.ts) ? Date.now() / 1000 : p.ts,
+        window.titrationLink({ batch: b.id, name: b.name, event: ev.id ?? null, updated: ev.updated, ts: isNaN(p.ts) ? Date.now() / 1000 : p.ts,
           what: "measurement", body: { ...p, ts: isNaN(p.ts) ? Date.now() / 1000 : p.ts },
           smv: r && r.smv != null ? +r.smv.toFixed(1) : null, abv: r && r.abv != null ? +r.abv.toFixed(1) : null,
           sample: r && r.day != null ? `Moromi day ${fx(r.day, 0)}` : "Moromi", lab_id: d.lab_id || null, back: location.hash.slice(1) });
@@ -2277,8 +2296,8 @@
       $("rtSave").onclick = async () => {
         const rice = Object.fromEntries(TARGETS.map(([k]) => [k, $("rt_" + k).value]));
         try {
-          const nb = await api("PUT", `/api/batches/${b.id}/rice`, { rice });
-          b.plan.rice = nb.plan.rice;
+          const nb = await api("PUT", `/api/batches/${b.id}/rice`, { rice }, b.rev);
+          b.plan.rice = nb.plan.rice; b.rev = nb.rev;
           setDirty(false);
           await reload();
         } catch (e) { fail(e); }
@@ -2345,7 +2364,7 @@
       $("qCancel").onclick = close;
       const save = async () => {
         try {
-          await api("PUT", `/api/batches/${b.id}/events/${x.id}`, { data: draft() });
+          await api("PUT", `/api/batches/${b.id}/events/${x.id}`, { data: draft() }, x.updated);
           quick = null; setDirty(false); await reload();
         } catch (e) { fail(e); }
       };
@@ -2482,7 +2501,7 @@
         if (isNaN(body.ts)) { alert("Pick a date."); return; }
         try {
           invAfter(isNew ? await api("POST", `/api/batches/${b.id}/events`, body)
-            : await api("PUT", `/api/batches/${b.id}/events/${x.id}`, body));
+            : await api("PUT", `/api/batches/${b.id}/events/${x.id}`, body, x.updated));
           close(); await reload();
         } catch (e) { fail(e); }
       };
@@ -2535,7 +2554,7 @@
         weights: Object.fromEntries(Object.entries(x.weights).map(([st, w]) =>
           [st, { gross_g: w.gross_g, tares: w.tares, ...(w.ts ? { ts: w.ts } : {}) }])) };
       try {
-        await api("PUT", `/api/batches/${b.id}/events/${lotId}`, { data });
+        x.updated = (await api("PUT", `/api/batches/${b.id}/events/${lotId}`, { data }, x.updated)).updated;
         pick = null;
         if (reloadAll) await reloadAll(); else await load();
       } catch (e) { fail(e); }
@@ -2906,7 +2925,7 @@
         if (!p.data.stage) { alert("Pick a stage or name the addition."); return; }
         try {
           invAfter(isNew ? await api("POST", `/api/batches/${b.id}/events`, p)
-            : await api("PUT", `/api/batches/${b.id}/events/${a.id}`, p));
+            : await api("PUT", `/api/batches/${b.id}/events/${a.id}`, p, a.updated));
           close(); await reload();
         } catch (e) { fail(e); }
       };
@@ -3028,7 +3047,7 @@
         const body = { ts, kind: ev.kind, data: { ...data, ...(task ? { task } : {}) }, note: $("yNote").value };
         try {
           invAfter(isNew ? await api("POST", `/api/batches/${b.id}/events`, body)
-            : await api("PUT", `/api/batches/${b.id}/events/${ev.id}`, body));
+            : await api("PUT", `/api/batches/${b.id}/events/${ev.id}`, body, ev.updated));
           close(); await reload();
         } catch (e) { fail(e); }
       };
@@ -3213,7 +3232,7 @@
                          hold_min: val("fsHold") === "" ? null : +val("fsHold"), method: val("fsMethod"), pu: d0.pu,
                          ...(ev.task || d0.task ? { task: ev.task || d0.task } : {}) };
           setDirty(false); form = null;
-          window.pasteurLink({ batch: b.id, name: b.name, event: ev.id ?? null, ts: isNaN(ts) ? null : ts, note: $("fsNote").value,
+          window.pasteurLink({ batch: b.id, name: b.name, event: ev.id ?? null, updated: ev.updated, ts: isNaN(ts) ? null : ts, note: $("fsNote").value,
                                data, back: location.hash.slice(1) });
         };
         if ($("fsPUx")) $("fsPUx").onclick = () => {
@@ -3241,7 +3260,7 @@
           const body = { ts, kind: "step", data: { ...data, ...(task ? { task } : {}) }, note: $("fsNote").value };
           try {
             invAfter(isNew ? await api("POST", `/api/batches/${b.id}/events`, body)
-              : await api("PUT", `/api/batches/${b.id}/events/${ev.id}`, body));
+              : await api("PUT", `/api/batches/${b.id}/events/${ev.id}`, body, ev.updated));
             close(); await reload();
           } catch (e) { fail(e); }
         };
@@ -3349,7 +3368,7 @@
           const ts = new Date($("saTs").value).getTime() / 1000;
           if (isNaN(ts)) { alert("Pick a date and time."); return false; }
           if (isNew) await api("POST", `/api/batches/${b.id}/events`, bodyOf(ts));
-          else await api("PUT", `/api/batches/${b.id}/events/${ev.id}`, bodyOf(ts));
+          else await api("PUT", `/api/batches/${b.id}/events/${ev.id}`, bodyOf(ts), ev.updated);
           return true;
         },
         remove: async () => {
@@ -3366,7 +3385,7 @@
         const t0 = new Date($("saTs").value).getTime() / 1000, ts = isNaN(t0) ? Date.now() / 1000 : t0;
         const body = bodyOf(ts), sample = SAMPLE_LBL[$("saSample").value] || "Sake";
         setDirty(false); form = null;
-        window.titrationLink({ batch: b.id, name: b.name, event: ev.id ?? null, ts, what: "sake analysis", body,
+        window.titrationLink({ batch: b.id, name: b.name, event: ev.id ?? null, updated: ev.updated, ts, what: "sake analysis", body,
           smv: body.data.smv ?? null, abv: body.data.abv ?? null, sample, lab_id: d.lab_id || null,
           back: location.hash.slice(1) });
       };
@@ -3906,7 +3925,7 @@
           finish_style: $("tsFinStyle").value, quality: $("tsQuality").value, rating: $("tsRating").value, food: $("tsFood").value };
         const body = { ts, kind: "tasting", data, note: $("tsNote").value };
         try {
-          await io.save(body, isNew ? null : ev.id);
+          await io.save(body, ev);
           form = null; setDirty(false); await reload();
         } catch (e) { fail(e); }
       };
@@ -4086,7 +4105,7 @@
         if (!rows.length) { alert("Choose a lot and the amount used."); return; }
         try {
           invAfter(isNew ? await api("POST", `/api/batches/${b.id}/events`, body)
-            : await api("PUT", `/api/batches/${b.id}/events/${e.id}`, body));
+            : await api("PUT", `/api/batches/${b.id}/events/${e.id}`, body, e.updated));
           close(); await reload();
         } catch (err) { fail(err); }
       };
@@ -4172,7 +4191,7 @@
       $("iTAdd").onclick = () => { ins.tares.push({ name: `Tare ${ins.tares.length + 1}`, g: null }); setDirty(true); render(); };
       $("iAdd").onclick = () => { ins.flasks.push({ name: `Flask ${ins.flasks.length + 1}`, empty_g: null, water_g: null }); setDirty(true); render(); };
       $("iSave").onclick = async () => {
-        try { Object.assign(ins, await api("PUT", "/api/brewing/instruments", ins)); setDirty(false); render(); flash($("iSave")); }
+        try { Object.assign(ins, await api("PUT", "/api/brewing/instruments", ins, ins.updated)); setDirty(false); render(); flash($("iSave")); }
         catch (e) { fail(e); }
       };
       setDirty(dirty);
@@ -4237,7 +4256,7 @@
     const ed = planEditor($("tEditor"), t.plan, t.amounts, { readonly: !CAN("write"), onChange: () => setDirty(true),
       water: `template/${id}`, beforeWater: async () => { if (dirty) await save(); } });
     $("tName").oninput = () => setDirty(true);
-    const save = async () => { await api("PUT", "/api/templates/" + id, { name: $("tName").value, plan: ed.plan() }); setDirty(false); };
+    const save = async () => { t.updated = (await api("PUT", "/api/templates/" + id, { name: $("tName").value, plan: ed.plan() }, t.updated)).updated; setDirty(false); };
     $("tSave").onclick = async () => {
       if (!planOk(ed.plan(), "Save")) return;
       try { await save(); if (live()) flash($("tSave")); } catch (e) { fail(e); }
@@ -4429,7 +4448,7 @@
     };
     $("rSave").onclick = async () => {
       try {
-        R = await api("PUT", "/api/references/" + id, body());
+        R = await api("PUT", "/api/references/" + id, body(), R.updated);
         refsCache = null; setDirty(false);
         if (!live()) return;
         $("rBsd").value = R.baume_sd; $("rAsd").value = R.abv_sd;
@@ -4529,10 +4548,11 @@
     // quick analysis
     const qmode = () => vc.querySelector('input[name="qMode"]:checked').value;
     const tile = (lbl, val, sub) => `<div class="stat"><div class="lbl">${lbl}</div><div class="val">${val}</div><div class="sub">${sub || ""}</div></div>`;
-    let qt = null;
+    let qt = null, qno = 0;                            // qno: only the answer to the last input counts
     const quick = () => {
       clearTimeout(qt);
       qt = setTimeout(async () => {
+        if (!live()) return;                           // another page is open by now
         const n = id => numIn($(id)), m = qmode();
         const body = { brix: n("qBrix"), abv: n("qAbv"), brix_offset: n("qBo"), abv_offset: n("qAo"),
                        acid_ml: n("qAcidMl"), amino_ml: n("qAminoMl"), titr_sample_ml: n("qTs"), titr_naoh_n: n("qTn") };
@@ -4540,7 +4560,8 @@
         if (m === "smv") body.smv = n("qSmv");
         if (m === "flask") Object.assign(body, { flask_empty_g: n("qEmpty"), flask_water_g: n("qWater"), flask_sample_g: n("qSample") });
         try {
-          const r = await api("POST", "/api/calc/quick", body);
+          const my = ++qno, r = await api("POST", "/api/calc/quick", body);
+          if (!live() || my !== qno) return;
           const has = [r.sg, r.acidity, r.amino].some(x => x != null);
           $("qOut").innerHTML = !has ? `<p class="hint">${esc(r.hints.join(" "))}</p>` : [
             r.sg != null && tile("SG", r.sg.toFixed(4), r.sg_source),
@@ -4593,12 +4614,13 @@
       el.value = v(st.targets[el.dataset.tg]);
       el.oninput = () => { st.targets[el.dataset.tg] = numIn(el); save(); blend(); };
     });
-    let bt = null;
+    let bt = null, bno = 0;
     const blend = () => {
       clearTimeout(bt);
       bt = setTimeout(async () => {
         try {
-          const r = await api("POST", "/api/calc/blend", { components: st.components, targets: st.targets });
+          const my = ++bno, r = await api("POST", "/api/calc/blend", { components: st.components, targets: st.targets });
+          if (!live() || my !== bno) return;
           const tot = r.mix.volume_l;
           r.components.forEach((c, i) => {
             const s = $("bdS" + i), p = $("bdP" + i);

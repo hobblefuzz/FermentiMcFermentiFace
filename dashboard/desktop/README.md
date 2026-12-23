@@ -7,7 +7,7 @@ tracker) starts switched off.
 
 | | macOS | Windows | Linux |
 |---|---|---|---|
-| Package | `FermentiMcFermentiFace-macos-arm64.zip` / `-macos-x64.zip` | `-windows-x64.zip` | `-linux-x64.tar.gz` |
+| Package (`FermentiMcFermentiFace-<version>-…`) | `…-macos-arm64.zip` / `…-macos-x64.zip` | `…-windows-x64.zip` | `…-linux-x64.tar.gz` |
 | Start | `FermentiMcFermentiFace.app` | `FermentiMcFermentiFace\FermentiMcFermentiFace.exe` | `FermentiMcFermentiFace/FermentiMcFermentiFace` |
 | Shown in | the app's window | the app's window (WebView2, part of Windows 10/11) | the default browser, plus a small window: Open dashboard, Data folder, Quit |
 | Data | `~/Library/Application Support/FermentiMcFermentiFace` | `%APPDATA%\FermentiMcFermentiFace` | `~/.local/share/FermentiMcFermentiFace` |

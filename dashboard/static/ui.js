@@ -17,6 +17,9 @@
 //                         buttons; edit: the title is the input of the name
 //   moreMenu(items)       the "…" menu of a page head: items as HTML (buttons, links), "" without any
 //   infoList(rows)        facts as small label over value: [[label, html], …]
+//   askBox(title, text, buttons)
+//                         a question with more than two answers: buttons [[key, label, class], …]; resolves to the key,
+//                         "" when closed
 //   details.menu          a button that opens a menu: closes by a click outside, on an entry, or Esc
 (() => {
   window.ico = name => `<svg class="ic" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -47,6 +50,18 @@
   window.batchProgress = b => b.pressed ? 1 : b.target_date && b.started && b.target_date > b.started
     ? Math.min(1, (Date.now() / 1000 - b.started) / (b.target_date - b.started)) : null;
   document.querySelectorAll("[data-logo]").forEach(el => { el.innerHTML = tokkuri({}, { size: 36, ...COLS }); });
+
+  window.askBox = (title, text, buttons) => new Promise(done => {
+    const dlg = document.createElement("dialog");
+    dlg.className = "sheet ask"; dlg.setAttribute("aria-label", title);
+    dlg.innerHTML = `<div class="askbody"><h2>${attr(title)}</h2><p>${attr(text)}</p>
+      <div class="btns">${buttons.map(([k, l, cls]) => `<button type="button" data-k="${k}" class="${cls || ""}">${l}</button>`).join("")}</div></div>`;
+    let key = "";
+    dlg.addEventListener("click", e => { const b = e.target.closest("[data-k]"); if (b) { key = b.dataset.k; dlg.close(); } });
+    dlg.addEventListener("close", () => { dlg.remove(); done(key); });
+    document.body.append(dlg);
+    dlg.showModal();
+  });
 
   let pageNo = 0;
   window.pageOpened = () => {                          // app.js, on every change of the page

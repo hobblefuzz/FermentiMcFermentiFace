@@ -390,7 +390,7 @@ class Api(unittest.TestCase):
 
     def test_instruments(self):
         i = self.c.get("/api/brewing/instruments").get_json()
-        self.assertEqual({k: v for k, v in i.items() if k != "way_labels"},
+        self.assertEqual({k: v for k, v in i.items() if k not in ("way_labels", "updated")},
                          {"brix_offset": 0.0, "abv_offset": 0.0, "flasks": [], "tares": [],
                           "titration": {"sample_ml": 10.0, "naoh_n": 0.1},
                           "ways": {"density_by": "flask", "abv_by": "brix_sg", "abv_method": "ebulliometer"}})

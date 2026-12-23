@@ -67,6 +67,10 @@ def num(v):
     return x if math.isfinite(x) else None
 
 
+def _rows(d) -> list:
+    return d["rows"][:MAX_ROWS] if isinstance(d.get("rows"), list) else []
+
+
 def pos(v):
     x = num(v)
     return x if x is not None and x > 0 else None
@@ -100,7 +104,7 @@ def factor(d, k: dict, item_purity=None) -> dict:
     purity = pos(d.get("purity")) or pos(item_purity) or k["khp_purity"]
     burette = pos(d.get("burette_ml")) or k["burette_ml"]
     rows = []
-    for r in (d.get("rows") or [])[:MAX_ROWS]:
+    for r in _rows(d):
         if not isinstance(r, dict):
             continue
         mg, ml = pos(r.get("mg")), pos(r.get("ml"))
@@ -137,7 +141,7 @@ RATING_TEXT = {"ok": "uncritical", "border": "borderline: run the comparison tes
 def blank(d, k: dict, item_pct=None) -> dict:
     """{rows: [ml], etoh_pct?, etoh_ml?, water_ml?, compare?: {pure, lot}} -> mean blank, its rating, the comparison."""
     d = d if isinstance(d, dict) else {}
-    rows = [num(x) for x in (d.get("rows") or [])[:MAX_ROWS]]
+    rows = [num(x) for x in _rows(d)]
     rows = [max(0.0, x) for x in rows if x is not None]
     b = mean(rows)
     cmp = d.get("compare") if isinstance(d.get("compare"), dict) else {}
@@ -231,13 +235,13 @@ def clean(kind: str, d) -> dict:
     lot = lambda key: int(num(d.get(key))) if num(d.get(key)) and num(d.get(key)) > 0 else None   # noqa: E731
     text = lambda key, n=60: str(d.get(key) or "").strip()[:n]                                  # noqa: E731
     if kind == "naoh_factor":
-        rows = [{"mg": pos(r.get("mg")), "ml": pos(r.get("ml"))} for r in (d.get("rows") or [])[:MAX_ROWS]
+        rows = [{"mg": pos(r.get("mg")), "ml": pos(r.get("ml"))} for r in _rows(d)
                 if isinstance(r, dict) and (pos(r.get("mg")) or pos(r.get("ml")))]
         return {"naoh_lot": lot("naoh_lot"), "khp_lot": lot("khp_lot"), "label": text("label"),
                 "purity": pos(d.get("purity")), "burette_ml": pos(d.get("burette_ml")), "rows": rows}
     if kind == "ethanol_blank":
         cmp = d.get("compare") if isinstance(d.get("compare"), dict) else {}
-        rows = [max(0.0, num(x)) for x in (d.get("rows") or [])[:MAX_ROWS] if num(x) is not None]
+        rows = [max(0.0, num(x)) for x in _rows(d) if num(x) is not None]
         return {"etoh_lot": lot("etoh_lot"), "naoh_lot": lot("naoh_lot"), "label": text("label"),
                 "etoh_pct": pos(d.get("etoh_pct")), "etoh_ml": pos(d.get("etoh_ml")), "water_ml": pos(d.get("water_ml")),
                 "rows": rows, "compare": {"pure": num(cmp.get("pure")), "lot": num(cmp.get("lot"))}}

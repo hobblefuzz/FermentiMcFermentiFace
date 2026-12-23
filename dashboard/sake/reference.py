@@ -53,7 +53,7 @@ def clean(d) -> dict:
     for k in KEYS:
         out[k + "_sd"] = _sd(d.get(k + "_sd"), k) or DEFAULT_SD[k]
     pts = {}
-    for p in d.get("points") or []:
+    for p in d["points"] if isinstance(d.get("points"), list) else []:
         if not isinstance(p, dict):
             continue
         m = _num(p.get("mday"))

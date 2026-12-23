@@ -74,7 +74,10 @@ MAX_NEW = 14                                        # fields listed for a new re
 
 # ------------------------------------------------------------------ reading
 def _when(ts) -> str:
-    return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts)) if ts else ""
+    try:
+        return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts)) if ts else ""
+    except (OverflowError, ValueError, OSError):       # no date
+        return str(ts)
 
 
 def _show(k: str, v) -> str:

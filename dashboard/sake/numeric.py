@@ -14,6 +14,8 @@ def xround(x: float, digits: int = 0) -> float:
     round(0.125, 2) gives 0.12 where the spreadsheet gives 0.13. The value is
     first reduced to 15 significant digits, as spreadsheets do.
     """
+    if not math.isfinite(x) or abs(x) >= 1e15:          # nothing behind the decimal point to round
+        return float(x)
     d = Decimal(format(x, ".15g"))
     return float(d.quantize(Decimal(1).scaleb(-digits), rounding=ROUND_HALF_UP))
 

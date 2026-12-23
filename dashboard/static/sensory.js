@@ -174,8 +174,8 @@
     let buy = false, drunk = null;                     // the purchase form open; the drink movement just booked
     const reload = async () => { D = await api("GET", `/api/sensory/sakes/${sid}`); render(); };
     const io = {
-      save: (body, id) => id == null ? api("POST", `/api/sensory/sakes/${sid}/tastings`, body)
-        : api("PUT", `/api/sensory/sakes/${sid}/tastings/${id}`, body),
+      save: (body, ev) => ev.id == null ? api("POST", `/api/sensory/sakes/${sid}/tastings`, body)
+        : api("PUT", `/api/sensory/sakes/${sid}/tastings/${ev.id}`, body, ev.updated),
       del: id => api("DELETE", `/api/sensory/sakes/${sid}/tastings/${id}`) };
     function render() {
       if (!live()) return;                             // saved, but another page is open by now
@@ -201,7 +201,7 @@
       <div id="snCellar"></div>
       <div id="snTaste"></div>`;
       if ($("snEdit")) $("snEdit").onclick = () => sakeForm($("snBody"), V, D.currency, s, async body => {
-        D = await api("PUT", `/api/sensory/sakes/${sid}`, body); render();
+        D = await api("PUT", `/api/sensory/sakes/${sid}`, body, s.updated); render();
       }, render);
       if ($("snDel")) $("snDel").onclick = async () => {
         if (!confirm(`Delete “${s.name}”? Its tastings are hidden with it (the change log keeps both).`)) return;
@@ -299,7 +299,8 @@
     if (!live()) return;
     const reload = async () => { D = await api("GET", `/api/sensory/batches/${bid}`); render(); };
     const io = {
-      save: (body, id) => id == null ? api("POST", `/api/batches/${bid}/events`, body) : api("PUT", `/api/batches/${bid}/events/${id}`, body),
+      save: (body, ev) => ev.id == null ? api("POST", `/api/batches/${bid}/events`, body)
+        : api("PUT", `/api/batches/${bid}/events/${ev.id}`, body, ev.updated),
       del: id => api("DELETE", `/api/batches/${bid}/events/${id}`) };
     function render() {
       if (!live()) return;

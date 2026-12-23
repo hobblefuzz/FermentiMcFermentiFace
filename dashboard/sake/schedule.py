@@ -33,6 +33,7 @@ The default tasks follow the sheet "Zeitplan" of the recipe spreadsheet.
 
 from __future__ import annotations
 
+import math
 import re
 
 from . import units as UN
@@ -182,9 +183,10 @@ DEFAULT_TASKS = [
 
 def _f(v, default=0.0):
     try:
-        return float(v)
+        x = float(v)
     except (TypeError, ValueError):
         return default
+    return x if math.isfinite(x) else default
 
 
 def normalize_tasks(tasks, stage_names: list[str], add_ids=()) -> list[dict]:

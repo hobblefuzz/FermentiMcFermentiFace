@@ -239,7 +239,7 @@ def clean_config(d) -> dict:
             if out:
                 extra[k] = out
     own, ckeys = [], set(BUILTIN)
-    for c in d.get("own") or []:
+    for c in d["own"] if isinstance(d.get("own"), list) else []:
         if not isinstance(c, dict) or not text(c.get("label"), 40):
             continue
         key = c.get("key") if isinstance(c.get("key"), str) and re.fullmatch(r"c_[0-9a-f]{8}", c["key"]) else None
@@ -249,7 +249,7 @@ def clean_config(d) -> dict:
         own.append({"key": key, "label": text(c.get("label"), 40),
                     "unit": c.get("unit") if c.get("unit") in UNITS else "pcs",
                     "perishable": bool(c.get("perishable", True)),
-                    "fields": [x for x in (_clean_field(f, keys) for f in (c.get("fields") or [])[:MAX_EXTRA]) if x]})
+                    "fields": [x for x in (_clean_field(f, keys) for f in (c["fields"] if isinstance(c.get("fields"), list) else [])[:MAX_EXTRA]) if x]})
     warn = num(d.get("warn_days"), 0, 365)
     return {"extra": extra, "own": own[:30], "warn_days": int(warn) if warn is not None else WARN_DAYS,
             "plan_need": bool(d.get("plan_need"))}
@@ -335,7 +335,7 @@ def clean_lot(d, cat: dict, now: float) -> dict:
 
 def clean_partner(d) -> dict:
     d = d if isinstance(d, dict) else {}
-    roles = [r for r in ROLES if r in (d.get("roles") or [])]
+    roles = [r for r in ROLES if isinstance(d.get("roles"), list) and r in d["roles"]]
     c = d.get("contact") if isinstance(d.get("contact"), dict) else {}
     return {"name": text(d.get("name"), 80),
             "data": {"roles": roles, "contact": {k: text(c.get(k), 120) for k in CONTACT if text(c.get(k), 120)},

@@ -57,7 +57,9 @@
 
   // ───────────────────────────────────────── the view
   async function view(sub) {
+    const live = pageLive();
     [D, batches] = await Promise.all([api("GET", "/api/lab/titration"), api("GET", "/api/batches")]);
+    if (!live()) return;
     try { link = JSON.parse(sessionStorage.getItem(LINK) || "null"); } catch (e) { link = null; }
     const K = D.model, fNow = D.factors[0], bNow = D.blanks[0];
     const warnLots = D.lots.filter(l => l.reagent && l.stock > 0 && (l.status === "expired" || l.status === "soon" || l.low));
@@ -100,7 +102,7 @@
   async function openId(id) {
     const live = pageLive();
     try { const r = await api("GET", `/api/lab/records/${id}`); if (!live()) return; open({ id: r.id, kind: r.kind, ts: r.ts, batch_id: r.batch_id, name: r.name, note: r.note, data: r.data,
-                                                                    created_by: r.created_by }); }
+                                                                    created_by: r.created_by, updated: r.updated }); }
     catch (e) { if (live()) fail(e); }
   }
 
@@ -308,7 +310,7 @@
     const body = { kind: rec.kind, ts, data, note: $("tfNote").value, batch_id: bid };
     let r;
     try {
-      r = rec.id == null ? await api("POST", "/api/lab/records", body) : await api("PUT", `/api/lab/records/${rec.id}`, body);
+      r = rec.id == null ? await api("POST", "/api/lab/records", body) : await api("PUT", `/api/lab/records/${rec.id}`, body, rec.updated);
     } catch (e) { fail(e); return; }
     if (r.low && r.low.length) alert("Below zero now: " + r.low.map(x => `${x.name} ${x.lot || ""} (${fx(x.stock, 3)} ${x.unit})`).join(", ")
       + ". Book the delivery or a count in the inventory.");
@@ -320,7 +322,7 @@
       if (res.amino != null) ev.data.amino = +res.amino.toFixed(3);
       ev.data.lab_id = r.id;
       try {
-        if (link.event) await api("PUT", `/api/batches/${link.batch}/events/${link.event}`, ev);
+        if (link.event) await api("PUT", `/api/batches/${link.batch}/events/${link.event}`, ev, link.updated);
         else await api("POST", `/api/batches/${link.batch}/events`, ev);
       } catch (e) { fail(e); return; }
       const back = link.back;
@@ -431,7 +433,7 @@
 
   document.addEventListener("viewshown", e => {
     if (e.detail.view !== "titration") return;
-    view(e.detail.sub && e.detail.sub[0]).catch(fail);
+    view(e.detail.sub && e.detail.sub[0]).catch(pageFail(fail));
   });
 
   // a measurement or a sake analysis asks for its acids (brewing.js)

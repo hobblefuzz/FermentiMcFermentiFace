@@ -7,13 +7,15 @@ and checks it (app.py --smoke); a failure ends with exit code 1. If only the
 app window failed (macOS, Windows: the web view of the machine), a warning.
 
 Result in desktop/dist/ (not signed):
-  macOS    FermentiMcFermentiFace.app, packed FermentiMcFermentiFace-macos-<arch>.zip
+  macOS    FermentiMcFermentiFace.app, packed FermentiMcFermentiFace-<version>-macos-<arch>.zip
   Windows  FermentiMcFermentiFace/FermentiMcFermentiFace.exe, packed ...-windows-x64.zip
   Linux    FermentiMcFermentiFace/FermentiMcFermentiFace, packed ...-linux-x64.tar.gz
 """
 
+import json
 import os
 import platform
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -22,6 +24,10 @@ import tempfile
 
 D = os.path.dirname(os.path.abspath(__file__))
 DASH = os.path.dirname(D)
+sys.path.insert(0, DASH)
+
+import version  # noqa: E402
+
 NAME = "FermentiMcFermentiFace"
 BUNDLE_ID = "io.github.hobblefuzz.fermentimcfermentiface"
 DIST, WORK = os.path.join(D, "dist"), os.path.join(D, "build")
@@ -33,10 +39,13 @@ def build():
     import PyInstaller.__main__
     os.makedirs(WORK, exist_ok=True)
     icon = os.path.join(D, "icon.png")                        # made by make_logo.js
+    with open(os.path.join(WORK, "build.json"), "w") as f:    # the packed app has no git: version.py reads this
+        json.dump(version.from_git(), f)
     data = lambda name: f"{os.path.join(DASH, name)}{os.pathsep}{name}"
     args = [os.path.join(D, "app.py"), "--noconfirm", "--clean", "--log-level", "WARN", "--windowed",
             "--name", NAME, "--icon", icon, "--paths", DASH,
             "--add-data", data("static"), "--add-data", data("templates"), "--add-data", data("mcpb"),
+            "--add-data", f"{os.path.join(WORK, 'build.json')}{os.pathsep}.",
             "--python-option", "X utf8_mode=1",               # files as UTF-8 also on Windows
             "--distpath", DIST, "--workpath", os.path.join(WORK, "pyinstaller"), "--specpath", WORK]
     if SYSTEM == "macos":
@@ -46,6 +55,16 @@ def build():
     else:
         args += ["--exclude-module", "tkinter", "--exclude-module", "_tkinter"]   # the app's own window
     PyInstaller.__main__.run(args)
+    if SYSTEM == "macos":
+        app = os.path.join(DIST, f"{NAME}.app")
+        plist = os.path.join(app, "Contents", "Info.plist")
+        with open(plist, "rb") as f:
+            info = plistlib.load(f)
+        info["CFBundleShortVersionString"] = info["CFBundleVersion"] = version.VERSION.split("-")[0]
+        with open(plist, "wb") as f:
+            plistlib.dump(info, f)
+        # the change broke the seal of the app: seal it again (ad hoc, no developer signature)
+        subprocess.run(["codesign", "--force", "--deep", "--sign", "-", app], check=True)
 
 
 def executable() -> str:
@@ -55,7 +74,7 @@ def executable() -> str:
 
 
 def pack() -> str:
-    base = os.path.join(DIST, f"{NAME}-{SYSTEM}-{ARCH}")
+    base = os.path.join(DIST, f"{NAME}-{version.VERSION}-{SYSTEM}-{ARCH}")
     for ext in (".zip", ".tar.gz"):
         if os.path.exists(base + ext):
             os.remove(base + ext)

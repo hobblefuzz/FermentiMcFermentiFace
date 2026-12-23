@@ -251,7 +251,7 @@
                        price: pKeep(c.key, $("iUnit").value, num($("iPrice").value)), manufacturer_id: pid("iMfr"), supplier_id: pid("iSup"),
                        data: readFields($("iFields")), note: $("iNote").value };
         try {
-          const r = isNew ? await api("POST", "/api/inventory/items", body) : await api("PUT", `/api/inventory/items/${it.id}`, body);
+          const r = isNew ? await api("POST", "/api/inventory/items", body) : await api("PUT", `/api/inventory/items/${it.id}`, body, it.updated);
           setDirty(false); onDone(r);
         } catch (e) { fail(e); }
       };
@@ -416,7 +416,7 @@
                            best_before: $("lBb") ? $("lBb").value : null, price: pKeep(c.key, u, num($("lPrice").value)),
                            data: $("lFields") ? readFields($("lFields")) : {}, note: $("lotNote").value };
             if (!made) body.qty = num($("lQty").value);
-            it = isNew ? await api("POST", `/api/inventory/items/${it.id}/lots`, body) : await api("PUT", `/api/inventory/lots/${l.id}`, body);
+            it = isNew ? await api("POST", `/api/inventory/items/${it.id}/lots`, body) : await api("PUT", `/api/inventory/lots/${l.id}`, body, l.updated);
           }
           return true;
         },
@@ -505,7 +505,7 @@
           const body = { name: $("ptName").value, note: $("ptNote").value,
                          roles: [...dlg.querySelectorAll("[data-role]:checked")].map(x => x.dataset.role),
                          contact: Object.fromEntries([...dlg.querySelectorAll("[data-ct]")].map(x => [x.dataset.ct, x.value])) };
-          if (isNew) await api("POST", "/api/partners", body); else await api("PUT", `/api/partners/${p.id}`, body);
+          if (isNew) await api("POST", "/api/partners", body); else await api("PUT", `/api/partners/${p.id}`, body, p.updated);
           return true;
         },
         remove: async () => {
@@ -688,7 +688,7 @@
       $("sWarn").oninput = () => { S.warn_days = $("sWarn").value; setDirty(true); };
       $("sPlanNeed").onchange = () => { S.plan_need = $("sPlanNeed").checked; setDirty(true); };
       $("catSave").onclick = async () => {
-        try { S = await api("PUT", "/api/inventory/settings", { extra: S.extra, own: S.own, warn_days: S.warn_days, plan_need: S.plan_need }); setDirty(false); await load(); render(); }
+        try { S = await api("PUT", "/api/inventory/settings", { extra: S.extra, own: S.own, warn_days: S.warn_days, plan_need: S.plan_need }, S.updated); setDirty(false); await load(); render(); }
         catch (e) { fail(e); }
       };
       lockView(vi);

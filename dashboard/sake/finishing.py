@@ -58,7 +58,7 @@ def _text(v, n=60) -> str:
 
 def clean_step(data) -> dict:
     d = data if isinstance(data, dict) else {}
-    out = {"step": d.get("step") if d.get("step") in STEPS else "other"}
+    out = {"step": d["step"] if isinstance(d.get("step"), str) and d["step"] in STEPS else "other"}
     for k in ("volume_l", "temp_c", "hold_min"):
         v = _num(d.get(k))
         if v is not None:
@@ -67,7 +67,7 @@ def clean_step(data) -> dict:
         if _text(d.get(k)):
             out[k] = _text(d.get(k))
     bottles = []
-    for b in d.get("bottles") or []:
+    for b in d["bottles"] if isinstance(d.get("bottles"), list) else []:
         if isinstance(b, dict):
             size, n = _num(b.get("size_ml")), _num(b.get("count"))
             if size and size > 0 and n and n >= 1:
@@ -85,6 +85,8 @@ def clean_step(data) -> dict:
 
 
 def check_step(d: dict) -> str | None:
+    if not d.get("step"):
+        return "choose the step"
     if d["step"] == "other" and not d.get("name"):
         return "name the step"
     if d["step"] == "bottling" and not (d.get("bottles") or d.get("volume_l")):
@@ -96,7 +98,7 @@ def clean_analysis(data) -> dict:
     d = data if isinstance(data, dict) else {}
     out = {k: _num(d.get(k)) for k in NUMS}
     out = {k: v for k, v in out.items() if v is not None}
-    if d.get("sample") in SAMPLES:
+    if isinstance(d.get("sample"), str) and d["sample"] in SAMPLES:
         out["sample"] = d["sample"]
     if _text(d.get("flask")):
         out["flask"] = _text(d.get("flask"))
@@ -156,7 +158,7 @@ def summary(events: list[dict], brix_offset=0.0, abv_offset=0.0) -> dict:
         elif d.get("step") == "bottling":
             filled = bottled_l(d)
             bottled += filled
-            for b in d.get("bottles") or []:
+            for b in d["bottles"] if isinstance(d.get("bottles"), list) else []:
                 bottles[b["size_ml"]] = bottles.get(b["size_ml"], 0) + b["count"]
             tank = None if tank is None else max(0.0, tank - filled)
         elif d.get("volume_l") is not None:

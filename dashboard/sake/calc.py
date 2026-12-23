@@ -152,7 +152,7 @@ def blend(components, targets=None) -> dict:
     """Mix the components; volumes left open (None, at most two) are solved
     for as many targets {abv, smv, acidity, amino, volume_l}."""
     comps = clean_components(components)
-    t = {k: num(v) for k, v in (targets or {}).items() if k in PROPS + ("volume_l",) and num(v) is not None}
+    t = {k: num(v) for k, v in (targets if isinstance(targets, dict) else {}).items() if k in PROPS + ("volume_l",) and num(v) is not None}
     out = {"components": comps, "targets": t, "problems": [], "solved": []}
     open_ = [i for i, c in enumerate(comps) if c["volume_l"] is None]
     if not comps:

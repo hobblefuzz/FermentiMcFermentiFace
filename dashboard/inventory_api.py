@@ -310,7 +310,7 @@ def _partners(c) -> list[dict]:
     for r in c.execute(f"SELECT * FROM partners WHERE {LIVE} ORDER BY name COLLATE NOCASE"):
         d = json.loads(r["data"] or "{}")
         out.append({"id": r["id"], "uid": r["uid"], "name": r["name"], "roles": d.get("roles", []),
-                    "contact": d.get("contact", {}), "note": d.get("note", "")})
+                    "contact": d.get("contact", {}), "note": d.get("note", ""), "updated": r["updated"]})
     return out
 
 
@@ -436,6 +436,9 @@ def batch_stock(bid):
 def inv_settings():
     with BR._conn() as c:
         if request.method == "PUT":
+            stale = BR._stale(BR._meta_row(c, "inventory"))
+            if stale:
+                return stale
             new = I.clean_config(BR._body())
             gone = {x["key"] for x in _config(c)["own"]} - {x["key"] for x in new["own"]}
             for k in gone:
@@ -444,7 +447,8 @@ def inv_settings():
                     return BR._err(f"a category with {n} item{'s' if n > 1 else ''} cannot be removed", 409)
             BR._meta_set(c, "inventory", json.dumps(new))
         cfg = _config(c)
-        return jsonify({**cfg, "categories": I.categories(cfg)})
+        row = BR._meta_row(c, "inventory")
+        return jsonify({**cfg, "categories": I.categories(cfg), "updated": row["updated"] if row else 0})
 
 
 # ---------------------------------------------------------------- items
@@ -454,7 +458,7 @@ def _item_in(c, body, old=None):
     d = {**(old or {}), **(body if isinstance(body, dict) else {})}
     if old and "data" in body and isinstance(body["data"], dict):        # keep fields of other levels / categories
         d["data"] = {**(old.get("data") or {}), **body["data"]}
-    if d.get("category") not in cats:
+    if not isinstance(d.get("category"), str) or d["category"] not in cats:
         return None, BR._err("unknown category")
     x = I.clean_item(d, cats)
     if not x["name"]:
@@ -525,6 +529,9 @@ def inv_item(iid):
             BR._delete(c, "inv_items", iid)
             return jsonify({"ok": True})
         if request.method == "PUT":
+            stale = BR._stale(row)
+            if stale:
+                return stale
             old = _row(row, ITEM_COLS)
             x, err = _item_in(c, BR._body(), old)
             if err:
@@ -583,6 +590,9 @@ def inv_lot(lid):
                 BR._delete(c, "inv_moves", mid)
             BR._delete(c, "inv_lots", lid)
             return jsonify(BR.B._finite(_item_out(c, iid)))
+        stale = BR._stale(row)
+        if stale:
+            return stale
         cat = _cats(c).get(_get_item(c, iid)["category"])
         old = _row(row, LOT_COLS)
         d = {**old, **b}
@@ -820,6 +830,9 @@ def partner(pid):
             BR._delete(c, "partners", pid)
             return jsonify({"ok": True})
         if request.method == "PUT":
+            stale = BR._stale(c.execute("SELECT * FROM partners WHERE id=?", (pid,)).fetchone())
+            if stale:
+                return stale
             x, err = _partner_in(c, BR._body(), pid)
             if err:
                 return err
