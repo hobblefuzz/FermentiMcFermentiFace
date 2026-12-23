@@ -95,7 +95,7 @@ class Demo:
         stages = [s for s in am["stages"] if s["name"] in ("Moto", "Hatsuzoe", "Nakazoe", "Tomezoe")]
         for s in stages:
             if s["day"] < start:
-                ev("addition", s["day"] + .4, stage=s["name"], rice_g=round(s["rice_g"]), koji_g=round(s["koji_g"]),
+                ev("addition", s["day"] + .4, stage=s["name"], kakemai_g=round(s["kakemai_g"]), koji_g=round(s["koji_g"]),
                    water_ml=round(s["water_ml"]))
         for d in range(days):
             be = be0 * (.89 ** max(0, d - 1)) - .1 * d
@@ -112,11 +112,11 @@ class Demo:
         """Pressing, pasteurisation, bottling, an analysis and two tastings; the batch is finished."""
         t0, p = self.now - start * DAY, f"/api/batches/{bid}"
         ev = lambda kind, day, /, **data: self.api("POST", p + "/events", {"kind": kind, "ts": t0 + day * DAY, "data": data})
-        ev("press", 33, volume_l=6.1 + .2 * k, abv=16.8, kasu_g=1450)
-        ev("dilution", 34, water_ml=400, target_abv=16)
-        ev("step", 35, step="oribiki", volume_l=6.2)
+        ev("press", 33, volume_l=5 + .2 * k, abv=16.8, kasu_g=1450)
+        ev("dilution", 34, water_ml=250, target_abv=16)
+        ev("step", 35, step="oribiki", volume_l=5.1 + .2 * k)
         ev("step", 36, step="hiire", temp_c=65, hold_min=5)
-        ev("step", 60, step="bottling", bottles=[{"size_ml": 720, "count": 8}], lot=f"L-{bid}")
+        ev("step", 60, step="bottling", bottles=[{"size_ml": 720, "count": 7}], lot=f"L-{bid}")
         ev("analysis", 40, sample="genshu", density_by="sg", sg=round(.996 + .002 * k, 4), abv_by="measured",
            abv_method="ebulliometer", abv=round(16.1 + .2 * k, 1), acidity=round(1.5 + .15 * k, 2), amino=1.3, ph=4.3)
         for d, r in ((61, 7), (90, 7.5 + .25 * k)):
