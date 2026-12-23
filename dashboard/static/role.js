@@ -25,7 +25,7 @@
     box.querySelectorAll("input, select, textarea").forEach(el => { el.disabled = true; });
     box.querySelectorAll("button").forEach(b => {
       if (close && /(Cancel|Close)$/.test(b.id)) b.textContent = "Close";
-      else if (!b.dataset.go) b.style.display = "none";
+      else if (!b.dataset.go && !("close" in b.dataset)) b.style.display = "none";
     });
     if (!msg) return;
     const p = document.createElement("p");

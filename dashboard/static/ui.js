@@ -22,7 +22,10 @@
   document.querySelectorAll("[data-logo]").forEach(el => { el.innerHTML = tokkuri({}, { size: 36, ...COLS }); });
 
   let pageNo = 0;
-  window.pageOpened = () => { pageNo++; };             // app.js, on every change of the page
+  window.pageOpened = () => {                          // app.js, on every change of the page
+    pageNo++;
+    document.querySelectorAll("dialog.sheet").forEach(d => d.remove());   // an open one would block the new page
+  };
   window.pageLive = () => { const n = pageNo; return () => n === pageNo; };
   window.pageFail = fail => { const live = pageLive(); return e => { if (live()) fail(e); }; };
 

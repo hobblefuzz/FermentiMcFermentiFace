@@ -1516,7 +1516,7 @@
       if (has || A.temps.length) charts.push(courseChart());
       if (has) charts.push(...smallCharts());
       redrawCharts = () => { if (document.body.contains(root)) charts.forEach(c => c.redraw()); };
-      if (form) openForm(form.ev, true);
+      if (form) openForm(form.ev);
     }
 
     function wireTable() {
@@ -1688,81 +1688,86 @@
     // ── form for a measurement or a note
     const val = id => { const el = $(id); if (!el) return null; const v = el.value.trim().replace(",", "."); return v === "" || isNaN(+v) ? null : +v; };
 
-    function openForm(ev, keep) {
+    function openForm(ev) {
       ev = ev || { kind: "measurement" };
       form = { ev };
       const box = $("mForm");
-      const isNew = ev.id == null, note = ev.kind === "note";
-      const d = ev.data || {};
+      const isNew = ev.id == null, note = ev.kind === "note", what = note ? "note" : "measurement";
+      const d = ev.data || {}, valid = [...A.rows].reverse().filter(r => !r.excluded);
       const lastFlask = [...A.rows].reverse().find(r => r.data.flask_empty_g != null);
-      const lastWay = [...A.rows].reverse().find(r => !r.excluded && (r.density_by || r.abv_by));
+      const lastWay = valid.find(r => r.density_by || r.abv_by);
       const flasks = ins.flasks;
       let empty = d.flask_empty_g, water = d.flask_water_g, flask = d.flask || "";
       if (isNew) {
         const src = lastFlask ? lastFlask.data : flasks[0] ? { flask: flasks[0].name, flask_empty_g: flasks[0].empty_g, flask_water_g: flasks[0].water_g } : {};
         empty = src.flask_empty_g; water = src.flask_water_g; flask = src.flask || "";
       }
-      const w = waysStart(d, lastWay, ins, isNew);
-      const v = x => x == null ? "" : x;
-      const titr = titrOf(d, ins);
-      box.innerHTML = note ? `
-        <div class="mform">
-          <div class="mgroups"><div class="mgroup"><h3>${isNew ? "New note" : "Note"}</h3>
-            <label>Date &amp; time<input type="datetime-local" id="fTs" value="${localInput(ev.ts || Date.now() / 1000)}"></label>
-          </div></div>
-          <label class="notes">Note<textarea id="fNote" rows="2">${esc(ev.note || "")}</textarea></label>
-          <div class="btns"><button id="fSave" class="go">Save</button><button id="fCancel">Cancel</button>
-            ${isNew ? "" : '<button id="fDel" class="stop">Delete</button>'}</div>
-        </div>` : `
-        <div class="mform">
-          <div class="mgroups">
-            <div class="mgroup"><h3>${isNew ? "New measurement" : "Measurement"}</h3>
-              <label>Date &amp; time<input type="datetime-local" id="fTs" value="${localInput(ev.ts || Date.now() / 1000)}"></label>
-              <label>Brix [°Bx] (refractometer)<input type="number" step="0.1" id="fBrix" value="${v(d.brix)}"></label>
-              <label>Temperature [°C] (optional)<input type="number" step="0.1" id="fTemp" value="${v(d.temp_c)}"></label>
-            </div>
-            ${waysFields("f", isNew && lastWay && lastWay.data.abv_factor ? { ...d, abv_factor: lastWay.data.abv_factor } : d, w, ins, { flask, empty, water })}
-            <div class="mgroup"><h3>Optional: acids</h3>
-              ${acidFields("f", d, titr)}
-              <label class="chk"><input type="checkbox" id="fExcl"${ev.excluded ? " checked" : ""}> Exclude from ΔBé and forecast</label>
-            </div>
-          </div>
-          <label class="notes">Note<textarea id="fNote" rows="2">${esc(ev.note || "")}</textarea></label>
-          <div class="preview" id="fPrev"></div>
-          <div class="btns"><button id="fSave" class="go">Save</button><button id="fCancel">Cancel</button>
-            ${isNew ? "" : '<button id="fDel" class="stop">Delete</button>'}</div>
-        </div>`;
+      // the readings before (new measurement): shown in the empty fields, − and + start there
+      const lv = get => { const r = isNew && valid.find(x => get(x) != null); return r ? get(r) : null; };
+      const last = { sg: lv(r => r.sg), baume: lv(r => r.baume), smv: lv(r => r.smv), abv: lv(r => r.data.abv) };
+      const w = waysStart(d, lastWay, ins, isNew), titr = titrOf(d, ins);
+      const W = note ? null : waysSheet("f", isNew && lastWay && lastWay.data.abv_factor ? { ...d, abv_factor: lastWay.data.abv_factor } : d, w, ins, { flask, empty, water }, last);
+      const noteField = `<label class="notes">Note<textarea id="fNote" rows="${note ? 4 : 2}">${esc(ev.note || "")}</textarea></label>`;
       const payload = () => {
         const ts = new Date($("fTs").value).getTime() / 1000;
         if (note) return { ts, kind: "note", note: $("fNote").value };
         const data = { brix: val("fBrix"), temp_c: val("fTemp"), ...waysData("f"), ...acidData("f", titr) };
         return { ts, kind: "measurement", data, note: $("fNote").value, excluded: $("fExcl").checked };
       };
-      let pt = null;
+      const sh = sheet(box, {
+        title: `${isNew ? "New " + what : what[0].toUpperCase() + what.slice(1)}`, isNew,
+        sub: `<span>${esc(b.name)}</span><input type="datetime-local" id="fTs" aria-label="Date and time" value="${localInput(ev.ts || Date.now() / 1000)}">`,
+        body: note ? noteField : `${W.density}
+          <div class="two">${bigNum("fBrix", "Brix", "°Bx", d.brix, "0.1", lv(r => r.data.brix))}
+            ${bigNum("fTemp", "Temperature", "°C", d.temp_c, "0.1", lv(r => r.data.temp_c) ?? (isNew && A.temps.length ? +A.temps[A.temps.length - 1][1].toFixed(1) : null))}</div>
+          ${W.abv}${acidsSheet("f", d, titr)}${noteField}
+          <label class="chk"><input type="checkbox" id="fExcl"${ev.excluded ? " checked" : ""}> Exclude from ΔBé and forecast</label>`,
+        live: note ? "" : `<div class="live" aria-live="polite">${["Baumé", "SMV", "ABV"].map((l, i) => `<div><span class="lbl">${l}</span><b id="fL${i}">–</b></div>`).join("")}</div>
+          <div class="preview" id="fPrev"></div>`,
+      }, {
+        closed: () => { form = null; },
+        save: async () => {
+          const p = payload();
+          if (isNaN(p.ts)) { alert("Pick a date and time."); return false; }
+          if (isNew) await api("POST", `/api/batches/${b.id}/events`, p);
+          else await api("PUT", `/api/batches/${b.id}/events/${ev.id}`, p);
+          return true;
+        },
+        remove: async () => {
+          if (!confirm(note ? "Delete this note?" : `Delete the measurement of ${fmtDate(ev.ts)}?`)) return false;
+          await api("DELETE", `/api/batches/${b.id}/events/${ev.id}`);
+          return true;
+        },
+        done: load,
+      });
+      if (!isNew) lockEntry(sh.dlg, ev.id, what);
+      if (note) return;
+      let pt = null, pn = 0;
       const preview = () => {
-        if (note) return;
         clearTimeout(pt);
         pt = setTimeout(async () => {
-          if (!$("fTs")) return;                        // the form was closed meanwhile
-          const p = payload();
-          try {
-            const r = await api("POST", `/api/batches/${b.id}/preview`, { ...p, id: ev.id });
-            const mc = (r && r.method_change) || {};
-            $("fPrev").innerHTML = !r || (r.sg == null && r.abv == null) ? "Enter a density reading (or an ABV)."
-              : (r.sg == null ? "" : `SG <b>${r.sg.toFixed(4)}</b> · Baumé <b>${fx(r.baume, 2)}</b> · SMV <b>${fx(r.smv, 1)}</b> · `)
-                + `ABV <b>${r.abv == null ? "–" : fx(r.abv, 1) + " %"}</b>`
-                + (r.abv != null ? ` (${esc(wayLabel(ins, "abv", r.abv_by, r.abv_name))}${r.abv_alt != null
-                  ? `; ${esc(wayLabel(ins, "abv", r.abv_alt_by, r.abv_name))} ${fx(r.abv_alt, 1)} %` : ""})` : "")
-                + (r.delta_be != null ? ` · ΔBé/day <b class="${r.rate === "stall" ? "bad" : r.rate === "fast" ? "warnc" : ""}">${fx(r.delta_be, 2)}</b>` : "")
-                + (r.dilution_be != null ? ` (fermentation; measured ${fx(r.delta_be_measured, 2)}, water ${fx(r.dilution_be, 2)} Bé)` : "")
-                + (r.ref && r.ref.baume ? ` · reference Bé <b class="${refCls(r.ref.baume)}">${fx(r.ref.baume.ref, 2)} ± ${fx(r.ref.baume.sd, 2)}</b>` : "")
-                + (r.ref && r.ref.ahead_days != null ? ` (${aheadText(r.ref.ahead_days)})` : "")
-                + ` · day ${fx(r.day, 1)}`
-                + ["density", "abv"].filter(k => mc[k]).map(k => `<div class="warnc">⇄ ${k === "abv" ? "ABV" : "Density"}: ${esc(changeText(mc[k]))}</div>`).join("");
-          } catch (e) { $("fPrev").textContent = ""; }
-        }, 300);
+          if (!sh.dlg.isConnected) return;              // closed meanwhile
+          const p = payload(), n = ++pn;
+          let r = null;
+          try { r = await api("POST", `/api/batches/${b.id}/preview`, { ...p, id: ev.id }); } catch (e) { r = null; }
+          if (n !== pn || !sh.dlg.isConnected) return;  // typed on: the next answer counts
+          const mc = (r && r.method_change) || {}, has = r && (r.sg != null || r.abv != null);
+          $("fL0").textContent = has && r.baume != null ? fx(r.baume, 2) : "–";
+          $("fL1").textContent = has && r.smv != null ? signed(r.smv, 1) : "–";
+          $("fL2").textContent = has && r.abv != null ? fx(r.abv, 1) + " %" : "–";
+          $("fPrev").innerHTML = !has ? "" : [
+            p.data.density_by !== "sg" && r.sg != null && `SG <b>${r.sg.toFixed(4)}</b>`,
+            r.abv != null && (r.abv_by !== "brix_sg" || r.abv_alt != null) && `ABV: ${esc(wayLabel(ins, "abv", r.abv_by, r.abv_name))}${r.abv_alt != null
+              ? ` (${esc(wayLabel(ins, "abv", r.abv_alt_by, r.abv_name))} ${fx(r.abv_alt, 1)} %)` : ""}`,
+            r.delta_be != null && `ΔBé/day <b class="${r.rate === "stall" ? "bad" : r.rate === "fast" ? "warnc" : ""}">${fx(r.delta_be, 2)}</b>${r.dilution_be != null
+              ? ` (fermentation; measured ${fx(r.delta_be_measured, 2)}, water ${fx(r.dilution_be, 2)} Bé)` : ""}`,
+            r.ref && r.ref.baume && `reference Bé <b class="${refCls(r.ref.baume)}">${fx(r.ref.baume.ref, 2)} ± ${fx(r.ref.baume.sd, 2)}</b>${r.ref.ahead_days != null ? ` (${aheadText(r.ref.ahead_days)})` : ""}`,
+            `day ${fx(r.day, 1)}`].filter(Boolean).join(" · ");
+          [["fDWarn", "density"], ["fAWarn", "abv"]].forEach(([id, k]) => { $(id).hidden = !mc[k]; $(id).textContent = mc[k] ? "⇄ " + changeText(mc[k]) : ""; });
+        }, 180);
       };
-      if (!note) { wireAcids("f", titr); wireWays("f", ins, preview); }
+      wireAcids("f", titr); wireWaysSheet("f", ins, preview);
+      sh.dlg.addEventListener("input", preview);
       if ($("fTitr")) $("fTitr").onclick = async () => {        // to the titration, back with the acids
         const p = payload();
         let r = null;
@@ -1773,28 +1778,7 @@
           smv: r && r.smv != null ? +r.smv.toFixed(1) : null, abv: r && r.abv != null ? +r.abv.toFixed(1) : null,
           sample: r && r.day != null ? `Moromi day ${fx(r.day, 0)}` : "Moromi", lab_id: d.lab_id || null, back: location.hash.slice(1) });
       };
-      box.querySelectorAll("input, select, textarea").forEach(el => el.addEventListener("input", () => { setDirty(true); preview(); }));
-      const close = () => { form = null; box.innerHTML = ""; setDirty(false); };
-      $("fCancel").onclick = close;
-      $("fSave").onclick = async () => {
-        const p = payload();
-        if (isNaN(p.ts)) { alert("Pick a date and time."); return; }
-        try {
-          if (isNew) await api("POST", `/api/batches/${b.id}/events`, p);
-          else await api("PUT", `/api/batches/${b.id}/events/${ev.id}`, p);
-          close(); await load();
-        } catch (e) { fail(e); }
-      };
-      if ($("fDel")) $("fDel").onclick = async () => {
-        if (!confirm(note ? "Delete this note?" : `Delete the measurement of ${fmtDate(ev.ts)}?`)) return;
-        try { await api("DELETE", `/api/batches/${b.id}/events/${ev.id}`); close(); await load(); }
-        catch (e) { fail(e); }
-      };
-      if (!isNew) lockEntry(box, ev.id, note ? "note" : "measurement");
       preview();
-      if (!keep) box.scrollIntoView({ behavior: "smooth", block: "start" });
-      const first = note ? $("fNote") : $("fBrix");
-      if (!keep && first) setTimeout(() => first.focus({ preventScroll: true }), 300);
     }
 
     return { load };
@@ -3320,70 +3304,168 @@
         const r = R.find(x => x.id === +tr.dataset.an);
         open({ id: r.id, ts: r.ts, kind: "analysis", data: r.data, note: r.note });
       });
-      if (form) open(form.ev, true);
+      if (form) open(form.ev);
     }
 
-    function open(ev, keep) {
+    function open(ev) {
       form = { ev };
-      const fb = $("saForm"), isNew = ev.id == null, d = ev.data || {};
-      const v = x => x == null ? "" : x;
-      const titr = titrOf(d, ins);
-      const w = waysStart(d, R[R.length - 1] || [...A.rows].reverse().find(r => !r.excluded && (r.density_by || r.abv_by)), ins, isNew);
-      fb.innerHTML = `<div class="mform"><div class="mgroups">
-          <div class="mgroup"><h3>${isNew ? "New analysis" : "Analysis"}</h3>
-            <label>Date &amp; time<input type="datetime-local" id="saTs" value="${localInput(ev.ts || Date.now() / 1000)}"></label>
-            <label>Sample<select id="saSample"><option value="">–</option>${Object.entries(SAMPLE_LBL).map(([k, l]) => `<option value="${k}"${k === d.sample ? " selected" : ""}>${l}</option>`).join("")}</select></label>
-            <label>Temperature [°C]<input type="number" step="0.1" id="saTemp" value="${v(d.temp_c)}"></label>
-            <label>Brix [°Bx] (refractometer)<input type="number" step="0.1" id="saBrix" value="${v(d.brix)}"></label>
-          </div>
-          ${waysFields("sa", d, w, ins, { flask: d.flask, empty: d.flask_empty_g, water: d.flask_water_g })}
-          <div class="mgroup"><h3>Acids &amp; more</h3>
-            ${acidFields("sa", d, titr)}
-            <label>pH<input type="number" step="0.01" id="saPh" value="${v(d.ph)}"></label>
-            <label>Glucose [%]<input type="number" step="0.01" id="saGlc" value="${v(d.glucose)}"></label>
-          </div></div>
-        <label class="notes">Note<textarea id="saNote" rows="2">${esc(ev.note || "")}</textarea></label>
-        <div class="btns"><button id="saSave" class="go">Save</button><button id="saCancel">Cancel</button>
-          ${isNew ? "" : '<button id="saDel" class="stop">Delete</button>'}</div></div>`;
-      wireAcids("sa", titr);
-      wireWays("sa", ins, () => setDirty(true));
-      fb.querySelectorAll("input, textarea, select").forEach(el => el.addEventListener("input", () => setDirty(true)));
-      const close = () => { form = null; fb.innerHTML = ""; setDirty(false); };
-      $("saCancel").onclick = close;
-      const num = id => { const x = $(id).value.trim().replace(",", "."); return x === "" || isNaN(+x) ? null : +x; };
+      const isNew = ev.id == null, d = ev.data || {};
+      const v = x => x == null ? "" : x, titr = titrOf(d, ins), prev = R[R.length - 1];
+      const w = waysStart(d, prev || [...A.rows].reverse().find(r => !r.excluded && (r.density_by || r.abv_by)), ins, isNew);
+      const last = isNew && prev ? { sg: prev.sg, baume: prev.baume, smv: prev.smv, abv: prev.abv } : {}, ld = isNew && prev ? prev.data : {};
+      const W = waysSheet("sa", d, w, ins, { flask: d.flask, empty: d.flask_empty_g, water: d.flask_water_g }, last);
+      const num = id => numIn($(id));
       const bodyOf = ts => {
         const data = { sample: $("saSample").value, temp_c: num("saTemp"), brix: num("saBrix"), ...waysData("sa"),
                        ...acidData("sa", titr), ph: num("saPh"), glucose: num("saGlc") };
         return { ts, kind: "analysis", data, note: $("saNote").value };
       };
+      const sh = sheet($("saForm"), {
+        title: isNew ? "New sake analysis" : "Sake analysis", isNew,
+        sub: `<span>${esc(b.name)}</span><input type="datetime-local" id="saTs" aria-label="Date and time" value="${localInput(ev.ts || Date.now() / 1000)}">`,
+        body: `<label>Sample<select id="saSample"><option value="">–</option>${Object.entries(SAMPLE_LBL).map(([k, l]) => `<option value="${k}"${k === d.sample ? " selected" : ""}>${l}</option>`).join("")}</select></label>
+          ${W.density}
+          <div class="two">${bigNum("saBrix", "Brix", "°Bx", d.brix, "0.1", ld.brix)}${bigNum("saTemp", "Temperature", "°C", d.temp_c, "0.1", ld.temp_c)}</div>
+          ${W.abv}
+          <div class="fieldset"><div class="flbl">Acids &amp; more</div>${acidFields("sa", d, titr)}
+            <div class="two"><label>pH<input type="number" inputmode="decimal" step="any" id="saPh" value="${v(d.ph)}"></label>
+              <label>Glucose [%]<input type="number" inputmode="decimal" step="any" id="saGlc" value="${v(d.glucose)}"></label></div></div>
+          <label class="notes">Note<textarea id="saNote" rows="2">${esc(ev.note || "")}</textarea></label>`,
+      }, {
+        closed: () => { form = null; },
+        save: async () => {
+          const ts = new Date($("saTs").value).getTime() / 1000;
+          if (isNaN(ts)) { alert("Pick a date and time."); return false; }
+          if (isNew) await api("POST", `/api/batches/${b.id}/events`, bodyOf(ts));
+          else await api("PUT", `/api/batches/${b.id}/events/${ev.id}`, bodyOf(ts));
+          return true;
+        },
+        remove: async () => {
+          if (!confirm("Delete this analysis?")) return false;
+          await api("DELETE", `/api/batches/${b.id}/events/${ev.id}`);
+          return true;
+        },
+        done: reload,
+      });
+      if (!isNew) lockEntry(sh.dlg, ev.id, "analysis");
+      wireAcids("sa", titr);
+      wireWaysSheet("sa", ins, () => {});
       $("saTitr").onclick = () => {                              // to the titration, back with the acids
         const t0 = new Date($("saTs").value).getTime() / 1000, ts = isNaN(t0) ? Date.now() / 1000 : t0;
+        const body = bodyOf(ts), sample = SAMPLE_LBL[$("saSample").value] || "Sake";
         setDirty(false); form = null;
-        const body = bodyOf(ts);
         window.titrationLink({ batch: b.id, name: b.name, event: ev.id ?? null, ts, what: "sake analysis", body,
-          smv: body.data.smv ?? null, abv: body.data.abv ?? null, sample: SAMPLE_LBL[$("saSample").value] || "Sake", lab_id: d.lab_id || null,
+          smv: body.data.smv ?? null, abv: body.data.abv ?? null, sample, lab_id: d.lab_id || null,
           back: location.hash.slice(1) });
       };
-      $("saSave").onclick = async () => {
-        const ts = new Date($("saTs").value).getTime() / 1000;
-        if (isNaN(ts)) { alert("Pick a date and time."); return; }
-        const body = bodyOf(ts);
-        try {
-          if (isNew) await api("POST", `/api/batches/${b.id}/events`, body);
-          else await api("PUT", `/api/batches/${b.id}/events/${ev.id}`, body);
-          close(); await reload();
-        } catch (e) { fail(e); }
-      };
-      if ($("saDel")) $("saDel").onclick = async () => {
-        if (!confirm("Delete this analysis?")) return;
-        try { await api("DELETE", `/api/batches/${b.id}/events/${ev.id}`); close(); await reload(); } catch (e) { fail(e); }
-      };
-      if (!isNew) lockEntry(fb, ev.id, "analysis");
-      if (!keep) fb.scrollIntoView({ behavior: "smooth", block: "start" });
     }
 
     render();
   }
+
+  // ───────────────────────────────────────── entry forms as a dialog (measurement, note, sake analysis)
+  // box: the form's place in the page, so a dialog goes with its page. on: {save, remove, closed}
+  function sheet(box, { title, sub, body, live, isNew, wide }, on) {
+    const from = document.activeElement, was = dirty;   // was: something else on the page is not saved yet
+    let touched = false;
+    box.innerHTML = `<dialog class="sheet entry${wide ? " wide" : ""}" aria-label="${esc(title)}"><form novalidate>
+        <header class="sheethd"><div><h2>${esc(title)}</h2><div class="sheetsub">${sub}</div></div>
+          <button type="button" class="iconbtn" data-close aria-label="Close" title="Close">${ico("close")}</button></header>
+        <div class="sheetbody">${body}</div>
+        <footer>${live || ""}<div class="btns">${isNew ? "" : '<button type="button" class="stop" data-del>Delete</button>'}<button class="go" data-save>Save</button></div></footer>
+      </form></dialog>`;
+    const dlg = box.firstElementChild, q = x => dlg.querySelector(x);
+    const close = () => { box.innerHTML = ""; setDirty(was); on.closed(); if (from && from.isConnected) from.focus({ preventScroll: true }); };
+    const leave = () => { if (!touched || confirm("Discard unsaved changes?")) close(); };
+    let down = null;
+    dlg.addEventListener("cancel", e => { e.preventDefault(); leave(); });
+    dlg.addEventListener("close", () => { if (dlg.isConnected) close(); });
+    dlg.addEventListener("pointerdown", e => { down = e.target; });
+    dlg.addEventListener("click", e => {
+      if (e.target.closest("[data-close]") || (e.target === dlg && down === dlg)) { leave(); return; }
+      const st = e.target.closest("[data-st]");          // − and +: from the value, else from the last one
+      if (st) {
+        const el = st.parentElement.querySelector("input"), by = +el.dataset.by, x = numIn(el) ?? (el.dataset.last ? +el.dataset.last : null);
+        if (x == null) { el.focus(); return; }
+        el.value = (x + by * +st.dataset.st).toFixed((el.dataset.by.split(".")[1] || "").length);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    dlg.addEventListener("input", () => { touched = true; setDirty(true); });
+    q("form").onsubmit = async e => {
+      e.preventDefault();
+      const bt = q("[data-save]");
+      if (bt.disabled || bt.style.display === "none") return;      // saving already, or an entry of someone else
+      bt.disabled = true;
+      try { if (await on.save()) close(); else bt.disabled = false; } catch (x) { bt.disabled = false; fail(x); return; }
+      if (!box.innerHTML && on.done) on.done().catch(fail);
+    };
+    if (q("[data-del]")) q("[data-del]").onclick = async () => {
+      try { if (await on.remove()) { close(); if (on.done) await on.done(); } } catch (x) { fail(x); }
+    };
+    dlg.showModal();
+    const first = [...dlg.querySelectorAll(".sheetbody input:not([type=radio]):not([type=checkbox]), .sheetbody textarea")].find(el => el.offsetParent);
+    if (first && matchMedia("(pointer:fine)").matches) first.focus({ preventScroll: true });   // touch: no keyboard over the form yet
+    return { dlg, leave: () => { touched = false; } };
+  }
+  // a large number field with − and +; last: the reading before, shown until something is entered
+  const locNum = (x, by) => x == null ? "" : "last " + Number(x).toLocaleString(undefined, { useGrouping: false,
+    minimumFractionDigits: (String(by).split(".")[1] || "").length, maximumFractionDigits: (String(by).split(".")[1] || "").length });
+  const bigNum = (id, label, unit, value, by, last, extra = "") => `<div class="bigf"><label for="${id}">${label}${unit ? ` <span class="dim">${unit}</span>` : ""}</label>
+      <div class="stepper"><button type="button" data-st="-1" tabindex="-1" aria-label="${label}: less">−</button>
+        <input type="number" inputmode="decimal" step="any" id="${id}" data-by="${by}" data-last="${last ?? ""}" value="${value ?? ""}" placeholder="${locNum(last, by)}"${extra}>
+        <button type="button" data-st="1" tabindex="-1" aria-label="${label}: more">+</button></div></div>`;
+  const segs = (name, opts, cur) => `<div class="seg" role="radiogroup">${opts.map(([k, l, t]) =>
+    `<label${t ? ` title="${esc(t)}"` : ""}><input type="radio" name="${name}" value="${k}"${k === cur ? " checked" : ""}><span>${esc(l)}</span></label>`).join("")}</div>`;
+
+  // the ways of measuring for the dialog: read by wireWays and waysData
+  const WAY_SHORT = { sg: "SG", baume: "Baumé", smv: "SMV", flask: "Pycnometer" };
+  function waysSheet(p, d, w, ins, fl, last) {
+    const v = x => x == null ? "" : x, L = (ins && ins.way_labels) || {}, flasks = (ins && ins.flasks) || [], l = last || {};
+    const box = (k, html) => `<div id="${p}W_${k}"${w.density === k ? "" : " hidden"}>${html}</div>`;
+    const showA = w.abvBy === "measured" || d.abv != null;
+    const dens = (L.density || []).map(([k, t]) => [k, WAY_SHORT[k] || t, t]);
+    const order = ["sg", "baume", "smv", "flask"];
+    dens.sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]));
+    return {
+      density: `<div class="fieldset"><div class="flbl" id="${p}DensL">Density</div>
+        ${segs(p + "DSeg", dens, w.density)}
+        <select id="${p}DBy" hidden>${dens.map(([k]) => `<option value="${k}"${k === w.density ? " selected" : ""}>${k}</option>`).join("")}</select>
+        ${box("sg", bigNum(p + "Sg", "SG", "", d.sg, "0.0005", l.sg).replace("<label", '<label class="vh"'))}
+        ${box("baume", bigNum(p + "Be", "Baumé read", "°Bé", d.baume, "0.1", l.baume))}
+        ${box("smv", bigNum(p + "SmvR", "SMV read", "", d.smv, "0.5", l.smv))}
+        ${box("flask", `<div class="bigf"><label for="${p}FSample">With sample <span class="dim">g</span></label>
+            <div class="stepper plain"><input type="number" inputmode="decimal" step="any" id="${p}FSample" value="${g3(d.flask_sample_g)}"></div></div>
+          <div class="three"><label>Flask<select id="${p}Flask"><option value="">— weights —</option>
+              ${flasks.map(x => `<option${x.name === fl.flask ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
+            <label>Empty [g]<input type="number" inputmode="decimal" step="any" id="${p}Empty" value="${g3(fl.empty)}"></label>
+            <label>With water [g]<input type="number" inputmode="decimal" step="any" id="${p}Water" value="${g3(fl.water)}"></label></div>`)}
+        <div class="sub" id="${p}DSub"${(L.jp || []).includes(w.density) ? "" : " hidden"}>Read at 15 °C against water at 4 °C (SG 15/4, the Japanese standard).</div>
+        <div class="sub warnc" id="${p}DWarn" hidden></div>
+      </div>`,
+      abv: `<div class="fieldset"><div class="flbl">Alcohol</div>
+        ${segs(p + "ABy", [["brix_sg", "From Brix + SG"], ["measured", "Measured"]], w.abvBy === "measured" ? "measured" : "brix_sg")}
+        <button type="button" class="linkbtn" id="${p}AShow"${showA ? " hidden" : ""}>+ ABV measured as a comparison</button>
+        <div class="fieldset" id="${p}ABox"${showA ? "" : " hidden"}>
+          <div class="bigf"><label for="${p}Abv" id="${p}ALbl">ABV read [%]</label>
+            <div class="stepper"><button type="button" data-st="-1" tabindex="-1" aria-label="ABV: less">−</button>
+              <input type="number" inputmode="decimal" step="any" id="${p}Abv" data-by="0.1" data-last="${l.abv ?? ""}" value="${v(d.abv)}" placeholder="${locNum(l.abv, "0.1")}">
+              <button type="button" data-st="1" tabindex="-1" aria-label="ABV: more">+</button></div></div>
+          <div class="two"><label>Method<select id="${p}AM">${w.method === "" ? '<option value="" selected>not noted</option>' : ""}${(L.abv || []).map(([k, t]) =>
+              `<option value="${k}"${k === w.method ? " selected" : ""}>${esc(t)}</option>`).join("")}</select></label>
+            <label>Dilution factor<input type="number" inputmode="decimal" step="any" min="1" id="${p}AF" value="${v(d.abv_factor)}" placeholder="1 · diluted 1:1 = 2"></label></div>
+          <label id="${p}ANameL"${w.method === "other" ? "" : " hidden"}>Name of the method<input id="${p}AName" maxlength="40" value="${esc(d.abv_name || "")}"></label>
+        </div>
+        <div class="sub warnc" id="${p}AWarn" hidden></div>
+      </div>` };
+  }
+  function wireWaysSheet(p, ins, onChange) {
+    wireWays(p, ins, onChange);
+    document.querySelectorAll(`input[name="${p}DSeg"]`).forEach(r => r.addEventListener("change", () => {
+      $(p + "DBy").value = r.value; $(p + "DBy").dispatchEvent(new Event("change")); }));
+  }
+  const acidsSheet = (p, d, t) => { const has = d.acidity != null || d.amino != null;
+    return `<details class="sheetmore"${has ? " open" : ""}><summary>Acids</summary>${acidFields(p, d, t)}</details>`; };
 
   // ───────────────────────────────────────── acids by titration (sake/calc.py)
   // Acidity and amino acidity are stored as san-do; typing the NaOH used [ml]
@@ -3456,36 +3538,6 @@
         : last && last.abv_by ? (last.abv_by === "brix_sg" ? "brix_sg" : "measured") : W.abv_by),
       method: d.abv != null ? (d.abv_method || "") : lastM || W.abv_method,
     };
-  }
-  function waysFields(p, d, w, ins, fl) {
-    const v = x => x == null ? "" : x, L = (ins && ins.way_labels) || {}, flasks = (ins && ins.flasks) || [];
-    const box = (k, html) => `<div id="${p}W_${k}"${w.density === k ? "" : " hidden"}>${html}</div>`;
-    const showA = w.abvBy === "measured" || d.abv != null;
-    return `<div class="mgroup"><h3>Density</h3>
-        <label>Measured with<select id="${p}DBy">${(L.density || []).map(([k, l]) =>
-          `<option value="${k}"${k === w.density ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
-        ${box("flask", `<label>Flask<select id="${p}Flask"><option value="">— weights below —</option>
-            ${flasks.map(x => `<option${x.name === fl.flask ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
-          <label>Empty [g]<input type="number" step="0.001" id="${p}Empty" value="${g3(fl.empty)}"></label>
-          <label>With water [g]<input type="number" step="0.001" id="${p}Water" value="${g3(fl.water)}"></label>
-          <label>With sample [g]<input type="number" step="0.001" id="${p}FSample" value="${g3(d.flask_sample_g)}"></label>`)}
-        ${box("sg", `<label>SG<input type="number" step="0.0001" id="${p}Sg" value="${v(d.sg)}"></label>`)}
-        ${box("baume", `<label>Baumé read [°Bé]<input type="number" step="0.1" id="${p}Be" value="${v(d.baume)}"></label>`)}
-        ${box("smv", `<label>SMV read<input type="number" step="0.5" id="${p}SmvR" value="${v(d.smv)}"></label>`)}
-        <div class="sub" id="${p}DSub"${(L.jp || []).includes(w.density) ? "" : " hidden"}>Read at 15 °C against water at 4 °C (SG 15/4, the Japanese standard).</div>
-      </div>
-      <div class="mgroup"><h3>Alcohol</h3>
-        <label class="chk"><input type="radio" name="${p}ABy" value="brix_sg"${w.abvBy === "measured" ? "" : " checked"}> ABV from Brix + SG</label>
-        <label class="chk"><input type="radio" name="${p}ABy" value="measured"${w.abvBy === "measured" ? " checked" : ""}> ABV measured</label>
-        <button type="button" class="linkbtn" id="${p}AShow"${showA ? " hidden" : ""}>+ ABV measured as a comparison</button>
-        <div id="${p}ABox"${showA ? "" : " hidden"}>
-          <label>Method<select id="${p}AM">${w.method === "" ? '<option value="" selected>not noted</option>' : ""}${(L.abv || []).map(([k, l]) =>
-            `<option value="${k}"${k === w.method ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
-          <label id="${p}ANameL"${w.method === "other" ? "" : " hidden"}>Name of the method<input id="${p}AName" maxlength="40" value="${esc(d.abv_name || "")}"></label>
-          <label><span id="${p}ALbl">ABV read [%]</span><input type="number" step="0.1" id="${p}Abv" value="${v(d.abv)}"></label>
-          <label>Dilution factor<input type="number" step="0.1" min="1" id="${p}AF" value="${v(d.abv_factor)}" placeholder="1 · diluted 1:1 = 2"></label>
-        </div>
-      </div>`;
   }
   function wireWays(p, ins, onChange) {
     const L = (ins && ins.way_labels) || {}, flasks = (ins && ins.flasks) || [];
