@@ -5,7 +5,7 @@
 # doubles as the update command.
 #
 #   sh install.sh                          the latest release
-#   sh install.sh --version v0.9.0-beta.1  this release, also on later runs
+#   sh install.sh --version v0.9.0-beta.2  this release, also on later runs
 #   sh install.sh --main                   the current state of development, also on later runs
 #   sh install.sh --release                back to the latest release
 #
@@ -29,7 +29,7 @@ while [ $# -gt 0 ]; do
         --main)    WANT=main ;;
         --release) WANT=release ;;
         --version) shift; WANT=${1:-}
-                   case "$WANT" in v[0-9]*) ;; *) echo "--version needs a release, e.g. v0.9.0-beta.1" >&2; exit 2 ;; esac ;;
+                   case "$WANT" in v[0-9]*) ;; *) echo "--version needs a release, e.g. v0.9.0-beta.2" >&2; exit 2 ;; esac ;;
         *) echo "unknown option $1 (--main, --release, --version v…)" >&2; exit 2 ;;
     esac
     shift

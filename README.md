@@ -169,7 +169,7 @@ user `fermenter` without further rights and a service that starts with the syste
 | | |
 |---|---|
 | **Update** | the same command again; the data stays |
-| **Which version** | the latest release; others: `… \| sh -s -- --version v0.9.0-beta.1` or `… \| sh -s -- --main` (state of development) |
+| **Which version** | the latest release; others: `… \| sh -s -- --version v0.9.0-beta.2` or `… \| sh -s -- --main` (state of development) |
 | **State, log** | `systemctl status fermenter` · `journalctl -u fermenter -n 50` |
 | **Data** | `/opt/FermentiMcFermentiFace/dashboard/data` |
 

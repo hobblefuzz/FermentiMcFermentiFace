@@ -3,9 +3,18 @@
 Version numbers: `MAJOR.MINOR.PATCH`, before a release with `-beta.N` ([semver.org](https://semver.org)).
 Dashboard and desktop app share one number; it is shown at the bottom of the System page.
 
+## 0.9.0-beta.2 (2026-12-23)
+
+- **Manual** complete: water, inventory with costs and trace, laboratory, all formulas with their sources, yeast, people and
+  backup, connections. The guide of the tracker is reworked, the protocol of the devices is in English.
+- **Fixed**: some fields and buttons had no style: the rights under *Users*, the file button of *Restore*, the phases of a
+  pasteurisation, the choice of the currency.
+
+Known limits: as in 0.9.0-beta.1, except for the manual.
+
 ## 0.9.0-beta.1 (2026-12-23)
 
-First published version, for testing.
+First version, for testing.
 
 - **Fermenter controller** (ESP32): target-temperature control, humidity, profiles that run on the device, LCD menu.
 - **Dashboard**: fermenter charts and profiles, batches from the plan to the bottle, measurements and forecast, water,

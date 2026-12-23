@@ -17,7 +17,7 @@ import os
 import re
 import subprocess
 
-VERSION = "0.9.0-beta.1"
+VERSION = "0.9.0-beta.2"
 HERE = os.path.dirname(os.path.abspath(__file__))
 BUILD = os.path.join(HERE, "build.json")
 _info = None
