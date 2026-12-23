@@ -7,5 +7,5 @@
 WIFI_SSID = ""            # your WiFi network name
 WIFI_PASS = ""            # your WiFi password
 
-PI_HOST   = "192.168.1.50"  # Raspberry Pi IP address or hostname
-PI_PORT   = 8080            # port the Pi server listens on
+PI_HOST   = "192.168.1.50"  # IP address or hostname of the server with the dashboard
+PI_PORT   = 8080            # port of the dashboard

@@ -40,7 +40,8 @@ Click on a cell in the row of the lot:
 ## Timers
 
 **▶** in an empty *Soak* or *Steam* cell starts a countdown with the planned time, or a stopwatch. It runs on the dashboard, also when
-the browser is closed. Stopping it writes the time into the lot. For a message on the phone: *System → Notifications*.
+the browser is closed. Stopping it writes the time into the lot. For a message on the phone:
+[Notifications](15-connections.md#messages-on-the-phone).
 
 ## From the lot into the moromi
 
@@ -51,7 +52,7 @@ One lot can go into several additions; *Added* shows how much of it has gone in 
 
 ## Koji runs
 
-*Needs the [koji fermenter](../fermenter.md) or a sensor from Home Assistant.*
+*Needs the [koji fermenter](../fermenter.md) or a [sensor from Home Assistant](15-connections.md#sensors-from-home-assistant).*
 
 ![Koji run: duration, temperatures, humidity, heating and the course over the hours](img/rice_koji.png)
 

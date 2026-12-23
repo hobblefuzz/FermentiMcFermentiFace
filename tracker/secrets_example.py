@@ -3,7 +3,7 @@
 WIFI_SSID = ""
 WIFI_PASS = ""
 
-PI_HOST = "192.168.1.50"     # Raspberry Pi IP (use the IP, not a hostname)
+PI_HOST = "192.168.1.50"     # IP address of the server with the dashboard (not a hostname)
 PI_PORT = 8080
 
 # ── Fast-connect options (optional but recommended for battery life) ──────────

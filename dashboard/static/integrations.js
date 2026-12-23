@@ -15,7 +15,7 @@
 
   const HELP = "Hands the dashboard's values to other systems. MQTT and InfluxDB: the dashboard sends every 30 s "
     + "(batch values every 5 min) while switched on. Grafana, Prometheus and the calendar fetch from the dashboard: "
-    + "nothing to switch on here. When the dashboard is protected they need a read token (API & access). "
+    + "nothing to switch on here. When the dashboard is protected they need a read token (Accounts & access). "
     + "Not tested against real systems yet: please report problems.";
 
   const val = id => el(id).value.trim();

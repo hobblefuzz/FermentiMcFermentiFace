@@ -90,4 +90,4 @@ measurement. The phone needs a dashboard on a [server or local web server](../..
 | **Colours** | default for all browsers |
 | **Amounts** | g and ml, or kg and L. *By the batch* changes to kg and L from 10 kg of rice on. |
 
-Also on this page: [accounts](../../README.md#first-steps), change log, backup, integrations, notifications.
+Also on this page: [accounts, change log, backup](14-people-and-backup.md), [notifications and integrations](15-connections.md).

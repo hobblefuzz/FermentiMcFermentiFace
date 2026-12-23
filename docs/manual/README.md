@@ -21,8 +21,8 @@ How to work with the dashboard, for home brewers and small breweries. Installati
 | 12 | [How the values are computed](12-how-values-are-computed.md) | All formulas with example and source |
 | 13 | [Yeast](13-yeast.md) | How much, rehydrating, values from makers and literature |
 | | **Running it** | |
-| 14 | People and backup | *in preparation* |
-| 15 | Connections | *in preparation* |
+| 14 | [People and backup](14-people-and-backup.md) | Accounts, roles, change log, backup, moving |
+| 15 | [Connections](15-connections.md) | Messages on the phone, calendar, Claude, spreadsheets, Home Assistant, API |
 | 16 | [Questions and troubleshooting](16-troubleshooting.md) | Frequent questions, messages, what to do |
 
 The pictures show example data. In the dashboard, the **?** beside a title explains the card it belongs to.

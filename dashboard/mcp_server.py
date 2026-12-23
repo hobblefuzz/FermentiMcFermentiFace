@@ -6,7 +6,7 @@ a read + write token - log measurements, notes, additions and finished tasks.
   Claude Code     claude mcp add --scope user --transport http fermenter \
                     http://<host>:8080/mcp --header "Authorization: Bearer fmc_..."
   Claude Desktop  the extension from /api/mcp/fermentimcfermentiface.mcpb (System ->
-                  API & access): a small Node program (mcpb/index.js) that passes
+                  Accounts & access): a small Node program (mcpb/index.js) that passes
                   the messages between Claude and this endpoint
 
 The tools call the dashboard's own REST endpoints (Flask test client) with
@@ -733,7 +733,7 @@ def manifest(url: str) -> dict:
                     "description": "Address of the FermentiMcFermentiFace dashboard in your network",
                     "default": url, "required": True},
             "token": {"type": "string", "title": "API token",
-                      "description": "Dashboard: System, API & access, + New token (starts with fmc_). "
+                      "description": "Dashboard: System, Accounts & access, + New token (starts with fmc_). "
                                      "read + write lets Claude also log measurements and notes.",
                       "sensitive": True, "required": True},
         },

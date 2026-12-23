@@ -85,7 +85,7 @@ Example:
 
 READ_ONLY = """\
 NOTE: the token of this connection may not write. check_import and import_data need one that may read and write: in the
-dashboard under System → API & access → + New token. The person enters it in the settings of this connection (never in the
+dashboard under System → Accounts & access → + New token. The person enters it in the settings of this connection (never in the
 chat)."""
 
 GROUPS = (("Recipes", ("recipe", "stage", "addition", "task", "course")),

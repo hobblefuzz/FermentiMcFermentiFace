@@ -119,4 +119,4 @@ Water lowers Baumé at once without anything having fermented. The dashboard tak
 | **Brix offset, ABV offset** | 0 | calibration of your instruments, act on *Brix + SG* only |
 | **Ends when** | target Baumé | or *Fermentation done*: the drop falls below *Done below* |
 
-Warnings also reach the phone (*System → Notifications*) and Home Assistant.
+Warnings also reach the [phone](15-connections.md#messages-on-the-phone) and Home Assistant.

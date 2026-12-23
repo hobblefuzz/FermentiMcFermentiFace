@@ -313,7 +313,7 @@ def spec():
     return jsonify({
         "openapi": "3.1.0",
         "info": {"title": TITLE, "version": VERSION, "description":
-                 "Token: Authorization: Bearer <token> (System page -> API & access). Needed once the "
+                 "Token: Authorization: Bearer <token> (System page -> Accounts & access). Needed once the "
                  "dashboard is protected; a token that is sent is always checked. x-token-scope: the "
                  "scope a token needs. GET requests also take ?token=. "
                  "Several people at once: a record carries when it was last changed (updated; a batch: rev). Sent back "
@@ -343,7 +343,7 @@ def docs():
 <header><h1><img class="logo" src="/static/logo.svg" alt="">API</h1></header>
 <section class="card"><div class="card-head"><h2>{TITLE}</h2></div>
 <p class="hint">JSON over HTTP. With a token: <code>Authorization: Bearer fmc_…</code> (tokens: dashboard → System →
-API &amp; access). Without protection the API is open in the network; a token that is sent is always checked.
+Accounts &amp; access). Without protection the API is open in the network; a token that is sent is always checked.
 Token column: the scope a token needs (– = none, devices). Machine-readable: <a href="/api/openapi.json">openapi.json</a>.
 Example: <code>curl -H "Authorization: Bearer fmc_…" http://&lt;host&gt;:8080/api/batches</code></p>
 <div class="tablewrap"><table class="apitable"><thead><tr><th>Method</th><th>Path</th><th>What</th><th>Token</th></tr></thead>

@@ -1,6 +1,6 @@
 # 16 · Questions and troubleshooting
 
-[Manual](README.md) · [Yeast](13-yeast.md)
+[Manual](README.md) · [Connections](15-connections.md)
 
 [Installing and starting](#installing-and-starting) · [Opening the page](#opening-the-page) ·
 [Batches](#batches) · [Measurements and forecast](#measurements-and-forecast) · [Inventory and costs](#inventory-and-costs) ·
@@ -132,6 +132,8 @@ Number fields follow the language of the browser. Both show the same value.
 | **No temperature in the batch** | *Moromi →* **⋯ → Batch settings → From tracker** |
 
 ## Claude
+
+Setting it up: [chapter 15](15-connections.md#claude).
 
 | What you see | What to do |
 |---|---|

@@ -12,6 +12,7 @@ the batches are those of demo.py, the course of the fermenter is computed here
 """
 
 import io
+import json
 import math
 import os
 import sqlite3
@@ -428,8 +429,76 @@ def yeast(browser, url, demo, ids):
     c.close()
 
 
+def connect(browser, url, demo, ids):
+    """Chapter 15: Claude, notifications, sensors of Home Assistant, other systems. Nothing is saved: only typed in."""
+    c = Camera(browser, url, demo, ids)
+    c.w.expect = ("/api/ha",)
+    home = "http://192.168.1.50:8080"
+    # the address of the example network instead of this test server's
+    named = lambda: c.page.evaluate("""([a, b]) => { const w = document.createTreeWalker(document.querySelector('#view-system'), 4);
+        while (w.nextNode()) w.currentNode.data = w.currentNode.data.replaceAll(a, b).replaceAll(a.slice(7), b.slice(7)); }""", [url, home])
+    c.open("system")
+    named()
+    c.shot("conn_claude", "#accessCard .mgroups:last-of-type")
+    c.page.check("#ntOn")
+    c.fill(ntTopic="fermenti-example-k7m2x9qd4w")
+    c.shot("conn_notify", "#notifyCard .card")
+    c.page.check("#hsOn")
+    c.click("#haAdd")
+    c.fill(hsUrl="http://homeassistant.local:8123", hkCore="sensor.koji_core_temperature", hkCham="sensor.koji_box_temperature", hkRh="sensor.koji_box_humidity")
+    c.page.fill("#haCard .htDev", "ha-moromi")
+    c.page.fill("#haCard .htTemp", "sensor.moromi_temperature")
+    c.shot("conn_ha", "#haCard .card")
+    c.shot("conn_other", "#intCard .card")
+    c.close()
+
+
+def people(browser, url, demo, ids):
+    """Chapter 14: accounts, rights, change log, backup. The last one: from here on this server wants a login."""
+    c = Camera(browser, url, demo, ids)
+    c.open("system")
+    c.shot("people_setup", "#accessCard .mgroup")
+    c.shot("people_backup", "#backupCard .card")
+    rice = next(i for i in demo.api("GET", "/api/inventory")["items"] if i["id"] == ids["rice"])
+    pw = os.urandom(9).hex()                                         # of the test server only, gone with it
+
+    def login(name):
+        jar = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
+
+        def send(path, body, method="POST"):
+            r = urllib.request.Request(url + path, json.dumps(body).encode(), {"Content-Type": "application/json"}, method=method)
+            with jar.open(r, timeout=60) as f:
+                return json.loads(f.read() or b"null")
+        if name != "anna":
+            send("/api/auth/login", {"login": name, "password": pw})
+        return send
+    anna = login("anna")
+    anna("/api/auth/setup", {"login": "anna", "name": "Anna", "password": pw})
+    for who, name, role in (("ben", "Ben", "write"), ("chris", "Chris", "document"), ("dana", "Dana", "read")):
+        anna("/api/users", {"login": who, "name": name, "role": role, "password": pw})
+    ben, chris = login("ben"), login("chris")
+    login("dana")
+    b = f"/api/batches/{ids['running']}/events"
+    m = chris(b, {"kind": "measurement", "ts": demo.now - 3000, "data": {"brix": 13.4, "sg": 1.014, "temp_c": 12.1}})
+    chris(b, {"kind": "note", "ts": demo.now - 2400, "note": "Foam is going down", "data": {}})
+    chris(f"{b}/{m['id']}", {"ts": demo.now - 3000, "data": {"brix": 13.6, "sg": 1.014, "temp_c": 12.1}}, "PUT")
+    ben(f"/api/inventory/items/{ids['rice']}", {**rice, "min_stock": 15}, "PUT")
+    c.w.expect = ("401",)
+    c.page.goto("about:blank")
+    c.page.goto(url)
+    c.page.fill("#lg", "anna")
+    c.page.fill("#pw", pw)
+    c.page.keyboard.press("Enter")
+    c.page.wait_for_selector("#view-home:not([hidden])")
+    c.open("system")
+    c.shot("people_users", "#usersCard .card")
+    c.shot("people_changes", "#changesCard .card", height=560)
+    c.close()
+
+
 MANUAL = {"tour": tour, "first": first_batch, "planning": planning, "rice": rice, "moromi_ch": moromi, "after": after,
-          "tasting": tasting, "waters": waters, "stock": stock, "lab": lab, "yeast": yeast}
+          "tasting": tasting, "waters": waters, "stock": stock, "lab": lab, "yeast": yeast,
+          "connect": connect, "people": people}
 
 
 def readme(browser, url, ids, names):

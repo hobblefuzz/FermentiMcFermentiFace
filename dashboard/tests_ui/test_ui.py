@@ -325,6 +325,7 @@ class Accounts(Case):
                 w.faults.clear()
                 w.open(h)
                 self.clean(w)
+                self.assertEqual(w.page.evaluate(PLAIN), [], "fields without a style")
                 if login in ("read", "document"):
                     self.assertEqual(w.page.locator(".need-write:visible").count(), 0)
                 if login == "read":

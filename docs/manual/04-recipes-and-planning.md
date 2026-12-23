@@ -141,4 +141,4 @@ The line at the top shows every stage with its date and where the date comes fro
 
 - **A stage was later or earlier:** just log it. All later stages and their tasks move by the same time.
 - **Moving a stage on purpose:** click on it, set the date, **Move**. *Back to the plan* undoes it.
-- **Reminders:** *System → Notifications* sends the day's tasks to the phone. **⋯ → Export: calendar** makes a file for a calendar.
+- **Reminders:** *System → [Notifications](15-connections.md#messages-on-the-phone)* sends the day's tasks to the phone. **⋯ → Export: calendar** makes a file for a calendar.

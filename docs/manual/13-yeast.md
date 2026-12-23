@@ -1,7 +1,7 @@
 # 13 · Yeast
 
 [Manual](README.md) · [How the values are computed](12-how-values-are-computed.md) ·
-next: [Questions and troubleshooting](16-troubleshooting.md)
+next: [People and backup](14-people-and-backup.md)
 
 [How much](#how-much-yeast) · [Dry yeast](#dry-yeast) · [Liquid yeast](#liquid-yeast) · [Values](#values-from-makers-and-literature) ·
 [In the dashboard](#in-the-dashboard)
