@@ -90,6 +90,10 @@ S = SUMMARY = {
     "brewing.templates_export": "All templates (?ids=1,2: these) as an exchange file",
     "brewing.template_export": "A template as an exchange file",
     "brewing.import_file": "Import an exchange file: new templates / batches (?dry=1: only report)",
+    "brewing.import_sheet": {"GET": "The last imports of spreadsheet data that can be taken back",
+                             "POST": "Import spreadsheet data {recipes, batches, partners, items, sakes} "
+                                     "(?dry=1: only check; the fields: MCP tool import_guide)"},
+    "brewing.import_undo": "Take an import of spreadsheet data back",
     "prefs.prefs": {"GET": "Dashboard settings: {devices, brewing, sensory, mode: normal | pro, lots_required, theme}",
                     "PUT": "Change the dashboard settings (parts on / off, mode, lots required in pro mode, colours)"},
     "home.home": "Home page: what needs attention, running batches, tasks of the next days, timers, devices, "

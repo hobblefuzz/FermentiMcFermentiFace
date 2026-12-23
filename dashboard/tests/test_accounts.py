@@ -122,6 +122,26 @@ class Accounts(unittest.TestCase):
         self.assertEqual(rd.put("/api/auth/password", json={"current": PW, "new": "neu-geheim-1"}).status_code, 200)
         self.assertEqual(rd.get("/api/batches").status_code, 200)           # this browser stays logged in
 
+    def test_mcp_tools_by_role(self):
+        """Claude gets the tools its token may use: logging from read & document on, the import from read & write on."""
+        self.setup_accounts()
+        log = {"add_measurement", "add_note", "complete_task", "log_addition"}
+        imp = {"check_import", "import_data", "undo_import"}
+        for scope, want in (("read", set()), ("document", log), ("write", log | imp), ("admin", log | imp)):
+            tok = self.c.post("/api/auth/tokens", json={"name": scope, "scope": scope}).get_json()["token"]
+            o, head = self.app.test_client(), {"Authorization": "Bearer " + tok}
+            rpc = lambda m, p: o.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": m, "params": p}, headers=head).get_json()
+            names = {t["name"] for t in rpc("tools/list", {})["result"]["tools"]}
+            self.assertEqual(names & (log | imp), want, scope)
+            self.assertIn("import_guide", names)
+            note = rpc("tools/call", {"name": "add_note", "arguments": {"text": "foam"}})
+            self.assertEqual("error" in note, scope == "read", note)
+            if want:
+                self.assertFalse(note["result"]["isError"], note)
+            got = rpc("tools/call", {"name": "import_data", "arguments": {"partners": [{"name": "Shop " + scope}]}})
+            self.assertEqual("error" in got, scope in ("read", "document"), got)
+        self.assertEqual({p["name"] for p in self.c.get("/api/partners").get_json()}, {"Shop write", "Shop admin"})
+
     def test_tokens_of_accounts(self):
         self.setup_accounts()
         dc = self.client("dora")

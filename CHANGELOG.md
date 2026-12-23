@@ -11,5 +11,7 @@ First published version, for testing.
 - **Dashboard**: fermenter charts and profiles, batches from the plan to the bottle, measurements and forecast, water,
   inventory with costs and trace, titration, pasteurisation, analysis over several batches, sakes and tastings,
   accounts with roles, change log, backup, REST API, MCP, Home Assistant.
+- **Own spreadsheets**: Claude (over MCP) brings recipes, batches with their history, inventory and tasting notes into the
+  dashboard: guide, check without writing, import, and back again if something is wrong.
 - **Desktop app** for Windows, macOS and Linux (not signed).
 - **Several people at once**: a form that was opened before somebody else's change asks before it replaces that change.

@@ -2057,55 +2057,60 @@ def import_bundle(d, dry=False) -> dict:
            "references": [], "templates": [], "batches": [], "notes": []}
     try:
         with _conn() as c:
-            refmap, tmap = {}, {}
-
-            def ref(uid):                           # reference uid in the file -> id here
-                if not isinstance(uid, str) or uid not in refs_in:
-                    return None
-                if uid not in refmap:
-                    r = refs_in[uid]
-                    x = RF.clean(r)
-                    name, data = x["name"] or "Reference", _ref_data(x)
-                    row = (c.execute(f"SELECT id, name FROM reference_curves WHERE uid=? AND {LIVE}", (uid,)).fetchone()
-                           or c.execute(f"SELECT id, name FROM reference_curves WHERE name=? AND data=? AND {LIVE}",
-                                        (name, data)).fetchone())
-                    if row:
-                        refmap[uid] = row["id"]
-                        out["references"].append({"id": row["id"], "name": row["name"], "existing": True})
-                    else:
-                        new = _x_name(c, "reference_curves", name)
-                        refmap[uid] = _insert(c, "reference_curves", uid=_x_uid(c, "reference_curves", uid),
-                                              name=new, data=data)
-                        out["references"].append({"id": refmap[uid], "name": new, "existing": False,
-                                                  **({"from": name} if new != name else {})})
-                return refmap[uid]
-
-            def plan_in(p):
-                p = dict(p) if isinstance(p, dict) else {}
-                p["reference"] = ref(p.get("reference"))
-                p["water"] = _x_water(c, p.get("water"))
-                if isinstance(p.get("tasks"), list) and p["tasks"] and \
-                        not any(isinstance(t, dict) and "action" in t for t in p["tasks"]):
-                    p["tasks"] = _old_actions(p)    # a file from before schema 10: actions as the migration gives them
-                return P.normalize(p)               # before schema 11: steps become stages (plan.upgrade)
-
-            for i, t in enumerate(tpls_in):
-                name = str(t.get("name") or "").strip()[:100] or f"Imported template {i + 1}"
-                plan = plan_in(t.get("plan"))
-                new = _x_name(c, "templates", name)
-                tid = _insert(c, "templates", uid=_x_uid(c, "templates", t.get("uid")), name=new,
-                              plan=json.dumps(plan))
-                tmap[str(t.get("uid"))] = tid
-                out["templates"].append({"id": tid, "name": new, **({"from": name} if new != name else {})})
-
-            for i, b in enumerate(batches_in):
-                out["batches"].append(_x_batch_in(c, b, i, plan_in, tmap, out["notes"],
-                                                  {"app": out["app"], "exported": out["exported"], "imported": time.time()}))
+            _x_write(c, out, refs_in, tpls_in, batches_in)
             if dry:
                 raise _DryRun
     except _DryRun:
         pass
     return out
+
+
+def _x_write(c, out: dict, refs_in: dict, tpls_in: list, batches_in: list):
+    """Write the records of an exchange file; what was created goes to out."""
+    refmap, tmap = {}, {}
+
+    def ref(uid):                           # reference uid in the file -> id here
+        if not isinstance(uid, str) or uid not in refs_in:
+            return None
+        if uid not in refmap:
+            r = refs_in[uid]
+            x = RF.clean(r)
+            name, data = x["name"] or "Reference", _ref_data(x)
+            row = (c.execute(f"SELECT id, name FROM reference_curves WHERE uid=? AND {LIVE}", (uid,)).fetchone()
+                   or c.execute(f"SELECT id, name FROM reference_curves WHERE name=? AND data=? AND {LIVE}",
+                                (name, data)).fetchone())
+            if row:
+                refmap[uid] = row["id"]
+                out["references"].append({"id": row["id"], "name": row["name"], "existing": True})
+            else:
+                new = _x_name(c, "reference_curves", name)
+                refmap[uid] = _insert(c, "reference_curves", uid=_x_uid(c, "reference_curves", uid),
+                                      name=new, data=data)
+                out["references"].append({"id": refmap[uid], "name": new, "existing": False,
+                                          **({"from": name} if new != name else {})})
+        return refmap[uid]
+
+    def plan_in(p):
+        p = dict(p) if isinstance(p, dict) else {}
+        p["reference"] = ref(p.get("reference"))
+        p["water"] = _x_water(c, p.get("water"))
+        if isinstance(p.get("tasks"), list) and p["tasks"] and \
+                not any(isinstance(t, dict) and "action" in t for t in p["tasks"]):
+            p["tasks"] = _old_actions(p)    # a file from before schema 10: actions as the migration gives them
+        return P.normalize(p)               # before schema 11: steps become stages (plan.upgrade)
+
+    for i, t in enumerate(tpls_in):
+        name = str(t.get("name") or "").strip()[:100] or f"Imported template {i + 1}"
+        plan = plan_in(t.get("plan"))
+        new = _x_name(c, "templates", name)
+        tid = _insert(c, "templates", uid=_x_uid(c, "templates", t.get("uid")), name=new,
+                      plan=json.dumps(plan))
+        tmap[str(t.get("uid"))] = tid
+        out["templates"].append({"id": tid, "name": new, **({"from": name} if new != name else {})})
+
+    for i, b in enumerate(batches_in):
+        out["batches"].append(_x_batch_in(c, b, i, plan_in, tmap, out["notes"],
+                                          {"app": out["app"], "exported": out["exported"], "imported": time.time()}))
 
 
 def _x_batch_in(c, b: dict, i: int, plan_in, tmap: dict, notes: list, origin: dict | None = None) -> dict:
@@ -2475,6 +2480,7 @@ def water_apply():
 import inventory_api  # noqa: E402,F401  (inventory routes on bp; imported last, it uses this module)
 import trace_api  # noqa: E402,F401  (traceability routes on bp, pro mode)
 import sensory_api  # noqa: E402,F401  (Sensory view: sakes and their tastings)
+import sheet_api  # noqa: E402,F401  (import of spreadsheet data, over MCP)
 import analysis_api  # noqa: E402,F401  (Analysis view: several batches side by side)
 import lab_api  # noqa: E402,F401  (Lab: pasteurisation, titration)
 import changelog  # noqa: E402,F401  (the history of a batch on bp; the change log: changelog.bp)

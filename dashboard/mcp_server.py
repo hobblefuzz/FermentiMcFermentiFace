@@ -12,8 +12,12 @@ a read + write token - log measurements, notes, additions and finished tasks.
 The tools call the dashboard's own REST endpoints (Flask test client) with
 the caller's token, so the token's scope and the "token:<name>" in the
 change log apply exactly as for any other API call.  The write tools are
-offered to write tokens only.  Requests from a foreign web page (Origin
+offered only to tokens that may use them.  Requests from a foreign web page (Origin
 header of another host) are refused.
+
+Own spreadsheets: import_guide explains the way to a Claude that knows
+nothing of this dashboard, check_import tries, import_data writes and
+undo_import takes back (sheet_api.py).
 """
 
 from __future__ import annotations
@@ -28,6 +32,7 @@ import zipfile
 
 from flask import Blueprint, Response, current_app, g, jsonify, request
 
+import import_guide
 import version
 from sake.schedule import added_at
 
@@ -49,7 +54,9 @@ specific gravity give Baume (falls as the sugar ferments), SMV (nihonshu-do, abo
 delta_baume_per_day is the drop by fermentation; after water was added the part of the dilution is given
 apart (baume_drop_by_water), since water lowers Baume and ABV at once.
 The forecast says when Baume reaches the target. Times are local times of the dashboard
-(YYYY-MM-DD HH:MM). Without a batch argument the tools use the only running batch."""
+(YYYY-MM-DD HH:MM). Without a batch argument the tools use the only running batch.
+To bring in recipes, batches, inventory or tasting notes from the user's own files (Excel, CSV, notes),
+call import_guide first: it explains the whole way."""
 
 
 class ToolError(Exception):
@@ -448,18 +455,84 @@ def t_log_addition(a):
     return {"logged": True, "batch": b["name"], "stage": match[0], "event_id": ev["id"], "time": fmt_ts(ev["ts"])}
 
 
+# ------------------------------------------------------------------ own spreadsheets
+def t_import_guide(a):
+    if a.get("topic") == "tasting":
+        return import_guide.tasting_words()
+    inv = api("GET", "/api/inventory")
+    have = {"recipes": [t["name"] for t in api("GET", "/api/templates")],
+            "batches": [b["name"] for b in api("GET", "/api/batches")],
+            "partners": [p["name"] for p in inv["partners"]],
+            "items": [f'{i["name"]} ({i["category"]})' for i in inv["items"]],
+            "sakes": [s["name"] for s in api("GET", "/api/sensory")["rows"] if s["kind"] == "sake"]}
+    return import_guide.guide({c["key"]: c for c in inv["categories"]}, inv["currency"], have, may("write"))
+
+
+def _parts(a) -> dict:
+    out = {k: a[k] for k in SHEET_KINDS if a.get(k) not in (None, "")}
+    for k, v in out.items():
+        if isinstance(v, str):                         # some clients send lists as JSON text
+            try:
+                out[k] = json.loads(v)
+            except ValueError:
+                raise ToolError(f"{k}: a list is expected, not a text")
+    return out
+
+
+def _report(d) -> dict:
+    return clean({k: v for k, v in d.items() if k not in ("dry", "ok")})
+
+
+def t_check_import(a):
+    d = api("POST", "/api/import/sheet?dry=1", _parts(a))
+    if d["problems"]:
+        return {"can_be_imported": False, "problems": d["problems"][:60], "more_problems": max(0, len(d["problems"]) - 60),
+                "warnings": d["warnings"][:60], "next": "Correct these and check again. Nothing was written."}
+    return {"can_be_imported": True, **_report(d),
+            "next": "Nothing was written. Compare the amounts and the computed values with the sheet's own numbers, show the "
+                    "person what would be created with the warnings, and call import_data with the same content after their yes."}
+
+
+def t_import_data(a):
+    d = api("POST", "/api/import/sheet", _parts(a))
+    out = {"imported": bool(d.get("import_id")), **_report(d)}
+    if d.get("import_id"):
+        out["next"] = f'To take it back: undo_import with import_id {d["import_id"]}.'
+    return out
+
+
+def t_undo_import(a):
+    want = str(a.get("import_id") or "").strip()
+    if not want:
+        rows = api("GET", "/api/import/sheet")
+        return {"imports": [{"import_id": i["id"], "time": fmt_ts(i["ts"]), "records": i["records"]} for i in rows]}
+    d = api("DELETE", "/api/import/sheet/" + urllib.parse.quote(want, safe=""))
+    return clean({"taken_back": d["removed"], "kept": d["kept"]})
+
+
 # ------------------------------------------------------------------ tool table
 BATCH = {"batch": {"type": "string", "description": "Batch name or id; empty = the only running batch"}}
 TIME = {"time": {"type": "string", "description": "Local time YYYY-MM-DD HH:MM; empty = now"}}
 NUM = {"type": "number"}
+SHEET_KINDS = {"recipes": "Recipes", "batches": "Batches with recipe, start, end, measurements, notes, additions, pressing …",
+               "partners": "Manufacturers, suppliers, buyers", "items": "Inventory items with their lots",
+               "sakes": "Sakes not brewed here, with tastings"}
+SHEET = {k: {"anyOf": [{"type": "array", "items": {"type": "object"}}, {"type": "object"}],
+             "description": f'{v}: a list of objects, or a table {{"columns": [], "rows": [[]]}} (fields: import_guide)'}
+         for k, v in SHEET_KINDS.items()}
 
 
-def tool(name, title, desc, props=None, required=(), write=False, fn=None):
-    return {"name": name, "title": title, "description": desc, "fn": fn, "write": write,
+RANK = {"read": 0, "document": 1, "write": 2, "admin": 3}      # what a token may do (auth.py ROLES)
+
+
+def tool(name, title, desc, props=None, required=(), need="read", fn=None, changes=None, destroys=False):
+    """need: what the token must be allowed to do; changes: whether it changes data (unless said: if it needs more than read)."""
+    changes = need != "read" if changes is None else changes
+    return {"name": name, "title": title, "description": desc, "fn": fn, "need": need,
             "inputSchema": {"type": "object", "properties": props or {}, "required": list(required),
                             "additionalProperties": False},
-            "annotations": {"title": title, "readOnlyHint": not write, "destructiveHint": False,
-                            "idempotentHint": not write, "openWorldHint": False}}
+            "annotations": {"title": title, "readOnlyHint": not changes, "destructiveHint": destroys,
+                            "idempotentHint": not changes, "openWorldHint": False}}
 
 
 TOOLS = [
@@ -517,11 +590,11 @@ TOOLS = [
           "acidity": {"type": "number", "description": "Acidity as san-do (ml of 0.1 N NaOH per 10 ml sample)"},
           "amino": {"type": "number", "description": "Amino acidity as amino-san-do (formol titration, ml of 0.1 N NaOH per 10 ml)"},
           "flask_empty_g": NUM, "flask_water_g": NUM, "flask_sample_g": NUM, "note": {"type": "string"}},
-         write=True, fn=t_add_measurement),
+         need="document", fn=t_add_measurement),
     tool("add_note", "Add a note", "A note in the batch log (observation, smell, foam, ...).",
-         {**BATCH, **TIME, "text": {"type": "string"}}, ("text",), write=True, fn=t_add_note),
+         {**BATCH, **TIME, "text": {"type": "string"}}, ("text",), need="document", fn=t_add_note),
     tool("complete_task", "Mark a task done", "Mark a task of the batch schedule as done (task id or part of its text).",
-         {**BATCH, **TIME, "task": {"type": "string"}}, ("task",), write=True, fn=t_complete_task),
+         {**BATCH, **TIME, "task": {"type": "string"}}, ("task",), need="document", fn=t_complete_task),
     tool("log_addition", "Log an addition",
          "Log what went into the batch at a stage: water ml, kakemai and koji in g (dry rice; with a rice lot "
          "named: the weight as added from that lot), extras like lactic acid or salts.",
@@ -531,19 +604,34 @@ TOOLS = [
           "extras": {"type": "array", "items": {"type": "object", "properties": {
               "name": {"type": "string"}, "amount": NUM, "unit": {"type": "string"}}, "required": ["name", "amount"]}},
           "note": {"type": "string"}},
-         ("stage",), write=True, fn=t_log_addition),
+         ("stage",), need="document", fn=t_log_addition),
+    tool("import_guide", "Guide: import own spreadsheets",
+         "Read this first when the user wants to bring recipes, batches, measurements, inventory or tasting notes from "
+         "their own files (Excel, CSV, text) into the dashboard: how to go about it, units, every field, what is there "
+         "already. Topic tasting: the words of a tasting.",
+         {"topic": {"type": "string", "enum": ["import", "tasting"], "description": "Empty = import"}}, fn=t_import_guide),
+    tool("check_import", "Check an import",
+         "Try an import without writing anything: lists every problem with its place, and what the dashboard computes, to "
+         "compare with the spreadsheet. The fields are in import_guide.", SHEET, need="write", changes=False, fn=t_check_import),
+    tool("import_data", "Import data",
+         "Create recipes, batches with their history, partners, inventory and sakes. Only after check_import found no "
+         "problems and the user has seen what will be created and said yes. Existing records are not changed.",
+         SHEET, need="write", fn=t_import_data),
+    tool("undo_import", "Take an import back",
+         "Take back what an import created (except what was changed or used since). Only when the user asks for it. "
+         "Without import_id: the last imports.",
+         {"import_id": {"type": "string"}}, need="write", destroys=True, fn=t_undo_import),
 ]
 BY_NAME = {t["name"]: t for t in TOOLS}
 
 
-def may_write() -> bool:
-    """The write tools: only for a request with a read + write token."""
-    return g.get("via") == "token" and g.get("scope") == "write"
+def may(need: str) -> bool:
+    """Whether the request's token may do this; without a token only reading."""
+    return RANK[need] <= (RANK.get(g.get("scope"), 0) if g.get("via") == "token" else 0)
 
 
 def tools():
-    w = may_write()
-    return [t for t in TOOLS if w or not t["write"]]
+    return [t for t in TOOLS if may(t["need"])]
 
 
 # ------------------------------------------------------------------ JSON-RPC
@@ -558,7 +646,8 @@ def error(mid, code, message):
 def call(t, args):
     try:
         res = t["fn"](args if isinstance(args, dict) else {})
-        return {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False)}], "isError": False}
+        text = res if isinstance(res, str) else json.dumps(res, ensure_ascii=False)
+        return {"content": [{"type": "text", "text": text}], "isError": False}
     except ToolError as e:
         return {"content": [{"type": "text", "text": str(e)}], "isError": True}
 
@@ -590,7 +679,7 @@ def handle(msg):
             if not t:
                 return error(mid, -32602, f"unknown tool: {name}")
             if t not in tools():
-                return error(mid, -32602, f"{name} needs a read + write token")
+                return error(mid, -32602, f"{name} needs a token that may {'log entries' if t['need'] == 'document' else 'read and write'}")
             return ok(mid, call(t, params.get("arguments") or {}))
         return error(mid, -32601, f"method not found: {method}")
     except Exception as e:                             # noqa: BLE001 - one broken call must not end the session
@@ -624,8 +713,9 @@ def manifest(url: str) -> dict:
         "description": "Sake batches, koji fermenter and moromi trackers of your FermentiMcFermentiFace dashboard.",
         "long_description": "Claude reads the batches (status, forecast, measurements, plan, schedule, costs), the "
                             "koji fermenter, the moromi trackers and the water calculator. With a read + write "
-                            "token it can also log measurements, notes, additions and finished tasks. Talks to "
-                            "the dashboard in your network.",
+                            "token it can also log measurements, notes, additions and finished tasks, and bring "
+                            "in recipes, batches, inventory and tasting notes from your own spreadsheets. Talks "
+                            "to the dashboard in your network.",
         "author": {"name": TITLE, "url": REPO},
         "repository": {"type": "git", "url": REPO},
         "homepage": REPO,

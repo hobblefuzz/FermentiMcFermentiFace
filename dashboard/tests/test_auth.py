@@ -313,7 +313,7 @@ class Mcp(Base):
         self.assertIn("batch_status", names)
         self.assertNotIn("add_measurement", names)
         r = self.rpc("tools/call", {"name": "add_note", "arguments": {"text": "x"}})
-        self.assertIn("read + write token", r["error"]["message"])
+        self.assertIn("needs a token that may log entries", r["error"]["message"])
 
         lst, err = self.call("list_batches")
         self.assertFalse(err)
