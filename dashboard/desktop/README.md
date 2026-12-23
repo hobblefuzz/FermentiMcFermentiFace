@@ -23,6 +23,7 @@ tracker) starts switched off.
 - Access: 127.0.0.1 only, with the app's key (`desktop.key` in the data
   folder, see `desktop_mode.py`); API tokens work as on the server.
 - Exports and backups ask where to save; a restored backup restarts the app.
+- Licences: `LICENSE.txt` and `THIRD-PARTY-LICENSES.txt` in the package (macOS: in the app, `Contents/Resources`).
 - The first start in detail: [main README](../../README.md#a--desktop-app).
 - Not in the app: shutdown / reboot of the host.
 - Data from the server: download a backup there, restore it in the app

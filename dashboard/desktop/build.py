@@ -10,8 +10,12 @@ Result in desktop/dist/ (not signed):
   macOS    FermentiMcFermentiFace.app, packed FermentiMcFermentiFace-<version>-macos-<arch>.zip
   Windows  FermentiMcFermentiFace/FermentiMcFermentiFace.exe, packed ...-windows-x64.zip
   Linux    FermentiMcFermentiFace/FermentiMcFermentiFace, packed ...-linux-x64.tar.gz
+Each package holds LICENSE.txt and THIRD-PARTY-LICENSES.txt (macOS: in the
+app, Contents/Resources).
 """
 
+import glob
+import importlib.metadata
 import json
 import os
 import platform
@@ -19,6 +23,7 @@ import plistlib
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tarfile
 import tempfile
 
@@ -55,8 +60,12 @@ def build():
     else:
         args += ["--exclude-module", "tkinter", "--exclude-module", "_tkinter"]   # the app's own window
     PyInstaller.__main__.run(args)
+    app = os.path.join(DIST, f"{NAME}.app")
+    texts = os.path.join(app, "Contents", "Resources") if SYSTEM == "macos" else os.path.join(DIST, NAME)
+    shutil.copy(os.path.join(DASH, "..", "LICENSE"), os.path.join(texts, "LICENSE.txt"))
+    with open(os.path.join(texts, "THIRD-PARTY-LICENSES.txt"), "w", encoding="utf-8") as f:
+        f.write(licenses())
     if SYSTEM == "macos":
-        app = os.path.join(DIST, f"{NAME}.app")
         plist = os.path.join(app, "Contents", "Info.plist")
         with open(plist, "rb") as f:
             info = plistlib.load(f)
@@ -65,6 +74,59 @@ def build():
             plistlib.dump(info, f)
         # the change broke the seal of the app: seal it again (ad hoc, no developer signature)
         subprocess.run(["codesign", "--force", "--deep", "--sign", "-", app], check=True)
+
+
+def licenses() -> str:
+    """The licences of what is packed into the app: Python, the packages with
+    all they need, the start program of PyInstaller, on Linux the libraries
+    of the system."""
+    from packaging.requirements import Requirement              # needed by PyInstaller, so it is there
+    parts, seen, todo = [], set(), ["Flask", "pywebview"]
+
+    def add(name, about, files):
+        texts = []
+        for p in files:
+            with open(p, encoding="utf-8", errors="replace") as f:
+                texts.append(f.read().strip())
+        parts.append((name, about, "\n\n".join(dict.fromkeys(texts))))
+
+    def add_package(name):
+        try:
+            d = importlib.metadata.distribution(name)
+        except importlib.metadata.PackageNotFoundError:          # not used on this system
+            return []
+        m = d.metadata
+        files = [d.locate_file(f) for f in d.files or [] if any(w in f.name.upper() for w in ("LICEN", "COPYING", "NOTICE"))]
+        kind = m.get("License-Expression") or (m.get("License") or "").strip().split("\n")[0]
+        add(f"{m['Name']} {d.version}", " · ".join(x for x in (kind, m.get("Author"), f"https://pypi.org/project/{m['Name']}/") if x),
+            [f for f in files if os.path.isfile(f)])
+        return d.requires or []
+
+    std = sysconfig.get_path("stdlib")
+    own = [p for p in (os.path.join(sys.base_prefix, "LICENSE.txt"), os.path.join(std, "LICENSE.txt")) if os.path.isfile(p)]
+    if not own:
+        print("::warning::the licence text of Python was not found")
+    add(f"Python {platform.python_version()}", "https://docs.python.org/3/license.html", own[:1])
+    while todo:
+        name = todo.pop(0)
+        if name.lower() in seen:
+            continue
+        seen.add(name.lower())
+        for r in map(Requirement, add_package(name)):
+            if r.marker is None or r.marker.evaluate({"extra": ""}):
+                todo.append(r.name)
+    add_package("pyinstaller")
+    if SYSTEM == "linux" and shutil.which("dpkg"):
+        owners = set()
+        for p in glob.glob(os.path.join(DIST, NAME, "_internal", "*.so*")):
+            r = subprocess.run(["dpkg", "-S", f"*/{os.path.basename(p)}"], capture_output=True, text=True)
+            owners |= {line.split(":")[0] for line in r.stdout.splitlines()[:1]}
+        for o in sorted(owners):
+            text = f"/usr/share/doc/{o}/copyright"
+            add(o, "library of the system", [text] if os.path.isfile(text) else [])
+    line = "=" * 78
+    return (f"{NAME} contains the following programs of others.\n\n" + "\n".join(f"- {n} ({a})" for n, a, _ in parts) + "\n"
+            + "".join(f"\n{line}\n{n}\n{a}\n{line}\n\n{t or 'The package comes without the text of its licence.'}\n" for n, a, t in parts))
 
 
 def executable() -> str:

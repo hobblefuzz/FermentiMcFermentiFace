@@ -117,9 +117,8 @@ Tokens and passwords for other systems are entered again.
 
 ### A · Desktop app
 
-1. Download the package for your system from the [releases](https://github.com/hobblefuzz/FermentiMcFermentiFace/releases).
-   Until the first release: [Actions → Desktop apps](https://github.com/hobblefuzz/FermentiMcFermentiFace/actions/workflows/desktop.yml)
-   → latest run → *Artifacts* (GitHub login needed).
+1. Download the package for your system from the [releases](https://github.com/hobblefuzz/FermentiMcFermentiFace/releases)
+   (under *Assets*).
 
    | System | Package |
    |---|---|
@@ -285,8 +284,8 @@ The tracker for the tank: **[`tracker/README.md`](tracker/README.md)**.
 | [`PROTOCOL.md`](PROTOCOL.md) | Messages between ESP32 and server |
 | [`CHANGELOG.md`](CHANGELOG.md) | Versions |
 
-**[Manual](docs/manual/README.md)**: quick tour, a first batch from the recipe to the tasting, a chapter for each step from the recipe to the bottle,
-glossary, troubleshooting; further chapters follow.
+**[Manual](docs/manual/README.md)**: quick tour, a first batch from the recipe to the tasting, a chapter for each step from
+the recipe to the bottle, glossary, troubleshooting; further chapters follow.
 
 ## Help and feedback
 
