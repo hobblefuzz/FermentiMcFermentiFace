@@ -4,6 +4,10 @@
 //   flask(size, status, progress)
 //                         a batch as its flask: bare while planned, the glaze runs down with the progress (0 … 1,
 //                         null = not known yet) while it runs, glazed all over when finished
+//   pageLive()            called when a page starts to load: live() is true until another page is opened. Pages load in
+//                         steps; after each wait a page asks live() and stops if it was left, else it would draw into
+//                         the page shown now (another batch!). Cards ask box.isConnected instead.
+//   pageFail(fail)        for .catch of a page: reports the error only while that page is still shown
 //   details.menu          a button that opens a menu: closes by a click outside, on an entry, or Esc
 (() => {
   window.ico = name => `<svg class="ic" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -16,6 +20,11 @@
   window.batchProgress = b => b.pressed ? 1 : b.target_date && b.started && b.target_date > b.started
     ? Math.min(1, (Date.now() / 1000 - b.started) / (b.target_date - b.started)) : null;
   document.querySelectorAll("[data-logo]").forEach(el => { el.innerHTML = tokkuri({}, { size: 36, ...COLS }); });
+
+  let pageNo = 0;
+  window.pageOpened = () => { pageNo++; };             // app.js, on every change of the page
+  window.pageLive = () => { const n = pageNo; return () => n === pageNo; };
+  window.pageFail = fail => { const live = pageLive(); return e => { if (live()) fail(e); }; };
 
   const closeMenus = keep => document.querySelectorAll("details.menu[open]").forEach(d => { if (d !== keep) d.open = false; });
   document.addEventListener("click", e => {

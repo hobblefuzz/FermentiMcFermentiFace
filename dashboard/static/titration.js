@@ -98,9 +98,10 @@
   }
 
   async function openId(id) {
-    try { const r = await api("GET", `/api/lab/records/${id}`); open({ id: r.id, kind: r.kind, ts: r.ts, batch_id: r.batch_id, name: r.name, note: r.note, data: r.data,
+    const live = pageLive();
+    try { const r = await api("GET", `/api/lab/records/${id}`); if (!live()) return; open({ id: r.id, kind: r.kind, ts: r.ts, batch_id: r.batch_id, name: r.name, note: r.note, data: r.data,
                                                                     created_by: r.created_by }); }
-    catch (e) { fail(e); }
+    catch (e) { if (live()) fail(e); }
   }
 
   function lists() {

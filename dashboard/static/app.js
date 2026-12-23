@@ -636,6 +636,7 @@ function showView(name) {
   toggleMenu(false);
   if (name === "fermenter") { fitCanvas(); pollLog(); pollStatus(); }
   else if (name === "tracker") { fitMoromi(); loadTrackerDevices().then(loadTrackerCfg); pollMoromi(); }
+  pageOpened();                      // pages still loading stop (ui.js)
   // views in other files (brewing.js) render themselves on this event
   document.dispatchEvent(new CustomEvent("viewshown",
     { detail: { view: name, sub: location.hash.slice(1).split("/").slice(1) } }));

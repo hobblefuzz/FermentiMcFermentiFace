@@ -68,6 +68,7 @@
 
   // ───────────────────────────────────────── main page
   async function waterMain(target) {
+    const live = pageLive();
     await load();
     let obj = null, editable = false;
     if (target) {
@@ -75,6 +76,7 @@
       catch (e) { target = null; }
       editable = !!obj && (target.kind === "template" || obj.status === "planned") && CAN("write");
     }
+    if (!live()) return;
     const pw = obj && obj.plan.water;
     let volume = obj ? +(obj.amounts.water_ml / 1000).toFixed(3) : (+localStorage.getItem(VOL_KEY) || 4.55);
     let profRef = pw && pw.profile.ref != null && findProf(pw.profile.ref) ? pw.profile.ref : D.settings.profile;
@@ -150,6 +152,7 @@
     }
 
     function renderResult() {
+      if (!live()) return;
       const box = $("wResult");
       if (!R) { box.innerHTML = '<p class="hint">Select at least one water and set the amount.</p>'; return; }
       if (R.error) { box.innerHTML = `<p class="bad">${esc(R.error)}</p>`; return; }
@@ -220,7 +223,7 @@
     }
 
     function updateManual() {                         // refresh the "by hand" cells, keep the inputs (focus)
-      if (!M) return;
+      if (!M || !live()) return;
       const box = $("wResult");
       D.params.forEach(p => {
         const td = box.querySelector(`[data-mv="manual:${p.key}"]`);
@@ -357,7 +360,9 @@
 
   // ───────────────────────────────────────── target profile
   async function profileEditor(r) {
+    const live = pageLive();
     await load();
+    if (!live()) return;
     let p = findProf(r);
     if (!p) { vw.innerHTML = '<section class="card"><p>No such profile.</p><a href="#water">← Water</a></section>'; return; }
     p = structuredClone(p);
@@ -418,8 +423,8 @@
   document.addEventListener("viewshown", e => {
     if (e.detail.view !== "water") return;
     const sub = e.detail.sub || [];
-    if (sub[0] === "profile" && sub[1]) profileEditor(decodeURIComponent(sub[1])).catch(fail);
-    else if (sub[0] === "calc" && sub[2]) waterMain({ kind: sub[1] === "batch" ? "batch" : "template", id: +sub[2] }).catch(fail);
-    else waterMain(null).catch(fail);                // #water/source/<id> of old links: the main page
+    if (sub[0] === "profile" && sub[1]) profileEditor(decodeURIComponent(sub[1])).catch(pageFail(fail));
+    else if (sub[0] === "calc" && sub[2]) waterMain({ kind: sub[1] === "batch" ? "batch" : "template", id: +sub[2] }).catch(pageFail(fail));
+    else waterMain(null).catch(pageFail(fail));                // #water/source/<id> of old links: the main page
   });
 })();

@@ -693,7 +693,7 @@
 
     async function load() {
       S = await api("GET", `/api/batches/${b.id}/schedule`);
-      render();
+      if (box.isConnected) render();
     }
 
     function anchorsBar() {
@@ -865,8 +865,10 @@
   }
 
   async function batchList() {
+    const live = pageLive();
     delete vb.dataset.tab;
     const [list, tpls] = await Promise.all([api("GET", "/api/batches"), loadTemplates()]);
+    if (!live()) return;
     const tname = id => (tpls.find(t => t.id === id) || {}).name || "–";
     const now = Date.now() / 1000;
     const sub = b => [tname(b.template_id), b.status === "planned" ? `created ${fmtDate(b.created).split(" ")[0]}` : `started ${fmtDate(b.started).split(" ")[0]}`,
@@ -918,15 +920,17 @@
                  ...(PRO ? [["trace", "Trace"]] : [])];
   const batchTabs = {};                               // batch id → last tab shown
   async function batchDetail(id, want, log) {            // log: with the form for a new measurement open
+    const live = pageLive();
     let b;
     try { b = await api("GET", "/api/batches/" + id); }
-    catch (e) { vb.innerHTML = `<section class="card"><p>${esc(e.message)}</p><a href="#batches">← Batches</a></section>`; return; }
-    U = unitsOf(b.amounts && b.amounts.rice_g);         // g/ml or kg/L for this batch
+    catch (e) { if (live()) vb.innerHTML = `<section class="card"><p>${esc(e.message)}</p><a href="#batches">← Batches</a></section>`; return; }
     const [tpls, devices, others, cat] = await Promise.all([
       templatesCache.length ? templatesCache : loadTemplates(),
       fetch("/api/track/devices").then(r => r.json()).catch(() => []),
       api("GET", "/api/batches").catch(() => []),
       api("GET", "/api/analysis/variables").catch(() => ({ variables: [] }))]);
+    if (!live()) return;
+    U = unitsOf(b.amounts && b.amounts.rice_g);         // g/ml or kg/L for this batch
     const tpl = tpls.find(t => t.id === b.template_id);
     const planned = b.status === "planned", running = b.status === "running", started = !planned;
     const st = b.settings;
@@ -1068,22 +1072,23 @@
     let sched = null;                                // planned: the schedule card (its amounts follow the saved plan)
     let refreshCosts = null;                         // planned: the costs card follows the saved plan
     $("bSave").onclick = async () => {
-      try { await save(); flash($("bSave")); if (av) await av.load(); if (refreshCosts) await refreshCosts(); } catch (e) { fail(e); }
+      try { await save(); if (!live()) return; flash($("bSave")); if (av) await av.load(); if (refreshCosts) await refreshCosts(); } catch (e) { fail(e); }
     };
     if (!started) (async () => {                       // koji is often made before day 0
       const [ins, lots0] = await Promise.all([api("GET", "/api/brewing/instruments"), api("GET", `/api/batches/${id}/lots`)]);
+      if (!live()) return;
       let lots = lots0;
       const kc = kojiCard($("bKoji"), b, () => lots);
       const lc = lotsCard($("bLots"), b, ins, () => lots, async () => {
-        lots = await api("GET", `/api/batches/${id}/lots`); lc.render(); await kc.load(); });
+        lots = await api("GET", `/api/batches/${id}/lots`); if (!live()) return; lc.render(); await kc.load(); });
       lc.render();
       let prod = null;
       const cc = costsCard($("bCosts"), b, () => prod, async () => { await refreshCosts(); });
       const sc = stockCard($("bStock"), b);
-      refreshCosts = async () => { prod = await api("GET", `/api/batches/${id}/yield`); cc.render(); await sc.load(); };
+      refreshCosts = async () => { prod = await api("GET", `/api/batches/${id}/yield`); if (!live()) return; cc.render(); await sc.load(); };
       sched = scheduleCard($("bSched"), b, null, null, t => ed.setTasks(t));
       await Promise.all([kc.load(), sched.load(), refreshCosts()]);
-    })().catch(fail);
+    })().catch(pageFail(fail));
     if (planned) {
       $("bStart").onclick = () => { $("bStartForm").hidden = false; };
       $("bStartCancel").onclick = () => { $("bStartForm").hidden = true; };
@@ -1091,16 +1096,16 @@
         const ts = new Date($("bStartTs").value).getTime() / 1000;
         if (isNaN(ts)) { alert("Pick a start date and time."); return; }
         if (!planOk({ ...ed.plan(), tasks: b.plan.tasks }, "Start")) return;
-        try { await save(); await api("POST", `/api/batches/${id}/start`, { ts }); batchDetail(id); }
+        try { await save(); await api("POST", `/api/batches/${id}/start`, { ts }); if (live()) batchDetail(id); }
         catch (e) { fail(e); }
       };
     }
     if (running) $("bFinish").onclick = async () => {
       if (!confirm(`Mark "${b.name}" as finished?`)) return;
-      try { await api("POST", `/api/batches/${id}/finish`, {}); batchDetail(id); } catch (e) { fail(e); }
+      try { await api("POST", `/api/batches/${id}/finish`, {}); if (live()) batchDetail(id); } catch (e) { fail(e); }
     };
     if (b.status === "finished") $("bReopen").onclick = async () => {
-      try { await api("POST", `/api/batches/${id}/reopen`, {}); batchDetail(id); } catch (e) { fail(e); }
+      try { await api("POST", `/api/batches/${id}/reopen`, {}); if (live()) batchDetail(id); } catch (e) { fail(e); }
     };
     $("bTpl").onclick = async () => {
       const name = prompt("Name of the new template:", b.name);
@@ -1127,6 +1132,7 @@
       catch (e) { fail(e); }
     };
     if (av) await av.load();
+    if (!live()) return;
     const openLog = () => { setTab("moromi"); $("mAdd").click(); };
     if ($("bLog")) $("bLog").onclick = openLog;
     if (log && running && CAN("document")) openLog();
@@ -1160,7 +1166,7 @@
   // Every number comes from /api/batches/<id>/analysis (sake/batch.py).
   const COL = () => ({ be: css("--cham"), abv: css("--rh"), t: css("--core"), tgt: css("--batt"),
                        heat: css("--heat"), press: css("--fan-i") });
-  const signed = (v, d) => v == null ? "–" : (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(d);
+  const signed = (v, d) => { if (v == null) return "–"; const r = +v.toFixed(d); return (r > 0 ? "+" : r < 0 ? "−" : "") + Math.abs(v).toFixed(d); };
   const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const fmtDay = ts => { const d = new Date(ts * 1000); return `${WD[d.getDay()]} ${pad(d.getDate())}.${pad(d.getMonth() + 1)}.`; };
   const fmtWhen = ts => {                            // "Mon 07.12., 14:00" (to the hour)
@@ -1197,7 +1203,7 @@
       [A, ins] = await Promise.all([api("GET", `/api/batches/${b.id}/analysis`),
                                     ins ? ins : api("GET", "/api/brewing/instruments"),
                                     refsCache ? null : loadRefs().catch(() => [])]);
-      render();
+      if (root.isConnected) render();                  // else another page is open by now
     }
 
     const day = ts => (ts - A.settings.start_ts) / 86400;
@@ -1464,9 +1470,9 @@
       const logTask = t => t.action === "addition" ? ac.open(t.anchor, t.id, addOf(t))
         : fc.open({ kind: t.action.startsWith("step:") ? "step" : t.action, task: t.id,
                     data: t.action.startsWith("step:") ? { step: t.action.slice(5) } : undefined });
-      scheduleCard($("schedBox"), b, () => ({ ...A.forecast.press, follows: A.forecast.end.follows }), logTask).load().catch(fail);
+      scheduleCard($("schedBox"), b, () => ({ ...A.forecast.press, follows: A.forecast.end.follows }), logTask).load().catch(pageFail(fail));
       lotsCard($("lotBox"), b, ins, () => A.lots, load).render();
-      kojiCard($("kojiBox"), b, () => A.lots, load).load().catch(fail);
+      kojiCard($("kojiBox"), b, () => A.lots, load).load().catch(pageFail(fail));
       $("refSel").onchange = async () => {
         const v = $("refSel").value;
         try {
@@ -2224,6 +2230,7 @@
       : `net <b>${U.m(w.net_g)}</b>` + (rep ? ` · <b class="${Math.abs(rep.diff_pct) > 5 ? "warnc" : ""}">${signed(rep.gain_pct, 1)} %</b> <span class="dim">(${signed(rep.diff_pct, 1)} vs. target)</span>` : "");
 
     function render() {
+      if (!box.isConnected) return;
       const lots = getLots(), r = rt();
       box.innerHTML = `
         <section class="card">
@@ -2525,7 +2532,7 @@
 
     async function load() {
       K = await api("GET", `/api/batches/${b.id}/koji`);
-      render();
+      if (box.isConnected) render();
     }
 
     async function setRun(lotId, run) {
@@ -2721,6 +2728,7 @@
     };
 
     function render() {
+      if (!box.isConnected) return;
       box.innerHTML = `
         <section class="card">
           <div class="card-head"><div class="htitle"><h2>Stages &amp; additions</h2>
@@ -3100,6 +3108,7 @@
     }
 
     function render() {
+      if (!box.isConnected) return;
       const pressed = !!A.yield.pressed;
       box.innerHTML = `<section class="card">
         <div class="card-head"><div class="htitle"><h2>${esc(endN)} &amp; after</h2><span class="help" data-tip="${esc(FIN_HELP)}">?</span></div>
@@ -3289,6 +3298,7 @@
     };
 
     function render() {
+      if (!box.isConnected) return;
       box.innerHTML = `<section class="card">
         <div class="card-head"><div class="htitle"><h2>Sake analyses</h2><span class="help" data-tip="${esc(ANA_HELP)}">?</span></div>
           <div class="headbtns"><button id="saAdd" class="go need-doc">+ Analysis</button></div></div>
@@ -3671,6 +3681,7 @@
     const tile = (lbl, val, sub) => `<div class="stat"><div class="lbl">${lbl}</div><div class="val">${val}</div><div class="sub">${sub}</div></div>`;
 
     function render() {
+      if (!box.isConnected) return;
       const cur = R.find(r => r.id === sel) || last;
       const ssiM = T.ssi && V.ssi.find(s => s.key === T.ssi);
       const pts = cur ? [...R.filter(r => r !== cur).map(r => ({ scores: r.data.scores, cls: "pt", title: fmtDate(r.ts) })),
@@ -3935,6 +3946,7 @@
   function costsCard(box, b, getData, reload) {
     let form = null;                                   // the consumables entry being edited
     function render() {
+      if (!box.isConnected) return;
       const data = getData();
       if (!data) return;
       const c = data.costs, y = data.yield, cur = esc(c.currency);
@@ -4026,7 +4038,9 @@
   // ───────────────────────────────────────── instruments
   async function instrumentsView() {
     const vi = $("view-instruments");
+    const live = pageLive();
     const ins = await api("GET", "/api/brewing/instruments");
+    if (!live()) return;
     const TU = unitsOf(null);                           // the tares: kg only with "kg / L" for every batch
     const render = () => {
       vi.innerHTML = `
@@ -4104,7 +4118,9 @@
 
   // ───────────────────────────────────────── templates
   async function templateList() {
+    const live = pageLive();
     const [tpls, exs] = await Promise.all([loadTemplates(), api("GET", "/api/templates/examples").catch(() => [])]);
+    if (!live()) return;
     vt.innerHTML = `
       <section class="card">
         <div class="card-head"><div class="htitle"><h2>Templates</h2>
@@ -4140,9 +4156,11 @@
   }
 
   async function templateDetail(id) {
+    const live = pageLive();
     let t;
     try { t = await api("GET", "/api/templates/" + id); }
-    catch (e) { vt.innerHTML = `<section class="card"><p>${esc(e.message)}</p><a href="#templates">← Templates</a></section>`; return; }
+    catch (e) { if (live()) vt.innerHTML = `<section class="card"><p>${esc(e.message)}</p><a href="#templates">← Templates</a></section>`; return; }
+    if (!live()) return;
     vt.innerHTML = `
       <section class="card">
         <div class="card-head"><div class="htitle"><a class="back" href="#templates">← Templates</a></div></div>
@@ -4166,7 +4184,7 @@
     const save = async () => { await api("PUT", "/api/templates/" + id, { name: $("tName").value, plan: ed.plan() }); setDirty(false); };
     $("tSave").onclick = async () => {
       if (!planOk(ed.plan(), "Save")) return;
-      try { await save(); flash($("tSave")); } catch (e) { fail(e); }
+      try { await save(); if (live()) flash($("tSave")); } catch (e) { fail(e); }
     };
     $("tBatch").onclick = async () => {
       try {
@@ -4193,7 +4211,9 @@
                          ...u.batches.map(x => `<a href="#batches/${x.id}">🍶 ${esc(x.name)}</a>`)].join(", ") || "–";
 
   async function referenceList() {
+    const live = pageLive();
     const [list, batches] = await Promise.all([loadRefs(), api("GET", "/api/batches")]);
+    if (!live()) return;
     const started = batches.filter(x => x.status !== "planned");
     vr.innerHTML = `
       <section class="card">
@@ -4233,9 +4253,11 @@
   }
 
   async function referenceDetail(id) {
+    const live = pageLive();
     let R, batches;
     try { [R, batches] = await Promise.all([api("GET", "/api/references/" + id), api("GET", "/api/batches")]); }
-    catch (e) { vr.innerHTML = `<section class="card"><p>${esc(e.message)}</p><a href="#references">← References</a></section>`; return; }
+    catch (e) { if (live()) vr.innerHTML = `<section class="card"><p>${esc(e.message)}</p><a href="#references">← References</a></section>`; return; }
+    if (!live()) return;
     const started = batches.filter(x => x.status !== "planned");
     let cmp = null, chart = null;                     // cmp: analysis rows of the batch shown for comparison
     const num = v => { const t = String(v).trim().replace(",", "."); return t === "" || isNaN(+t) ? null : +t; };
@@ -4361,6 +4383,7 @@
       try {
         R = await api("PUT", "/api/references/" + id, body());
         refsCache = null; setDirty(false);
+        if (!live()) return;
         $("rBsd").value = R.baume_sd; $("rAsd").value = R.abv_sd;
         table(); draw(); flash($("rSave"));
       } catch (e) { fail(e); }
@@ -4399,7 +4422,9 @@
 
   async function calcView() {
     const vc = $("view-calc");
+    const live = pageLive();
     const [ins, sources] = await Promise.all([api("GET", "/api/brewing/instruments"), api("GET", "/api/calc/sources")]);
+    if (!live()) return;
     const t = ins.titration;
     vc.innerHTML = `
       <section class="card">
@@ -4569,10 +4594,10 @@
   document.addEventListener("viewshown", e => {
     const { view, sub } = e.detail;
     const id = sub && sub[0] ? +sub[0] : null;
-    if (view === "batches") (id ? batchDetail(id, sub[1], sub[2] === "log") : batchList()).catch(fail);
-    if (view === "templates") (id ? templateDetail(id) : templateList()).catch(fail);
-    if (view === "references") (id ? referenceDetail(id) : referenceList()).catch(fail);
-    if (view === "instruments") instrumentsView().catch(fail);
-    if (view === "calc") calcView().catch(fail);
+    if (view === "batches") (id ? batchDetail(id, sub[1], sub[2] === "log") : batchList()).catch(pageFail(fail));
+    if (view === "templates") (id ? templateDetail(id) : templateList()).catch(pageFail(fail));
+    if (view === "references") (id ? referenceDetail(id) : referenceList()).catch(pageFail(fail));
+    if (view === "instruments") instrumentsView().catch(pageFail(fail));
+    if (view === "calc") calcView().catch(pageFail(fail));
   });
 })();

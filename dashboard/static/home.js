@@ -16,7 +16,7 @@
     const s = Date.now() / 1000 - ts;
     return s < 90 ? "just now" : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`;
   };
-  const sgn = (x, d) => x == null ? "–" : (x > 0 ? "+" : x < 0 ? "−" : "±") + fx(Math.abs(x), d);
+  const sgn = (x, d) => { if (x == null) return "–"; const r = +x.toFixed(d); return (r > 0 ? "+" : r < 0 ? "−" : "±") + fx(Math.abs(x), d); };
   const tile = (lbl, val, sub, cls) => `<div class="stat ${cls || ""}"><div class="lbl">${lbl}</div><div class="val">${val}</div>${sub ? `<div class="sub">${sub}</div>` : ""}</div>`;
   const card = (title, body, extra) => `<section class="card hmcard"><div class="card-head"><div class="htitle"><h2>${title}</h2></div>${extra || ""}</div>${body}</section>`;
   // a line of a card: icon, name with a line below, value at the right

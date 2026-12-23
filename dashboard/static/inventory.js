@@ -116,7 +116,9 @@
 
   // ───────── list
   async function listView() {
+    const live = pageLive();
     await load();
+    if (!live()) return;
     const order = Object.fromEntries(D.categories.map((c, i) => [c.key, i]));
     const items = [...D.items].sort((a, b) => (order[a.category] ?? 99) - (order[b.category] ?? 99)
       || a.name.localeCompare(b.name)), W = D.warnings;
@@ -249,7 +251,9 @@
   }
 
   async function newItem(catKey) {
+    const live = pageLive();
     await load();
+    if (!live()) return;
     vi.innerHTML = `<section class="card"><div class="card-head"><div class="htitle">${back}</div></div><div id="ivForm"></div></section>`;
     const c = cat(catKey) || D.categories[0];
     itemForm($("ivForm"), { category: c.key, unit: c.unit, data: {} }, r => { location.hash = r ? "#inventory/" + r.id : "#inventory"; });
@@ -258,9 +262,11 @@
 
   // ───────── item detail: lots, movements
   async function itemView(id) {
+    const live = pageLive();
     let it;
     try { [it] = await Promise.all([api("GET", `/api/inventory/items/${id}`), load()]); }
-    catch (e) { vi.innerHTML = `<section class="card"><p>${esc(e.message)}</p>${back}</section>`; return; }
+    catch (e) { if (live()) vi.innerHTML = `<section class="card"><p>${esc(e.message)}</p>${back}</section>`; return; }
+    if (!live()) return;
     let lotOpen = null;                                            // lot id or "new"
     const c = cat(it.category) || { label: it.category, fields: [], perishable: true };
     const u = it.unit, BB = c.bb_label || "Best-before", cellar = it.category === "cellar";
@@ -268,6 +274,7 @@
     const tile = (lbl, val, sub) => `<div class="stat"><div class="lbl">${lbl}</div><div class="val">${val}</div><div class="sub">${sub || ""}</div></div>`;
 
     function render() {
+      if (!live()) return;                                         // saved, but another page is open by now
       const st = it.state, lots = [...it.lots].reverse();
       const info = [["Category", esc(c.label)], ["Manufacturer", pname(it.manufacturer_id)], ["Usual supplier", pname(it.supplier_id)],
                     ["Minimum stock", it.min_stock ? qty(it.min_stock, u) : "–"], ["Default price", it.price != null ? `${pMoney(c.key, u, it.price)} / ${puC(c.key, u)}` : "–"],
@@ -445,9 +452,12 @@
 
   // ───────── partners
   async function partnersView(sel) {
+    const live = pageLive();
     await load();
+    if (!live()) return;
     let open = sel ? D.partners.find(p => p.id === sel) || null : null;
     const render = () => {
+      if (!live()) return;
       vi.innerHTML = `<section class="card">
           <div class="card-head"><div class="htitle">${back}<h2>Partners</h2>
             <span class="help" data-tip="Manufacturers, suppliers and buyers, chosen from this list in items and lots so the names stay the same (needed for tracing). A partner shows what went out to them (deliveries from a lot). They stay on this dashboard.">?</span></div>
@@ -469,6 +479,7 @@
       const p = open, isNew = !p.id, ct = p.contact || {};
       let dl = [];
       if (!isNew) { try { dl = (await api("GET", `/api/partners/${p.id}`)).deliveries || []; } catch (e) { /* the form still works */ } }
+      if (!live()) return;
       $("pForm").innerHTML = `<div class="mform"><div class="mgroups">
           <div class="mgroup"><h3>${isNew ? "New partner" : "Partner"}</h3>
             <label>Name<input class="txt" id="ptName" maxlength="80" value="${esc(v(p.name))}"></label>
@@ -519,6 +530,7 @@
   const inputQty = x => x.amount == null ? "–" : qty(x.amount, x.unit || (x.lot && x.lot.unit) || "");
 
   async function traceSearch() {
+    const live = pageLive();
     vi.innerHTML = `<section class="card">
         <div class="card-head"><div class="htitle">${back}<h2>Trace</h2><span class="help" data-tip="${esc(TRACE_HELP)}">?</span></div></div>
         <label class="trq">Lot code, lot number, item or batch<input class="txt" id="trQ" placeholder="e.g. R1, KIN-7, Yamada, 261107" autocomplete="off"></label>
@@ -531,7 +543,8 @@
       const q = $("trQ").value.trim();
       if (q.length < 2) { $("trRes").innerHTML = '<p class="hint">At least 2 characters.</p>'; return; }
       let r;
-      try { r = await api("GET", "/api/trace/search?q=" + encodeURIComponent(q)); } catch (e) { fail(e); return; }
+      try { r = await api("GET", "/api/trace/search?q=" + encodeURIComponent(q)); } catch (e) { if (live()) fail(e); return; }
+      if (!live()) return;
       $("trRes").innerHTML = `
         ${r.lots.length ? `<h3 class="subhead">Lots</h3><div class="tablewrap"><table class="list">
           <thead><tr><th>Lot</th><th>Origin</th><th>Received / made</th><th></th></tr></thead>
@@ -550,10 +563,11 @@
   }
 
   async function lotTrace(lid) {
-    const t0 = performance.now();
+    const t0 = performance.now(), live = pageLive();
     let t;
     try { [t] = await Promise.all([api("GET", `/api/inventory/lots/${lid}/trace`), D ? null : load()]); }
-    catch (e) { vi.innerHTML = `<section class="card"><p>${esc(e.message)}</p>${back}</section>`; return; }
+    catch (e) { if (live()) vi.innerHTML = `<section class="card"><p>${esc(e.message)}</p>${back}</section>`; return; }
+    if (!live()) return;
     const ms = performance.now() - t0, L = t.lot, B = t.balance, u = L.unit;
     const tile = (lbl, val, sub) => `<div class="stat"><div class="lbl">${lbl}</div><div class="val">${val}</div><div class="sub">${sub || ""}</div></div>`;
     const n = t.buyers.reduce((s, b) => s + b.deliveries.length, 0);
@@ -614,9 +628,11 @@
 
   // ───────── fields & categories
   async function fieldsView() {
+    const live = pageLive();
     let S;
     try { [S] = await Promise.all([api("GET", "/api/inventory/settings"), load()]); }
-    catch (e) { fail(e); return; }
+    catch (e) { if (live()) fail(e); return; }
+    if (!live()) return;
     const fieldRows = (list, where) => list.map((f, i) => `<tr>
         <td><input class="txt" data-f="${where}.${i}.label" value="${esc(f.label)}" maxlength="40"></td>
         <td><select data-f="${where}.${i}.type">${TYPES.map(([k, l]) => `<option value="${k}"${k === f.type ? " selected" : ""}>${l}</option>`).join("")}</select></td>
@@ -689,7 +705,9 @@
     + "booked yet is estimated at the item's price (its last lot received up to the start of the batch, else its default price). "
     + "A simple inventory: one lot per item without a lot code or best-before, only with its price.";
   async function pricesView() {
-    try { await load(); } catch (e) { fail(e); return; }
+    const live = pageLive();
+    try { await load(); } catch (e) { if (live()) fail(e); return; }
+    if (!live()) return;
     const back = '<a class="back" href="#inventory">← Inventory</a>';
     const lotPrice = it => it.lots.some(l => l.price != null);
     const none = D.items.filter(it => it.category !== "product" && it.price == null && !lotPrice(it));
@@ -744,6 +762,6 @@
     (s[0] === "trace" ? (/^\d+$/.test(s[1] || "") ? lotTrace(+s[1]) : traceSearch()) :
       s[0] === "partners" ? partnersView(+s[1] || null) : s[0] === "fields" ? fieldsView() : s[0] === "prices" ? pricesView()
       : s[0] === "new" ? newItem(s[1])
-      : /^\d+$/.test(s[0] || "") ? itemView(+s[0]) : listView()).catch(fail);
+      : /^\d+$/.test(s[0] || "") ? itemView(+s[0]) : listView()).catch(pageFail(fail));
   });
 })();

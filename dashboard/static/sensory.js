@@ -30,7 +30,9 @@
 
   // ───────── list
   async function listView() {
+    const live = pageLive();
     const D = await api("GET", "/api/sensory");
+    if (!live()) return;
     const V = D.vocab, TV = V.tasting, N = TK.termNames(TV);
     const ssi = k => (TV.ssi.find(s => s.key === k) || {}).label || "–";
     const own = D.rows.filter(r => r.kind === "batch").length;
@@ -155,7 +157,9 @@
   }
 
   async function newView() {
+    const live = pageLive();
     const D = await api("GET", "/api/sensory");
+    if (!live()) return;
     vs.innerHTML = `<section class="card"><div class="card-head"><div class="htitle">${back}<h2>New sake</h2></div></div>
       <div id="snForm"></div></section>`;
     sakeForm($("snForm"), D.vocab, D.currency, { data: {} }, async body => {
@@ -166,7 +170,9 @@
 
   // ───────── a sake with its tastings
   async function sakeView(sid, taste) {
+    const live = pageLive();
     let D = await api("GET", `/api/sensory/sakes/${sid}`);
+    if (!live()) return;
     let buy = false, drunk = null;                     // the purchase form open; the drink movement just booked
     const reload = async () => { D = await api("GET", `/api/sensory/sakes/${sid}`); render(); };
     const io = {
@@ -174,6 +180,7 @@
         : api("PUT", `/api/sensory/sakes/${sid}/tastings/${id}`, body),
       del: id => api("DELETE", `/api/sensory/sakes/${sid}/tastings/${id}`) };
     function render() {
+      if (!live()) return;                             // saved, but another page is open by now
       const s = D.sake, d = s.data, V = D.vocab;
       const info = [["Brewery", esc([d.brewery, d.region, d.country].filter(Boolean).join(", "))],
         ["Grade", esc([optLabel(V.grades, d.grade), d.polish != null && `polished to ${fx(d.polish, 0)} %`].filter(Boolean).join(" · "))],
@@ -290,12 +297,15 @@
 
   // ───────── an own batch with its tastings (batch events)
   async function batchView(bid) {
+    const live = pageLive();
     let D = await api("GET", `/api/sensory/batches/${bid}`);
+    if (!live()) return;
     const reload = async () => { D = await api("GET", `/api/sensory/batches/${bid}`); render(); };
     const io = {
       save: (body, id) => id == null ? api("POST", `/api/batches/${bid}/events`, body) : api("PUT", `/api/batches/${bid}/events/${id}`, body),
       del: id => api("DELETE", `/api/batches/${bid}/events/${id}`) };
     function render() {
+      if (!live()) return;
       const b = D.batch, a = D.analysis;
       const vals = [a.abv != null && `${fx(a.abv, 1)} % vol`, a.smv != null && `SMV ${sgn(a.smv)}`, a.acidity != null && `acidity ${fx(a.acidity, 1)}`,
         a.amino != null && `amino ${fx(a.amino, 1)}`, a.ph != null && `pH ${fx(a.ph, 2)}`].filter(Boolean);
@@ -319,7 +329,9 @@
 
   // ───────── compare: two or three sakes side by side
   async function compareView(keys) {
+    const live = pageLive();
     const D = await api("GET", `/api/sensory/compare?ids=${encodeURIComponent(keys || "")}`);
+    if (!live()) return;
     const TV = D.vocab.tasting, V = D.vocab, N = TK.termNames(TV), S = Object.fromEntries(TV.scales.map(x => [x.key, x]));
     const radarAttrs = TV.scales.filter(x => x.radar);
     const I = D.items.map((x, i) => ({ ...x, no: i + 1, color: CMP[i] }));
@@ -394,6 +406,6 @@
     pal();
     const s = e.detail.sub;
     (s[0] === "new" ? newView() : s[0] === "compare" ? compareView(s[1]) : s[0] === "batch" && /^\d+$/.test(s[1] || "") ? batchView(+s[1])
-      : /^\d+$/.test(s[0] || "") ? sakeView(+s[0], s[1] === "taste") : listView()).catch(fail);
+      : /^\d+$/.test(s[0] || "") ? sakeView(+s[0], s[1] === "taste") : listView()).catch(pageFail(fail));
   });
 })();

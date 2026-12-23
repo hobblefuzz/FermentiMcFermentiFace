@@ -32,7 +32,9 @@
   const idsOf = s => (s || "").split(",").map(x => +x).filter(x => x > 0);
 
   async function view(ids) {
+    const live = pageLive();
     list = list || await api("GET", "/api/analysis/batches");
+    if (!live()) return;
     const picked = new Set(ids.filter(id => list.some(b => b.id === id)));
     const tpls = [...new Set(list.map(b => b.template).filter(Boolean))].sort();
     va.innerHTML = `<section class="card">
@@ -121,7 +123,12 @@
   let D = null, Dkey = "";
   async function results(ids) {
     const key = ids.join(",") + "|" + st.axis;
-    if (Dkey !== key) { D = await api("GET", `/api/analysis?ids=${ids.join(",")}&axis=${st.axis}`); Dkey = key; }
+    const live = pageLive();
+    if (Dkey !== key) {
+      const d = await api("GET", `/api/analysis?ids=${ids.join(",")}&axis=${st.axis}`);
+      if (!live()) return;
+      D = d; Dkey = key;
+    }
     if (!st.hi || st.hi.some(id => !D.batches.some(b => b.id === id)) || st.hiFor !== ids.join(","))
       { st.hi = D.batches.length <= CMP.length ? D.batches.map(b => b.id) : []; st.hiFor = ids.join(","); }
     const B = D.batches, C = D.courses[st.key];
@@ -180,6 +187,7 @@
       } catch (e) { fail(e); }
     };
     if ($("anChart")) await draw(C, colour, refOk);
+    if (!live()) return;
     await corr(ids, colour, no);
   }
 
@@ -201,7 +209,9 @@
     const lo = p => st.spread === "sd" ? p.mean - p.sd : p.min, hi = p => st.spread === "sd" ? p.mean + p.sd : p.max;
     let ref = null;
     if (refOk && st.ref) {
+      const live = pageLive();
       try { ref = await api("GET", `/api/references/${st.ref}`); } catch (e) { ref = null; }
+      if (!live()) return;
     }
     const refPts = ref ? ref.points.filter(p => p[st.key] != null).map(p => [p.mday, p[st.key]]) : [];
     const ser = Object.fromEntries(B.map(b => [b.id, C.series[b.id] || []]));
@@ -299,7 +309,9 @@
     const extra = [...new Set([cs.x, cs.y, cs.z, cs.ry, ...(cs.pick || [])].filter(isNum))].sort().join(",");
     if (Vkey !== key + "|" + extra) {
       if (!Vkey.startsWith(key + "|")) { P = {}; MX = {}; DY = {}; RK = {}; }
-      V = await api("GET", `/api/analysis/variables?ids=${key}${extra ? "&keys=" + encodeURIComponent(extra) : ""}`);
+      const nv = await api("GET", `/api/analysis/variables?ids=${key}${extra ? "&keys=" + encodeURIComponent(extra) : ""}`);
+      if (!box.isConnected) return;                  // another page or selection by now
+      V = nv;
       Vkey = key + "|" + extra;
     }
     if (cs.mode === "days") return dayCorr(ids, colour, no);
@@ -336,6 +348,7 @@
     const pk = `${cs.x}|${cs.y}|${cs.z}|${cs.method}`;
     const enc = encodeURIComponent;
     if (!P[pk]) P[pk] = await api("GET", `/api/analysis/correlation?ids=${key}&x=${enc(cs.x)}&y=${enc(cs.y)}&method=${cs.method}${cs.z ? `&control=${enc(cs.z)}` : ""}`);
+    if (!box.isConnected) return;
     const R = P[pk];
     const CC = catColours(R.points.map(p => p.id));
     // every pair looked at in this session (these batches): q by Benjamini-Hochberg over them
@@ -440,6 +453,7 @@
     const rk = `${cs.ry}|${cs.method}|${cs.rscope}|${extra}`, enc = encodeURIComponent;
     if (!RK[rk]) RK[rk] = await api("GET", `/api/analysis/ranking?ids=${key}&y=${enc(cs.ry)}&method=${cs.method}&scope=${cs.rscope}`
       + (extra ? `&keys=${enc(extra)}` : ""));
+    if (!box.isConnected) return;
     const K = RK[rk], sym = cs.method === "spearman" ? "ρ" : "r";
     const free = K.rows.filter(r => !r.linked), linked = K.rows.filter(r => r.linked);
     const shown = cs.rall || free.length <= 20 ? free : free.slice(0, 15);
@@ -498,6 +512,7 @@
       try { R = DY[dk] = await api("GET", `/api/analysis/days?ids=${on.map(b => b.id).join(",")}&x=${ds.x}&y=${ds.y}&xmode=${ds.xmode}`
         + `&ymode=${ds.ymode}&lag=${ds.lag}&method=${cs.method}`); }
       catch (e) { err = e.message; }
+      if (!box.isConnected) return;
     }
     const unit = (v, mode) => mode === "change" ? (v.unit ? `${v.unit}/d` : "per day") : v.unit;
     const lab = (k, mode, lag) => { const v = byK[k]; return `${v.label}${mode === "change" ? ", change per day" : ""}${unit(v, mode) ? ` [${unit(v, mode)}]` : ""}${lag ? ` · ${lag} day${lag === 1 ? "" : "s"} later` : ""}`; };
@@ -693,6 +708,7 @@
     if (keys.length < 2) { box.innerHTML = '<p class="hint">At least two quantities with values of enough batches are needed for a matrix.</p>'; return; }
     const mk = keys.join(",") + "|" + cs.method;
     if (!MX[mk]) MX[mk] = await api("GET", `/api/analysis/matrix?ids=${key}&vars=${keys.map(encodeURIComponent).join(",")}&method=${cs.method}`);
+    if (!box.isConnected) return;
     const M = MX[mk], cell = {};
     M.cells.forEach(c => { cell[c.x + "|" + c.y] = c; cell[c.y + "|" + c.x] = c; });
     const total = D.batches.length, sym = cs.method === "spearman" ? "ρ" : "r";
@@ -721,6 +737,6 @@
   document.addEventListener("viewshown", e => {
     if (e.detail.view !== "analysis") return;
     list = null; Dkey = ""; Vkey = ""; pal();               // fresh data (and the theme's colours) each time
-    view(idsOf(e.detail.sub[0])).catch(fail);
+    view(idsOf(e.detail.sub[0])).catch(pageFail(fail));
   });
 })();
